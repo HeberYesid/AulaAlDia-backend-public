@@ -1,9 +1,6 @@
 from __future__ import annotations
 import csv
-import io
-from typing import List, Dict
 
-from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.contrib.auth import get_user_model
@@ -13,7 +10,7 @@ from rest_framework.response import Response
 
 from accounts.ratelimit import ratelimit_upload
 from django.utils.decorators import method_decorator
-from drf_spectacular.utils import extend_schema, OpenApiTypes, OpenApiParameter, inline_serializer
+from drf_spectacular.utils import extend_schema, OpenApiTypes, inline_serializer
 from rest_framework import serializers
 
 from .models import (
@@ -35,12 +32,21 @@ from .serializers import (
 )
 from .permissions import (
     IsOwnerTeacherOrAdmin,
+    IsTeacherOrAdmin,
 )
 from .ai_service import generate_grading_feedback, grade_submission
 from .services import process_enrollments_csv, process_results_csv
 from .validators import validate_file_content
 
 User = get_user_model()
+
+
+def _is_tutor(user):
+    return getattr(user, "role", None) == "TUTOR"
+
+
+def _get_tutor_student_ids(user):
+    return User.objects.filter(role="STUDENT", tutor=user).values_list("id", flat=True)
 
 
 class SubjectViewSet(viewsets.ModelViewSet):
@@ -56,6 +62,8 @@ class SubjectViewSet(viewsets.ModelViewSet):
             return qs
         if getattr(user, "role", None) == "TEACHER":
             return qs.filter(teacher=user)
+        if _is_tutor(user):
+            return qs.filter(enrollments__student__tutor=user).distinct()
         # Students: subjects where enrolled
         return qs.filter(enrollments__student=user).distinct()
 
@@ -68,7 +76,11 @@ class SubjectViewSet(viewsets.ModelViewSet):
             "upload_enrollments_csv",
             "upload_results_csv",
         ]:
-            return [permissions.IsAuthenticated(), IsOwnerTeacherOrAdmin()]
+            return [
+                permissions.IsAuthenticated(),
+                IsTeacherOrAdmin(),
+                IsOwnerTeacherOrAdmin(),
+            ]
         return super().get_permissions()
 
     @extend_schema(
@@ -89,6 +101,8 @@ class SubjectViewSet(viewsets.ModelViewSet):
         subject = self.get_object()
         if request.method == "GET":
             enrollments = subject.enrollments.select_related("student")
+            if _is_tutor(request.user):
+                enrollments = enrollments.filter(student__tutor=request.user)
             data = [
                 {
                     "id": e.id,
@@ -104,6 +118,10 @@ class SubjectViewSet(viewsets.ModelViewSet):
             ]
             return Response(data)
         else:
+            if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
+                return Response(
+                    {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
+                )
             serializer = EnrollmentSerializer(
                 data=request.data, context={"request": request, "subject": subject}
             )
@@ -123,9 +141,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
                 fields={
                     "created": serializers.IntegerField(),
                     "existed": serializers.IntegerField(),
-                    "errors": serializers.ListField(
-                        child=serializers.DictField()
-                    ),
+                    "errors": serializers.ListField(child=serializers.DictField()),
                 },
             )
         },
@@ -165,9 +181,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
                     "subject_code": serializers.CharField(),
                     "subject_name": serializers.CharField(),
                     "total_exercises": serializers.IntegerField(),
-                    "enrollments": serializers.ListField(
-                        child=serializers.DictField()
-                    ),
+                    "enrollments": serializers.ListField(child=serializers.DictField()),
                     "aggregates": serializers.DictField(),
                 },
             )
@@ -178,6 +192,8 @@ class SubjectViewSet(viewsets.ModelViewSet):
         subject = self.get_object()
         exercises_count = subject.exercises.count()
         enrollments = subject.enrollments.select_related("student").all()
+        if _is_tutor(request.user):
+            enrollments = enrollments.filter(student__tutor=request.user)
 
         items = []
         grades = []
@@ -235,7 +251,10 @@ class SubjectViewSet(viewsets.ModelViewSet):
 
         writer = csv.writer(response)
         writer.writerow(["student_email", "total", "green", "yellow", "red", "grade"])
-        for e in subject.enrollments.select_related("student").all():
+        enrollments = subject.enrollments.select_related("student").all()
+        if _is_tutor(request.user):
+            enrollments = enrollments.filter(student__tutor=request.user)
+        for e in enrollments:
             s = e.stats()
             writer.writerow(
                 [
@@ -260,9 +279,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
                     "created": serializers.IntegerField(),
                     "updated": serializers.IntegerField(),
                     "skipped": serializers.IntegerField(),
-                    "errors": serializers.ListField(
-                        child=serializers.DictField()
-                    ),
+                    "errors": serializers.ListField(child=serializers.DictField()),
                 },
             )
         },
@@ -278,8 +295,6 @@ class SubjectViewSet(viewsets.ModelViewSet):
         subject = self.get_object()
         file_serializer = CSVUploadSerializer(data=request.data)
         file_serializer.is_valid(raise_exception=True)
-        f = file_serializer.validated_data["file"]
-
         try:
             result = process_results_csv(
                 subject, file_serializer.validated_data["file"]
@@ -298,16 +313,32 @@ class ExerciseViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         qs = Exercise.objects.select_related("subject", "subject__teacher")
-        subject_id = self.request.query_params.get("subject")
-        if subject_id:
-            return qs.filter(subject_id=subject_id)
 
         if getattr(user, "role", None) == "ADMIN":
-            return qs
-        if getattr(user, "role", None) == "TEACHER":
-            return qs.filter(subject__teacher=user)
-        # Students see exercises for enrolled subjects
-        return qs.filter(subject__enrollments__student=user).distinct()
+            filtered_qs = qs
+        elif getattr(user, "role", None) == "TEACHER":
+            filtered_qs = qs.filter(subject__teacher=user)
+        elif _is_tutor(user):
+            filtered_qs = qs.filter(
+                subject__enrollments__student__tutor=user
+            ).distinct()
+        else:
+            filtered_qs = qs.filter(subject__enrollments__student=user).distinct()
+
+        subject_id = self.request.query_params.get("subject")
+        if subject_id:
+            filtered_qs = filtered_qs.filter(subject_id=subject_id)
+
+        return filtered_qs
+
+    def get_permissions(self):
+        if self.action in ["create", "update", "partial_update", "destroy"]:
+            return [
+                permissions.IsAuthenticated(),
+                IsTeacherOrAdmin(),
+                IsOwnerTeacherOrAdmin(),
+            ]
+        return super().get_permissions()
 
     @extend_schema(
         summary="Submit exercise solution",
@@ -331,6 +362,12 @@ class ExerciseViewSet(viewsets.ModelViewSet):
     def submit_solution(self, request, pk=None):
         exercise = self.get_object()
         user = request.user
+
+        if getattr(user, "role", None) != "STUDENT":
+            return Response(
+                {"detail": "Solo estudiantes pueden enviar soluciones."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         # Verify user is a student enrolled in the subject
         try:
@@ -358,13 +395,38 @@ class ExerciseViewSet(viewsets.ModelViewSet):
         if submission_file:
             # Validate magic bytes
             try:
-                allowed = ['pdf', 'zip', 'rar', 'tar', 'gz', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'jpg', 'jpeg', 'png', 'txt', 'py', 'js', 'html', 'css', 'java', 'c', 'cpp']
+                allowed = [
+                    "pdf",
+                    "zip",
+                    "rar",
+                    "tar",
+                    "gz",
+                    "doc",
+                    "docx",
+                    "xls",
+                    "xlsx",
+                    "ppt",
+                    "pptx",
+                    "jpg",
+                    "jpeg",
+                    "png",
+                    "txt",
+                    "py",
+                    "js",
+                    "html",
+                    "css",
+                    "java",
+                    "c",
+                    "cpp",
+                ]
                 validate_file_content(submission_file, allowed_types=allowed)
             except Exception as e:
-                 # Check if e is ValidationError (has .detail) or not
-                 if hasattr(e, 'detail'):
-                    return Response({'detail': e.detail}, status=status.HTTP_400_BAD_REQUEST)
-                 return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+                # Check if e is ValidationError (has .detail) or not
+                if hasattr(e, "detail"):
+                    return Response(
+                        {"detail": e.detail}, status=status.HTTP_400_BAD_REQUEST
+                    )
+                return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
             # Validate file size (1MB = 1024 * 1024 bytes)
             if submission_file.size > 1024 * 1024:
@@ -436,9 +498,7 @@ class EnrollmentResultsView(viewsets.ViewSet):
                 fields={
                     "enrollment_id": serializers.IntegerField(),
                     "student_email": serializers.EmailField(),
-                    "results": serializers.ListField(
-                        child=serializers.DictField()
-                    ),
+                    "results": serializers.ListField(child=serializers.DictField()),
                     "stats": serializers.DictField(),
                 },
             )
@@ -455,6 +515,7 @@ class EnrollmentResultsView(viewsets.ViewSet):
                 getattr(user, "role", None) == "TEACHER"
                 and enrollment.subject.teacher_id == user.id
             )
+            or (_is_tutor(user) and enrollment.student.tutor_id == user.id)
             or enrollment.student_id == user.id
         )
         if not allowed:
@@ -510,6 +571,8 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
             return qs
         if getattr(user, "role", None) == "TEACHER":
             return qs.filter(enrollment__subject__teacher=user)
+        if _is_tutor(user):
+            return qs.filter(enrollment__student__tutor=user)
         # Students can only see their own results
         return qs.filter(enrollment__student=user)
 
@@ -578,7 +641,7 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
         if existing:
             return Response(
                 {
-                    "detail": f"Ya existe un resultado para este estudiante y ejercicio. Usa PATCH para actualizarlo.",
+                    "detail": "Ya existe un resultado para este estudiante y ejercicio. Usa PATCH para actualizarlo.",
                     "existing_result_id": existing.id,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -724,14 +787,23 @@ class MyEnrollmentsView(views.APIView):
 
     def get(self, request):
         user = request.user
-        if getattr(user, "role", None) != "STUDENT":
+        if getattr(user, "role", None) not in ["STUDENT", "TUTOR"]:
             return Response({"detail": "No autorizado."}, status=403)
-        enrollments = Enrollment.objects.filter(student=user).select_related("subject")
+        if getattr(user, "role", None) == "TUTOR":
+            enrollments = Enrollment.objects.filter(student__tutor=user).select_related(
+                "subject", "student"
+            )
+        else:
+            enrollments = Enrollment.objects.filter(student=user).select_related(
+                "subject", "student"
+            )
         items = []
         for e in enrollments:
             items.append(
                 {
                     "enrollment_id": e.id,
+                    "student_email": e.student.email,
+                    "student_name": f"{e.student.first_name} {e.student.last_name}".strip(),
                     "subject_id": e.subject.id,
                     "subject_code": e.subject.code,
                     "subject_name": e.subject.name,
@@ -817,7 +889,6 @@ class StudentDashboardView(views.APIView):
         """
         user = request.user
 
-        # Verificar que sea estudiante
         if user.role != "STUDENT":
             return Response(
                 {"error": "Este endpoint es solo para estudiantes"},
@@ -957,12 +1028,29 @@ class CalendarViewSet(viewsets.ModelViewSet):
             return CalendarEvent.objects.all()
         if getattr(user, "role", None) == "TEACHER":
             return CalendarEvent.objects.filter(subject__teacher=user)
+        if _is_tutor(user):
+            return CalendarEvent.objects.filter(
+                subject__enrollments__student__tutor=user
+            ).distinct()
         # Students: events for enrolled subjects
-        return CalendarEvent.objects.filter(subject__enrollments__student=user)
+        return CalendarEvent.objects.filter(
+            subject__enrollments__student=user
+        ).distinct()
+
+    def get_permissions(self):
+        if self.action in ["create", "update", "partial_update", "destroy"]:
+            return [
+                permissions.IsAuthenticated(),
+                IsTeacherOrAdmin(),
+                IsOwnerTeacherOrAdmin(),
+            ]
+        return super().get_permissions()
 
     def perform_create(self, serializer):
         # Ensure teacher owns the subject
         subject = serializer.validated_data["subject"]
+        if self.request.user.role not in ["ADMIN", "TEACHER"]:
+            raise permissions.PermissionDenied("No tienes permisos para crear eventos.")
         if self.request.user.role == "TEACHER" and subject.teacher != self.request.user:
             raise permissions.PermissionDenied(
                 "No puedes crear eventos para materias que no enseñas."
@@ -994,6 +1082,10 @@ class CalendarViewSet(viewsets.ModelViewSet):
         )
         if getattr(user, "role", None) == "TEACHER":
             exercises_qs = exercises_qs.filter(subject__teacher=user)
+        elif _is_tutor(user):
+            exercises_qs = exercises_qs.filter(
+                subject__enrollments__student__tutor=user
+            ).distinct()
         elif getattr(user, "role", None) == "STUDENT":
             exercises_qs = exercises_qs.filter(subject__enrollments__student=user)
 
