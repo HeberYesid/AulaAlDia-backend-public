@@ -113,27 +113,10 @@ class RegisterSerializer(serializers.ModelSerializer):
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True)
-    turnstile_token = serializers.CharField(write_only=True, required=True)
 
     def validate(self, attrs: dict) -> dict:
         email = attrs.get("email", "").lower().strip()
         password = attrs.get("password")
-        turnstile_token = attrs.get("turnstile_token")
-
-        # Verify Turnstile token first
-        request = self.context.get("request")
-        remote_ip = None
-        if request:
-            remote_ip = request.META.get("HTTP_X_FORWARDED_FOR")
-            if remote_ip:
-                remote_ip = remote_ip.split(",")[0].strip()
-            else:
-                remote_ip = request.META.get("REMOTE_ADDR")
-
-        if not verify_turnstile_token(turnstile_token, remote_ip):
-            raise AuthenticationFailed(
-                "Verificación de seguridad fallida. Intenta de nuevo."
-            )
 
         try:
             user = User.objects.get(email=email)
@@ -476,5 +459,8 @@ class ContactMessageSerializer(serializers.Serializer):
 
 class GoogleLoginSerializer(serializers.Serializer):
     id_token = serializers.CharField(required=True)
-    role = serializers.ChoiceField(choices=User.Roles.choices, required=False)
-    invitation_code = serializers.CharField(required=False, allow_blank=True)
+
+
+class CompleteGoogleRegistrationSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(choices=["TEACHER", "TUTOR"], required=True)
+    invitation_code = serializers.CharField(required=True)

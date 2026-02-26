@@ -68,14 +68,12 @@ class TestRegistrationAPI:
 class TestLoginAPI:
     """Tests for user login"""
     
-    @patch('accounts.serializers.verify_turnstile_token', return_value=True)
-    def test_login_success(self, mock_turnstile, api_client, student_user):
+    def test_login_success(self, api_client, student_user):
         """Test successful login"""
         url = reverse('login')
         data = {
             'email': student_user.email,
             'password': 'testpass123',
-            'turnstile_token': 'fake_token'
         }
         response = api_client.post(url, data, format='json')
         
@@ -84,20 +82,17 @@ class TestLoginAPI:
         assert 'refresh' in response.data
         assert 'user' in response.data
     
-    @patch('accounts.serializers.verify_turnstile_token', return_value=True)
-    def test_login_invalid_credentials(self, mock_turnstile, api_client, student_user):
+    def test_login_invalid_credentials(self, api_client, student_user):
         """Test login with invalid credentials"""
         url = reverse('login')
         data = {
             'email': student_user.email,
             'password': 'wrongpassword',
-            'turnstile_token': 'fake_token'
         }
         response = api_client.post(url, data, format='json')
         assert response.status_code == 401
     
-    @patch('accounts.serializers.verify_turnstile_token', return_value=True)
-    def test_login_unverified_email(self, mock_turnstile, api_client, create_user):
+    def test_login_unverified_email(self, api_client, create_user):
         """Test login with unverified email"""
         user = create_user(email='unverified@example.com', username='unverified@example.com')
         user.is_email_verified = False
@@ -107,7 +102,6 @@ class TestLoginAPI:
         data = {
             'email': user.email,
             'password': 'testpass123',
-            'turnstile_token': 'fake_token'
         }
         response = api_client.post(url, data, format='json')
         assert response.status_code == 401

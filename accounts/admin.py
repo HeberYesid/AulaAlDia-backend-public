@@ -6,7 +6,6 @@ from django.utils import timezone
 from datetime import timedelta
 from .models import (
     User,
-    EmailVerificationToken,
     EmailVerificationCode,
     TeacherInvitationCode,
     TutorInvitationCode,
@@ -69,25 +68,6 @@ class UserAdmin(DjangoUserAdmin):
     list_filter = ("role", "is_email_verified", "is_staff", "is_active", "tutor")
     search_fields = ("username", "email", "first_name", "last_name")
     ordering = ("id",)
-
-
-@admin.register(EmailVerificationToken)
-class EmailVerificationTokenAdmin(admin.ModelAdmin):
-    """Tokens de verificación de email (Sistema interno - Solo para debugging)"""
-
-    list_display = ("user", "token_preview", "created_at", "expires_at", "used")
-    search_fields = ("user__email",)
-    readonly_fields = ("token", "created_at", "expires_at", "user")
-    list_filter = ("used", "created_at")
-
-    def token_preview(self, obj):
-        return obj.token[:20] + "..." if len(obj.token) > 20 else obj.token
-
-    token_preview.short_description = "Token"
-
-    def has_add_permission(self, request):
-        # No permitir crear manualmente
-        return False
 
 
 @admin.register(EmailVerificationCode)

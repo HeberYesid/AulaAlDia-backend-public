@@ -18,7 +18,6 @@ from drf_spectacular.utils import (
 from django.contrib.auth import get_user_model
 
 from .models import (
-    EmailVerificationToken,
     EmailVerificationCode,
     ContactMessage,
     TeacherInvitationCode,
@@ -34,6 +33,7 @@ from .serializers import (
     RegisterTutorSerializer,
     ContactMessageSerializer,
     GoogleLoginSerializer,
+    CompleteGoogleRegistrationSerializer,
 )
 from .utils import send_verification_code_email
 from .ratelimit import ratelimit_auth, ratelimit_strict_auth, ratelimit_email
@@ -79,46 +79,6 @@ class LoginView(APIView):
         serializer = LoginSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         return Response(serializer.validated_data, status=status.HTTP_200_OK)
-
-
-class VerifyEmailView(APIView):
-    permission_classes = [permissions.AllowAny]
-
-    @extend_schema(
-        summary="Verify email with token",
-        parameters=[
-            OpenApiParameter(
-                name="token",
-                description="Verification token",
-                required=True,
-                type=str,
-            ),
-        ],
-        responses={200: OpenApiTypes.OBJECT},
-    )
-    def get(self, request):
-        token_value = request.query_params.get("token")
-        if not token_value:
-            return Response(
-                {"detail": "Token no provisto."}, status=status.HTTP_400_BAD_REQUEST
-            )
-
-        evt = get_object_or_404(EmailVerificationToken, token=token_value)
-        if not evt.is_valid():
-            return Response(
-                {"detail": "Token inválido o expirado."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user = evt.user
-        user.is_email_verified = True
-        user.save(update_fields=["is_email_verified"])
-        evt.mark_used()
-
-        return Response(
-            {"message": "Correo verificado exitosamente. Ya puedes iniciar sesión."},
-            status=status.HTTP_200_OK,
-        )
 
 
 @method_decorator(ratelimit_strict_auth, name="post")
@@ -347,18 +307,6 @@ class ForgotPasswordView(APIView):
 
     def post(self, request):
         email = request.data.get("email", "").strip().lower()
-        turnstile_token = request.data.get("turnstile_token")
-
-        # Verify Turnstile
-        from .utils import verify_turnstile_token
-
-        if not verify_turnstile_token(turnstile_token, request.META.get("REMOTE_ADDR")):
-            return Response(
-                {
-                    "detail": "Error de verificación Turnstile. Por favor intenta de nuevo."
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
         if not email:
             return Response(
@@ -618,127 +566,21 @@ class GoogleLoginView(APIView):
             last_name = id_info.get("family_name", "")
 
             user = User.objects.filter(email=email).first()
+            is_new_user = not user
 
             if not user:
-                # Registration logic
-                role = serializer.validated_data.get("role", User.Roles.STUDENT)
-                invitation_code = serializer.validated_data.get("invitation_code")
-
-                if role == User.Roles.TEACHER:
-                    if not invitation_code:
-                        return Response(
-                            {
-                                "error": "Se requiere código de invitación para registrarse como profesor."
-                            },
-                            status=status.HTTP_400_BAD_REQUEST,
-                        )
-
-                    try:
-                        invitation = TeacherInvitationCode.objects.get(
-                            code=invitation_code
-                        )
-                        if invitation.used:
-                            return Response(
-                                {
-                                    "error": "Este código de invitación ya ha sido utilizado."
-                                },
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
-                        if not invitation.is_valid():
-                            return Response(
-                                {"error": "Este código de invitación ha expirado."},
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
-                        if invitation.email.lower() != email:
-                            return Response(
-                                {
-                                    "error": "Este email no corresponde al código de invitación."
-                                },
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
-
-                        # Valid invitation
-                        user = User.objects.create(
-                            username=email,
-                            email=email,
-                            first_name=first_name,
-                            last_name=last_name,
-                            role=User.Roles.TEACHER,
-                            is_email_verified=True,
-                        )
-                        user.set_unusable_password()
-                        user.save()
-
-                        invitation.mark_used(user)
-
-                    except TeacherInvitationCode.DoesNotExist:
-                        return Response(
-                            {"error": "Código de invitación inválido."},
-                            status=status.HTTP_400_BAD_REQUEST,
-                        )
-                elif role == User.Roles.TUTOR:
-                    if not invitation_code:
-                        return Response(
-                            {
-                                "error": "Se requiere código de invitación para registrarse como padre/tutor."
-                            },
-                            status=status.HTTP_400_BAD_REQUEST,
-                        )
-
-                    try:
-                        invitation = TutorInvitationCode.objects.get(
-                            code=invitation_code
-                        )
-                        if invitation.used:
-                            return Response(
-                                {
-                                    "error": "Este código de invitación ya ha sido utilizado."
-                                },
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
-                        if not invitation.is_valid():
-                            return Response(
-                                {"error": "Este código de invitación ha expirado."},
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
-                        if invitation.email.lower() != email:
-                            return Response(
-                                {
-                                    "error": "Este email no corresponde al código de invitación."
-                                },
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
-
-                        user = User.objects.create(
-                            username=email,
-                            email=email,
-                            first_name=first_name,
-                            last_name=last_name,
-                            role=User.Roles.TUTOR,
-                            is_email_verified=True,
-                        )
-                        user.set_unusable_password()
-                        user.save()
-
-                        invitation.mark_used(user)
-
-                    except TutorInvitationCode.DoesNotExist:
-                        return Response(
-                            {"error": "Código de invitación inválido."},
-                            status=status.HTTP_400_BAD_REQUEST,
-                        )
-                else:
-                    # Student registration
-                    user = User.objects.create(
-                        username=email,
-                        email=email,
-                        first_name=first_name,
-                        last_name=last_name,
-                        role=User.Roles.STUDENT,
-                        is_email_verified=True,
-                    )
-                    user.set_unusable_password()
-                    user.save()
+                # Create as STUDENT by default; role can be upgraded via
+                # the complete-google-registration endpoint after authentication
+                user = User.objects.create(
+                    username=email,
+                    email=email,
+                    first_name=first_name,
+                    last_name=last_name,
+                    role=User.Roles.STUDENT,
+                    is_email_verified=True,
+                )
+                user.set_unusable_password()
+                user.save()
 
             # If user exists but wasn't verified, verify them now
             if not user.is_email_verified:
@@ -752,6 +594,7 @@ class GoogleLoginView(APIView):
                     "refresh": str(refresh),
                     "access": str(refresh.access_token),
                     "user": UserSerializer(user).data,
+                    "is_new_user": is_new_user,
                 }
             )
 
@@ -768,3 +611,62 @@ class GoogleLoginView(APIView):
                 {"error": f"Error interno: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+
+class CompleteGoogleRegistrationView(APIView):
+    """
+    Upgrades a Google-authenticated user's role to TEACHER or TUTOR
+    by validating their invitation code. Called after the initial Google login
+    when the user wants to register as a teacher or tutor.
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = CompleteGoogleRegistrationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        role = serializer.validated_data["role"]
+        invitation_code = serializer.validated_data["invitation_code"]
+        user = request.user
+
+        if role == "TEACHER":
+            InvitationModel = TeacherInvitationCode
+        else:
+            InvitationModel = TutorInvitationCode
+
+        try:
+            invitation = InvitationModel.objects.get(code=invitation_code)
+        except InvitationModel.DoesNotExist:
+            return Response(
+                {"error": "Código de invitación inválido."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if invitation.used:
+            return Response(
+                {"error": "Este código de invitación ya ha sido utilizado."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not invitation.is_valid():
+            return Response(
+                {"error": "Este código de invitación ha expirado."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if invitation.email.lower() != user.email.lower():
+            return Response(
+                {"error": "Este código de invitación no corresponde a tu email."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.role = role
+        user.save(update_fields=["role"])
+        invitation.mark_used(user)
+
+        return Response(
+            {
+                "message": f"Rol actualizado a {role} exitosamente.",
+                "user": UserSerializer(user).data,
+            },
+            status=status.HTTP_200_OK,
+        )

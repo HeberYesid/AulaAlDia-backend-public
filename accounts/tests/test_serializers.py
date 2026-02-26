@@ -175,11 +175,8 @@ class TestRegisterSerializer:
 class TestLoginSerializer:
     """Test LoginSerializer validation"""
     
-    @patch('accounts.serializers.verify_turnstile_token')
-    def test_login_success(self, mock_verify_turnstile, create_user):
+    def test_login_success(self, create_user):
         """Test successful login"""
-        mock_verify_turnstile.return_value = True
-        
         user = create_user(
             email='user@test.com',
             username='user@test.com',
@@ -191,7 +188,6 @@ class TestLoginSerializer:
         data = {
             'email': 'user@test.com',
             'password': 'password123',
-            'turnstile_token': 'valid_token'
         }
         
         request = MagicMock()
@@ -206,36 +202,12 @@ class TestLoginSerializer:
         assert 'user' in validated_data
         assert validated_data['user']['email'] == 'user@test.com'
     
-    @patch('accounts.serializers.verify_turnstile_token')
-    def test_login_invalid_turnstile(self, mock_verify_turnstile):
-        """Test login fails with invalid turnstile"""
-        mock_verify_turnstile.return_value = False
-        
-        data = {
-            'email': 'user@test.com',
-            'password': 'password123',
-            'turnstile_token': 'invalid_token'
-        }
-        
-        request = MagicMock()
-        request.META = {'REMOTE_ADDR': '127.0.0.1'}
-        
-        serializer = LoginSerializer(data=data, context={'request': request})
-        
-        with pytest.raises(AuthenticationFailed) as exc_info:
-            serializer.is_valid(raise_exception=True)
-        
-        assert 'Verificación de seguridad fallida' in str(exc_info.value)
-    
-    @patch('accounts.serializers.verify_turnstile_token')
-    def test_login_user_not_found(self, mock_verify_turnstile):
+    def test_login_user_not_found(self):
         """Test login fails when user doesn't exist"""
-        mock_verify_turnstile.return_value = True
         
         data = {
             'email': 'nonexistent@test.com',
             'password': 'password123',
-            'turnstile_token': 'valid_token'
         }
         
         request = MagicMock()
@@ -248,10 +220,8 @@ class TestLoginSerializer:
         
         assert 'Credenciales inválidas' in str(exc_info.value)
     
-    @patch('accounts.serializers.verify_turnstile_token')
-    def test_login_wrong_password(self, mock_verify_turnstile, create_user):
+    def test_login_wrong_password(self, create_user):
         """Test login fails with wrong password"""
-        mock_verify_turnstile.return_value = True
         
         create_user(
             email='user@test.com',
@@ -262,7 +232,6 @@ class TestLoginSerializer:
         data = {
             'email': 'user@test.com',
             'password': 'wrong_password',
-            'turnstile_token': 'valid_token'
         }
         
         request = MagicMock()
@@ -275,10 +244,8 @@ class TestLoginSerializer:
         
         assert 'Credenciales inválidas' in str(exc_info.value)
     
-    @patch('accounts.serializers.verify_turnstile_token')
-    def test_login_email_not_verified(self, mock_verify_turnstile, create_user):
+    def test_login_email_not_verified(self, create_user):
         """Test login fails when email is not verified"""
-        mock_verify_turnstile.return_value = True
         
         user = create_user(
             email='user@test.com',
@@ -291,7 +258,6 @@ class TestLoginSerializer:
         data = {
             'email': 'user@test.com',
             'password': 'password123',
-            'turnstile_token': 'valid_token'
         }
         
         request = MagicMock()

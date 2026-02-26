@@ -16,7 +16,6 @@ class TestForgotPasswordAPI:
         url = reverse('forgot-password')
         data = {
             'email': student_user.email,
-            'turnstile_token': 'test_token'
         }
         response = api_client.post(url, data, format='json')
         
@@ -32,23 +31,11 @@ class TestForgotPasswordAPI:
         url = reverse('forgot-password')
         data = {
             'email': 'nonexistent@example.com',
-            'turnstile_token': 'test_token'
         }
         response = api_client.post(url, data, format='json')
         
         # Should return 200 to prevent user enumeration
         assert response.status_code == 200
-    
-    def test_forgot_password_without_turnstile(self, api_client, student_user):
-        """Test forgot password without turnstile token"""
-        url = reverse('forgot-password')
-        data = {
-            'email': student_user.email
-        }
-        response = api_client.post(url, data, format='json')
-        
-        # Should fail validation
-        assert response.status_code == 400
 
 
 @pytest.mark.django_db
