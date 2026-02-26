@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Invitación de Profesor - DevTrack</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6f8;padding:40px 0;">
+    <tr>
+      <td align="center">
+        <table width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">
+          <!-- Header -->
+          <tr>
+            <td style="background:#188038;padding:32px 40px;text-align:center;">
+              <h1 style="margin:0;color:#ffffff;font-size:24px;font-weight:700;letter-spacing:.5px;">DevTrack</h1>
+              <p style="margin:8px 0 0;color:#ceead6;font-size:13px;">Invitación para Profesores</p>
+            </td>
+          </tr>
+          <!-- Body -->
+          <tr>
+            <td style="padding:40px 40px 32px;">
+              <h2 style="margin:0 0 16px;color:#202124;font-size:20px;">¡Has sido invitado como Profesor!</h2>
+              <p style="margin:0 0 24px;color:#5f6368;font-size:15px;line-height:1.6;">
+                Hola,<br />
+                Has sido invitado a unirte a <strong>DevTrack</strong> como profesor.
+                Usa el código a continuación para completar tu registro.
+              </p>
+              <!-- Code block -->
+              <table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 28px;">
+                <tr>
+                  <td align="center" style="background:#e6f4ea;border-radius:8px;padding:24px;">
+                    <span style="font-size:34px;font-weight:700;letter-spacing:8px;color:#188038;font-family:'Courier New',monospace;">{{ invitation.code }}</span>
+                  </td>
+                </tr>
+              </table>
+              <!-- CTA button -->
+              <table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 28px;">
+                <tr>
+                  <td align="center">
+                    <a href="{{ register_url }}" style="display:inline-block;background:#188038;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;padding:12px 32px;border-radius:6px;">Completar registro</a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:0 0 8px;color:#5f6368;font-size:14px;">
+                ⏱ Código válido hasta: <strong>{{ invitation.expires_at|date:"d/m/Y H:i" }}</strong>
+              </p>
+              <p style="margin:0;color:#5f6368;font-size:14px;">
+                O visita: <a href="{{ register_url }}" style="color:#188038;">{{ register_url }}</a>
+              </p>
+            </td>
+          </tr>
+          <!-- Footer -->
+          <tr>
+            <td style="background:#f8f9fa;padding:20px 40px;border-top:1px solid #e8eaed;text-align:center;">
+              <p style="margin:0;color:#9aa0a6;font-size:12px;">© 2026 DevTrack · Si no esperabas esta invitación, puedes ignorar este correo.</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

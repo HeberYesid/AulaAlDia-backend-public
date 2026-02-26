@@ -1,0 +1,19 @@
+DevTrack — Invitación de Profesor
+==================================
+
+¡Hola!
+
+Has sido invitado a unirte a DevTrack como profesor.
+
+Tu código de invitación es:
+
+  {{ invitation.code }}
+
+Para completar tu registro, visita:
+  {{ register_url }}
+
+Código válido hasta: {{ invitation.expires_at|date:"d/m/Y H:i" }}
+
+Si no esperabas esta invitación, puedes ignorar este mensaje.
+
+— Equipo DevTrack

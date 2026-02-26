@@ -1,0 +1,20 @@
+DevTrack — Invitación de Padre/Tutor
+=====================================
+
+¡Hola!
+
+Has sido invitado a unirte a DevTrack como padre/tutor observador.
+Podrás hacer seguimiento del progreso académico de tu hijo/a.
+
+Tu código de invitación es:
+
+  {{ invitation.code }}
+
+Para completar tu registro, visita:
+  {{ register_url }}
+
+Código válido hasta: {{ invitation.expires_at|date:"d/m/Y H:i" }}
+
+Si no esperabas esta invitación, puedes ignorar este mensaje.
+
+— Equipo DevTrack

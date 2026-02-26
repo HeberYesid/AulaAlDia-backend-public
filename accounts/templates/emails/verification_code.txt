@@ -1,0 +1,14 @@
+DevTrack — Verificación de cuenta
+==================================
+
+Hola{% if user.first_name %} {{ user.first_name }}{% endif %},
+
+Tu código de verificación es:
+
+  {{ code }}
+
+Este código es válido por 15 minutos.
+
+Si no creaste una cuenta en DevTrack, ignora este mensaje.
+
+— Equipo DevTrack
