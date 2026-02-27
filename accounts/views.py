@@ -587,6 +587,23 @@ class GoogleLoginView(APIView):
                 user.is_email_verified = True
                 user.save()
 
+            # Capture previous login info before updating
+            prev_last_login = user.last_login
+            prev_last_login_ip = getattr(user, "last_login_ip", None)
+
+            # Extract client IP
+            client_ip = None
+            forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
+            if forwarded_for:
+                client_ip = forwarded_for.split(",")[0].strip()
+            else:
+                client_ip = request.META.get("REMOTE_ADDR")
+
+            # Update last login fields
+            user.last_login = timezone.now()
+            user.last_login_ip = client_ip
+            user.save(update_fields=["last_login", "last_login_ip"])
+
             refresh = RefreshToken.for_user(user)
 
             return Response(
@@ -595,6 +612,10 @@ class GoogleLoginView(APIView):
                     "access": str(refresh.access_token),
                     "user": UserSerializer(user).data,
                     "is_new_user": is_new_user,
+                    "last_login_at": prev_last_login.isoformat()
+                    if prev_last_login
+                    else None,
+                    "last_login_ip": prev_last_login_ip,
                 }
             )
 

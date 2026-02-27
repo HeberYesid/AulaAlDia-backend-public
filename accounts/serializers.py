@@ -1,5 +1,6 @@
 from typing import Any
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -131,11 +132,32 @@ class LoginSerializer(serializers.Serializer):
                 "Debes verificar tu correo con el código de 6 dígitos para iniciar sesión."
             )
 
+        # Capture previous login info before updating
+        prev_last_login = user.last_login
+        prev_last_login_ip = user.last_login_ip
+
+        # Extract client IP
+        request = self.context.get("request")
+        client_ip = None
+        if request:
+            forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
+            if forwarded_for:
+                client_ip = forwarded_for.split(",")[0].strip()
+            else:
+                client_ip = request.META.get("REMOTE_ADDR")
+
+        # Update last login fields
+        user.last_login = timezone.now()
+        user.last_login_ip = client_ip
+        user.save(update_fields=["last_login", "last_login_ip"])
+
         refresh = RefreshToken.for_user(user)
         data: dict[str, Any] = {
             "refresh": str(refresh),
             "access": str(refresh.access_token),
             "user": UserSerializer(user).data,
+            "last_login_at": prev_last_login.isoformat() if prev_last_login else None,
+            "last_login_ip": prev_last_login_ip,
         }
         return data
 

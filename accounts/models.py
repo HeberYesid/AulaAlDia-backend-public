@@ -20,6 +20,11 @@ class User(AbstractUser):
         default=30,
         help_text="Tiempo de inactividad en minutos antes de cerrar sesión automáticamente (5-120 minutos)",
     )
+    last_login_ip = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        help_text="Dirección IP de la última sesión iniciada",
+    )
     tutor = models.ForeignKey(
         "self",
         on_delete=models.SET_NULL,
