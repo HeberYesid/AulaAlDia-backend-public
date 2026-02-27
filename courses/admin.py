@@ -1,5 +1,12 @@
 from django.contrib import admin
-from .models import Subject, Enrollment, Exercise, StudentExerciseResult, Notification
+from .models import (
+    Subject,
+    Enrollment,
+    Exercise,
+    StudentExerciseResult,
+    Notification,
+    Observation,
+)
 
 
 @admin.register(Subject)
@@ -25,7 +32,14 @@ class ExerciseAdmin(admin.ModelAdmin):
 
 @admin.register(StudentExerciseResult)
 class StudentExerciseResultAdmin(admin.ModelAdmin):
-    list_display = ("id", "enrollment", "exercise", "status", "created_at", "updated_at")
+    list_display = (
+        "id",
+        "enrollment",
+        "exercise",
+        "status",
+        "created_at",
+        "updated_at",
+    )
     search_fields = ("enrollment__student__email", "exercise__name")
     list_filter = ("status", "exercise__subject")
 
@@ -35,5 +49,22 @@ class NotificationAdmin(admin.ModelAdmin):
     list_display = ("id", "user", "notification_type", "title", "is_read", "created_at")
     search_fields = ("user__email", "title", "message")
     list_filter = ("notification_type", "is_read", "created_at")
+    readonly_fields = ("created_at",)
+    list_per_page = 50
+
+
+@admin.register(Observation)
+class ObservationAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "student",
+        "teacher",
+        "category",
+        "title",
+        "subject",
+        "created_at",
+    )
+    search_fields = ("student__email", "teacher__email", "title", "description")
+    list_filter = ("category", "created_at", "subject")
     readonly_fields = ("created_at",)
     list_per_page = 50

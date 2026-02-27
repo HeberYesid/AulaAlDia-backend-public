@@ -20,6 +20,7 @@ from .models import (
     StudentExerciseResult,
     Notification,
     CalendarEvent,
+    Observation,
 )
 from .serializers import (
     SubjectSerializer,
@@ -29,6 +30,7 @@ from .serializers import (
     CSVUploadSerializer,
     NotificationSerializer,
     CalendarEventSerializer,
+    ObservationSerializer,
 )
 from .permissions import (
     IsOwnerTeacherOrAdmin,
@@ -1138,3 +1140,75 @@ class CalendarViewSet(viewsets.ModelViewSet):
             "OTHER": "#6c757d",  # Grey
         }
         return colors.get(event_type, "#6c757d")
+
+
+class ObservationViewSet(viewsets.ModelViewSet):
+    """ViewSet for managing teacher observations about student behavior."""
+
+    serializer_class = ObservationSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = Observation.objects.select_related("teacher", "student", "subject")
+
+        role = getattr(user, "role", None)
+        if role == "ADMIN" or role == "TEACHER":
+            # Teachers and admins see all observations
+            pass
+        elif role == "TUTOR":
+            student_ids = _get_tutor_student_ids(user)
+            qs = qs.filter(student_id__in=student_ids)
+        else:
+            # Students only see their own observations
+            qs = qs.filter(student=user)
+
+        # Optional query-param filters
+        student_id = self.request.query_params.get("student")
+        if student_id:
+            qs = qs.filter(student_id=student_id)
+
+        category = self.request.query_params.get("category")
+        if category:
+            qs = qs.filter(category=category)
+
+        subject_id = self.request.query_params.get("subject")
+        if subject_id:
+            qs = qs.filter(subject_id=subject_id)
+
+        return qs
+
+    def get_permissions(self):
+        if self.action in ["create"]:
+            return [permissions.IsAuthenticated(), IsTeacherOrAdmin()]
+        if self.action in ["update", "partial_update", "destroy"]:
+            return [
+                permissions.IsAuthenticated(),
+                IsTeacherOrAdmin(),
+            ]
+        return super().get_permissions()
+
+    def perform_destroy(self, instance):
+        """Only the author teacher or an admin can delete."""
+        user = self.request.user
+        if getattr(user, "role", None) != "ADMIN" and instance.teacher_id != user.id:
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied(
+                "Solo el autor o un administrador puede eliminar esta observaci\u00f3n."
+            )
+        instance.delete()
+
+    def perform_update(self, serializer):
+        """Only the author teacher or an admin can update."""
+        user = self.request.user
+        if (
+            getattr(user, "role", None) != "ADMIN"
+            and serializer.instance.teacher_id != user.id
+        ):
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied(
+                "Solo el autor o un administrador puede editar esta observaci\u00f3n."
+            )
+        serializer.save()

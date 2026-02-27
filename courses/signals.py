@@ -2,8 +2,9 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.contrib.auth import get_user_model
 
-from .models import Enrollment, StudentExerciseResult, Exercise, Subject
+from .models import Enrollment, StudentExerciseResult, Exercise, Subject, Observation
 from notifications.models import Notification
+from .models import Notification as CourseNotification
 
 User = get_user_model()
 
@@ -11,38 +12,33 @@ User = get_user_model()
 @receiver(post_save, sender=User)
 def enroll_new_student_in_demo(sender, instance, created, **kwargs):
     """Enroll new students in a demo subject automatically"""
-    if created and instance.role == 'STUDENT':
+    if created and instance.role == "STUDENT":
         # Find or create Demo subject
-        demo_subject = Subject.objects.filter(code='DEMO-101').first()
-        
+        demo_subject = Subject.objects.filter(code="DEMO-101").first()
+
         if not demo_subject:
             # Try to find a teacher or admin to own the subject
-            teacher = User.objects.filter(role__in=['TEACHER', 'ADMIN']).first()
+            teacher = User.objects.filter(role__in=["TEACHER", "ADMIN"]).first()
             if teacher:
                 demo_subject = Subject.objects.create(
-                    name='Materia de Demostración',
-                    code='DEMO-101',
-                    teacher=teacher
+                    name="Materia de Demostración", code="DEMO-101", teacher=teacher
                 )
                 # Create some demo exercises
                 Exercise.objects.create(
                     subject=demo_subject,
-                    name='Ejercicio 1: Bienvenida',
+                    name="Ejercicio 1: Bienvenida",
                     order=1,
-                    description='¡Bienvenido a DevTrack! Este es un ejercicio de ejemplo para que conozcas la plataforma.'
+                    description="¡Bienvenido a DevTrack! Este es un ejercicio de ejemplo para que conozcas la plataforma.",
                 )
                 Exercise.objects.create(
                     subject=demo_subject,
-                    name='Ejercicio 2: Tu primer entregable',
+                    name="Ejercicio 2: Tu primer entregable",
                     order=2,
-                    description='Este es otro ejercicio de ejemplo. En una materia real, aquí verías los detalles de la tarea.'
+                    description="Este es otro ejercicio de ejemplo. En una materia real, aquí verías los detalles de la tarea.",
                 )
-        
+
         if demo_subject:
-            Enrollment.objects.get_or_create(
-                student=instance,
-                subject=demo_subject
-            )
+            Enrollment.objects.get_or_create(student=instance, subject=demo_subject)
 
 
 @receiver(post_save, sender=Enrollment)
@@ -56,17 +52,17 @@ def notify_enrollment_created(sender, instance: Enrollment, created: bool, **kwa
         Notification.objects.create(
             recipient=instance.student,
             type=Notification.Type.ENROLLMENT_CREATED,
-            title=f'📚 Inscrito en {subject.code}',
-            message=f'Has sido inscrito en {subject.name}. Profesor: {subject.teacher.email}',
-            link_url=f'/subjects/{subject.id}',
+            title=f"📚 Inscrito en {subject.code}",
+            message=f"Has sido inscrito en {subject.name}. Profesor: {subject.teacher.email}",
+            link_url=f"/subjects/{subject.id}",
         )
         # Notify teacher
         Notification.objects.create(
             recipient=subject.teacher,
             type=Notification.Type.ENROLLMENT_CREATED,
-            title=f'👥 Nuevo estudiante en {subject.code}',
-            message=f'{instance.student.email} fue inscrito en tu materia.',
-            link_url=f'/subjects/{subject.id}',
+            title=f"👥 Nuevo estudiante en {subject.code}",
+            message=f"{instance.student.email} fue inscrito en tu materia.",
+            link_url=f"/subjects/{subject.id}",
         )
     except Exception as e:
         # Avoid breaking main flow on notification errors
@@ -74,46 +70,48 @@ def notify_enrollment_created(sender, instance: Enrollment, created: bool, **kwa
 
 
 @receiver(post_save, sender=StudentExerciseResult)
-def notify_result_updated(sender, instance: StudentExerciseResult, created: bool, **kwargs):
+def notify_result_updated(
+    sender, instance: StudentExerciseResult, created: bool, **kwargs
+):
     """Notify student and teacher when a result is created or updated"""
     try:
         enrollment = instance.enrollment
         subject = enrollment.subject
-        
+
         status_emoji = {
-            'GREEN': '🟢',
-            'YELLOW': '🟡',
-            'RED': '🔴',
-            'SUBMITTED': '🔵'
-        }.get(instance.status, '📊')
-        
-        if instance.status == 'SUBMITTED':
+            "GREEN": "🟢",
+            "YELLOW": "🟡",
+            "RED": "🔴",
+            "SUBMITTED": "🔵",
+        }.get(instance.status, "📊")
+
+        if instance.status == "SUBMITTED":
             # Notify Teacher about submission
             Notification.objects.create(
                 recipient=subject.teacher,
-                type=Notification.Type.GENERAL, # Fallback as SUBMISSION_CREATED is not in current Type enum for notifications app?
-                title=f'📄 Nueva entrega en {subject.code}',
+                type=Notification.Type.GENERAL,  # Fallback as SUBMISSION_CREATED is not in current Type enum for notifications app?
+                title=f"📄 Nueva entrega en {subject.code}",
                 message=f"El estudiante {enrollment.student.email} ha entregado el ejercicio '{instance.exercise.name}'.",
-                link_url=f'/subjects/{subject.id}',
+                link_url=f"/subjects/{subject.id}",
             )
 
         if created:
             # Notify student about new result
             Notification.objects.create(
                 recipient=enrollment.student,
-                type=Notification.Type.GENERAL, # Fallback
-                title=f'{status_emoji} Nuevo resultado en {subject.code}',
+                type=Notification.Type.GENERAL,  # Fallback
+                title=f"{status_emoji} Nuevo resultado en {subject.code}",
                 message=f"Ejercicio '{instance.exercise.name}' calificado como {instance.status}.",
-                link_url=f'/subjects/{subject.id}',
+                link_url=f"/subjects/{subject.id}",
             )
         else:
             # Notify student about result update
             Notification.objects.create(
                 recipient=enrollment.student,
                 type=Notification.Type.RESULTS_UPDATED,
-                title=f'{status_emoji} Resultado actualizado en {subject.code}',
+                title=f"{status_emoji} Resultado actualizado en {subject.code}",
                 message=f"El ejercicio '{instance.exercise.name}' fue actualizado a {instance.status}.",
-                link_url=f'/subjects/{subject.id}',
+                link_url=f"/subjects/{subject.id}",
             )
     except Exception as e:
         print(f"Error creating result notification: {e}")
@@ -126,23 +124,59 @@ def notify_exercise_created(sender, instance: Exercise, created: bool, **kwargs)
         return
     try:
         subject = instance.subject
-        enrollments = subject.enrollments.select_related('student').all()
-        
+        enrollments = subject.enrollments.select_related("student").all()
+
         # Notify all enrolled students
         notifications = []
         for enrollment in enrollments:
             notifications.append(
                 Notification(
                     recipient=enrollment.student,
-                    type=Notification.Type.GENERAL, # Fallback
-                    title=f'Nuevo ejercicio en {subject.code}',
+                    type=Notification.Type.GENERAL,  # Fallback
+                    title=f"Nuevo ejercicio en {subject.code}",
                     message=f"Se creó el ejercicio '{instance.name}' en {subject.name}.",
-                    link_url=f'/subjects/{subject.id}',
+                    link_url=f"/subjects/{subject.id}",
                 )
             )
-        
+
         # Bulk create for better performance
         if notifications:
             Notification.objects.bulk_create(notifications)
     except Exception as e:
         print(f"Error creating exercise notification: {e}")
+
+
+@receiver(post_save, sender=Observation)
+def notify_observation_created(sender, instance: Observation, created: bool, **kwargs):
+    """Notify student and tutor when a new observation is created"""
+    if not created:
+        return
+    try:
+        category_label = instance.get_category_display()
+        subject_info = f" en {instance.subject.code}" if instance.subject else ""
+
+        # Notify student
+        CourseNotification.objects.create(
+            user=instance.student,
+            notification_type=CourseNotification.NotificationType.OBSERVATION_CREATED,
+            title=f"\U0001f4cb Nueva observaci\u00f3n: {category_label}",
+            message=f'Tu profesor {instance.teacher.first_name} {instance.teacher.last_name} registr\u00f3 una observaci\u00f3n{subject_info}: "{instance.title}".',
+            link="/observer",
+        )
+
+        # Notify tutor if the student has one assigned
+        tutor = getattr(instance.student, "tutor", None)
+        if tutor:
+            student_name = (
+                f"{instance.student.first_name} {instance.student.last_name}".strip()
+                or instance.student.email
+            )
+            CourseNotification.objects.create(
+                user=tutor,
+                notification_type=CourseNotification.NotificationType.OBSERVATION_CREATED,
+                title=f"\U0001f4cb Observaci\u00f3n sobre {student_name}",
+                message=f'El profesor {instance.teacher.first_name} {instance.teacher.last_name} registr\u00f3 una observaci\u00f3n{subject_info} sobre {student_name}: "{instance.title}".',
+                link="/observer",
+            )
+    except Exception as e:
+        print(f"Error creating observation notification: {e}")

@@ -8,6 +8,7 @@ from .models import (
     StudentExerciseResult,
     Notification,
     CalendarEvent,
+    Observation,
 )
 from .validators import validate_file_content
 
@@ -300,3 +301,77 @@ class CalendarEventSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = ["created_at"]
+
+
+class ObservationSerializer(serializers.ModelSerializer):
+    teacher_name = serializers.SerializerMethodField()
+    student_name = serializers.SerializerMethodField()
+    student_email = serializers.EmailField(write_only=True, required=True)
+    student_email_display = serializers.EmailField(
+        source="student.email", read_only=True
+    )
+    subject_name = serializers.CharField(source="subject.name", read_only=True)
+    category_display = serializers.CharField(
+        source="get_category_display", read_only=True
+    )
+
+    class Meta:
+        model = Observation
+        fields = [
+            "id",
+            "teacher",
+            "teacher_name",
+            "student",
+            "student_name",
+            "student_email",
+            "student_email_display",
+            "subject",
+            "subject_name",
+            "category",
+            "category_display",
+            "title",
+            "description",
+            "created_at",
+        ]
+        read_only_fields = ["teacher", "student", "created_at"]
+
+    def get_teacher_name(self, obj):
+        return f"{obj.teacher.first_name} {obj.teacher.last_name}".strip()
+
+    def get_student_name(self, obj):
+        return f"{obj.student.first_name} {obj.student.last_name}".strip()
+
+    def validate_student_email(self, value):
+        """Validate that the email belongs to an existing student"""
+        email = value.lower().strip()
+        try:
+            student = User.objects.get(email=email)
+        except User.DoesNotExist:
+            raise serializers.ValidationError(
+                f"No se encontr\u00f3 ning\u00fan usuario con el email {email}."
+            )
+        if student.role != "STUDENT":
+            raise serializers.ValidationError(
+                f"El usuario {email} no es un estudiante."
+            )
+        return email
+
+    def validate_subject(self, value):
+        """If a subject is provided, validate it exists"""
+        if value is None:
+            return value
+        request = self.context.get("request")
+        user = request.user if request else None
+        if user and user.role == "TEACHER" and value.teacher_id != user.id:
+            raise serializers.ValidationError(
+                "Solo puedes crear observaciones en materias que te pertenecen."
+            )
+        return value
+
+    def create(self, validated_data):
+        email = validated_data.pop("student_email")
+        student = User.objects.get(email=email)
+        request = self.context["request"]
+        validated_data["teacher"] = request.user
+        validated_data["student"] = student
+        return super().create(validated_data)
