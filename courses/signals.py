@@ -2,7 +2,7 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.contrib.auth import get_user_model
 
-from .models import Enrollment, StudentExerciseResult, Exercise, Subject, Observation
+from .models import Enrollment, StudentExerciseResult, Exercise, Subject, Observation, Absence
 from notifications.models import Notification
 from .models import Notification as CourseNotification
 
@@ -180,3 +180,47 @@ def notify_observation_created(sender, instance: Observation, created: bool, **k
             )
     except Exception as e:
         print(f"Error creating observation notification: {e}")
+
+
+@receiver(post_save, sender=Absence)
+def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
+    """Notify student and tutor when an absence is recorded."""
+    if not created:
+        return
+    try:
+        enrollment = instance.enrollment
+        subject = enrollment.subject
+        student = enrollment.student
+        justified_label = "Justificada" if instance.justified else "Injustificada"
+
+        # Notify student
+        CourseNotification.objects.create(
+            user=student,
+            notification_type=CourseNotification.NotificationType.ABSENCE_RECORDED,
+            title=f"\U0001f4cb Falta registrada en {subject.code}",
+            message=(
+                f"Se registr\u00f3 una falta ({justified_label}) el {instance.date.strftime('%d/%m/%Y')} "
+                f"en {subject.name}."
+            ),
+            link="/absences",
+        )
+
+        # Notify tutor if the student has one assigned
+        tutor = getattr(student, "tutor", None)
+        if tutor:
+            student_name = (
+                f"{student.first_name} {student.last_name}".strip()
+                or student.email
+            )
+            CourseNotification.objects.create(
+                user=tutor,
+                notification_type=CourseNotification.NotificationType.ABSENCE_RECORDED,
+                title=f"\U0001f4cb Falta de {student_name} en {subject.code}",
+                message=(
+                    f"Se registr\u00f3 una falta ({justified_label}) el {instance.date.strftime('%d/%m/%Y')} "
+                    f"para {student_name} en {subject.name}."
+                ),
+                link="/absences",
+            )
+    except Exception as e:
+        print(f"Error creating absence notification: {e}")
