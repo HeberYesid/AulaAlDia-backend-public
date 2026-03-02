@@ -34,7 +34,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
     def read_all(self, request, pk=None):
         conversation = self.get_object()
         conversation.messages.exclude(sender=request.user).update(is_read=True)
-        return Response({"status": "marked as read"})
+        return Response({"message": "Conversación marcada como leída."})
 
     @extend_schema(
         summary="Start conversation",
@@ -49,7 +49,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
         recipient_id = request.data.get("recipient_id")
         if not recipient_id:
             return Response(
-                {"error": "recipient_id is required"},
+                {"detail": "Debes seleccionar un destinatario."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -57,12 +57,14 @@ class ConversationViewSet(viewsets.ModelViewSet):
             recipient = User.objects.get(id=recipient_id)
         except User.DoesNotExist:
             return Response(
-                {"error": "User not found"}, status=status.HTTP_404_NOT_FOUND
+                {"detail": "El usuario seleccionado no existe."},
+                status=status.HTTP_404_NOT_FOUND,
             )
 
         if recipient == request.user:
             return Response(
-                {"error": "Cannot message yourself"}, status=status.HTTP_400_BAD_REQUEST
+                {"detail": "No puedes enviarte mensajes a ti mismo."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         # Check if conversation already exists
@@ -104,7 +106,7 @@ class MessageViewSet(viewsets.ModelViewSet):
 
         if not conversation_id or not content:
             return Response(
-                {"error": "conversation_id and content are required"},
+                {"detail": "El mensaje no puede estar vacío."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -114,7 +116,8 @@ class MessageViewSet(viewsets.ModelViewSet):
             )
         except Conversation.DoesNotExist:
             return Response(
-                {"error": "Conversation not found"}, status=status.HTTP_404_NOT_FOUND
+                {"detail": "La conversación no existe o no tienes acceso a ella."},
+                status=status.HTTP_404_NOT_FOUND,
             )
 
         message = Message.objects.create(

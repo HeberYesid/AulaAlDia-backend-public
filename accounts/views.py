@@ -226,7 +226,7 @@ class ProfileView(APIView):
         for field in request.data.keys():
             if field not in allowed_fields:
                 return Response(
-                    {"detail": f"No se permite actualizar el campo: {field}"},
+                    {"detail": "Solo puedes actualizar tu nombre y tiempo de sesión."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -260,7 +260,9 @@ class ChangePasswordView(APIView):
 
         if not current_password or not new_password:
             return Response(
-                {"detail": "Se requieren current_password y new_password"},
+                {
+                    "detail": "Debes proporcionar tu contraseña actual y la nueva contraseña."
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -310,7 +312,8 @@ class ForgotPasswordView(APIView):
 
         if not email:
             return Response(
-                {"detail": "El email es requerido"}, status=status.HTTP_400_BAD_REQUEST
+                {"detail": "Debes ingresar tu correo electrónico para continuar."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
@@ -344,7 +347,9 @@ class ResetPasswordView(APIView):
 
         if not all([email, code, new_password]):
             return Response(
-                {"detail": "Email, código y nueva contraseña son requeridos"},
+                {
+                    "detail": "Debes ingresar tu correo, el código de verificación y la nueva contraseña."
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -623,13 +628,17 @@ class GoogleLoginView(APIView):
             # Invalid token
             print(f"❌ Google Token Verification Failed: {str(e)}")
             return Response(
-                {"error": f"Token de Google inválido: {str(e)}"},
+                {
+                    "detail": "La verificación con Google falló. Por favor, intenta de nuevo."
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except Exception as e:
             print(f"❌ Google Login Error: {str(e)}")
             return Response(
-                {"error": f"Error interno: {str(e)}"},
+                {
+                    "detail": "Ocurrió un error inesperado al iniciar sesión con Google. Por favor, intenta de nuevo más tarde."
+                },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 

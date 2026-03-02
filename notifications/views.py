@@ -20,9 +20,9 @@ class NotificationViewSet(viewsets.ModelViewSet):
 
     def update(self, request, *args, **kwargs):
         # Limit updates to 'is_read'
-        partial = kwargs.pop('partial', False)
+        partial = kwargs.pop("partial", False)
         instance = self.get_object()
-        data = {'is_read': request.data.get('is_read', True)}
+        data = {"is_read": request.data.get("is_read", True)}
         serializer = self.get_serializer(instance, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
         self.perform_update(serializer)
@@ -32,41 +32,41 @@ class NotificationViewSet(viewsets.ModelViewSet):
         summary="Get unread count",
         responses={200: OpenApiTypes.OBJECT},
     )
-    @decorators.action(detail=False, methods=['get'], url_path='unread-count')
+    @decorators.action(detail=False, methods=["get"], url_path="unread-count")
     def unread_count(self, request):
         count = self.get_queryset().filter(is_read=False).count()
-        return Response({'unread': count})
+        return Response({"unread": count})
 
     @extend_schema(
         summary="Mark as read",
         request=None,
         responses={200: OpenApiTypes.OBJECT},
     )
-    @decorators.action(detail=True, methods=['post'], url_path='mark-read')
+    @decorators.action(detail=True, methods=["post"], url_path="mark-read")
     def mark_read(self, request, pk=None):
         notification = self.get_object()
         notification.is_read = True
         notification.save()
-        return Response({'status': 'marked as read'})
+        return Response({"message": "Notificación marcada como leída."})
 
     @extend_schema(
         summary="Mark all as read",
         request=None,
         responses={200: OpenApiTypes.OBJECT},
     )
-    @decorators.action(detail=False, methods=['post'], url_path='mark-all-read')
+    @decorators.action(detail=False, methods=["post"], url_path="mark-all-read")
     def mark_all_read(self, request):
         qs = self.get_queryset().filter(is_read=False)
         updated = qs.update(is_read=True)
-        return Response({'updated': updated})
-    
+        return Response({"updated": updated})
+
     @extend_schema(
         summary="Delete all notifications",
         request=None,
         responses={200: OpenApiTypes.OBJECT},
     )
-    @decorators.action(detail=False, methods=['post'], url_path='delete-all')
+    @decorators.action(detail=False, methods=["post"], url_path="delete-all")
     def delete_all(self, request):
         count = self.get_queryset().count()
         self.get_queryset().delete()
-        return Response({'deleted': count})
+        return Response({"deleted": count})

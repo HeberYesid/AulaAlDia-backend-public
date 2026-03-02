@@ -576,7 +576,9 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
 
         if not enrollment_id or not exercise_id or not result_status:
             return Response(
-                {"detail": "enrollment, exercise y status son requeridos."},
+                {
+                    "detail": "Faltan datos para registrar el resultado. Por favor, completa todos los campos."
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -708,7 +710,9 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
 
         if not exercise_id or not result_status:
             return Response(
-                {"detail": "Faltan datos requeridos (exercise_id, status)."},
+                {
+                    "detail": "Faltan datos para generar el feedback. Por favor, completa todos los campos."
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -761,7 +765,9 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
 
             traceback.print_exc()
             return Response(
-                {"detail": f"Error interno: {str(e)}"},
+                {
+                    "detail": "Ocurrió un error inesperado. Por favor, inténtalo de nuevo más tarde."
+                },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
         finally:
@@ -878,7 +884,7 @@ class StudentDashboardView(views.APIView):
 
         if user.role != "STUDENT":
             return Response(
-                {"error": "Este endpoint es solo para estudiantes"},
+                {"detail": "Esta sección es exclusiva para estudiantes."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
