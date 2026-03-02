@@ -9,6 +9,10 @@ from .models import (
     Notification,
     CalendarEvent,
     Observation,
+    Absence,
+    AcademicPeriod,
+    Bulletin,
+    BulletinEntry,
 )
 from .validators import validate_file_content
 
@@ -133,6 +137,7 @@ class ExerciseSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "subject",
+            "academic_period",
             "name",
             "order",
             "deadline",
@@ -375,3 +380,252 @@ class ObservationSerializer(serializers.ModelSerializer):
         validated_data["teacher"] = request.user
         validated_data["student"] = student
         return super().create(validated_data)
+
+
+class AbsenceSerializer(serializers.ModelSerializer):
+    """Serializer for student absences."""
+
+    student_email = serializers.EmailField(write_only=True, required=True)
+    student_email_display = serializers.EmailField(
+        source="enrollment.student.email", read_only=True
+    )
+    student_name = serializers.SerializerMethodField()
+    subject_id = serializers.IntegerField(write_only=True, required=True)
+    subject_name = serializers.CharField(
+        source="enrollment.subject.name", read_only=True
+    )
+    subject_code = serializers.CharField(
+        source="enrollment.subject.code", read_only=True
+    )
+    recorded_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Absence
+        fields = [
+            "id",
+            "enrollment",
+            "student_email",
+            "student_email_display",
+            "student_name",
+            "subject_id",
+            "subject_name",
+            "subject_code",
+            "date",
+            "justified",
+            "reason",
+            "recorded_by",
+            "recorded_by_name",
+            "created_at",
+        ]
+        read_only_fields = ["enrollment", "recorded_by", "created_at"]
+
+    def get_student_name(self, obj):
+        student = obj.enrollment.student
+        return f"{student.first_name} {student.last_name}".strip()
+
+    def get_recorded_by_name(self, obj):
+        if not obj.recorded_by:
+            return ""
+        return f"{obj.recorded_by.first_name} {obj.recorded_by.last_name}".strip()
+
+    def validate_student_email(self, value):
+        email = value.lower().strip()
+        try:
+            student = User.objects.get(email=email)
+        except User.DoesNotExist:
+            raise serializers.ValidationError(
+                f"No se encontr\u00f3 ning\u00fan usuario con el email {email}."
+            )
+        if student.role != "STUDENT":
+            raise serializers.ValidationError(
+                f"El usuario {email} no es un estudiante."
+            )
+        return email
+
+    def validate(self, attrs):
+        email = attrs.get("student_email")
+        subject_id = attrs.get("subject_id")
+        date = attrs.get("date")
+
+        if email and subject_id:
+            student = User.objects.get(email=email)
+            try:
+                enrollment = Enrollment.objects.get(
+                    student=student, subject_id=subject_id
+                )
+            except Enrollment.DoesNotExist:
+                raise serializers.ValidationError(
+                    {"detail": "El estudiante no est\u00e1 inscrito en esa materia."}
+                )
+
+            # Check teacher owns the subject
+            request = self.context.get("request")
+            user = request.user if request else None
+            if user and user.role == "TEACHER" and enrollment.subject.teacher_id != user.id:
+                raise serializers.ValidationError(
+                    {"detail": "Solo puedes registrar faltas en materias que te pertenecen."}
+                )
+
+            # Check for duplicate
+            if date and Absence.objects.filter(enrollment=enrollment, date=date).exists():
+                if not self.instance:  # Only check on create, not update
+                    raise serializers.ValidationError(
+                        {"detail": f"Ya existe una falta registrada para este estudiante en la fecha {date}."}
+                    )
+
+            attrs["_enrollment"] = enrollment
+
+        return attrs
+
+    def create(self, validated_data):
+        validated_data.pop("student_email")
+        validated_data.pop("subject_id")
+        enrollment = validated_data.pop("_enrollment")
+        request = self.context["request"]
+        validated_data["enrollment"] = enrollment
+        validated_data["recorded_by"] = request.user
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        # Only allow updating justified + reason fields
+        validated_data.pop("student_email", None)
+        validated_data.pop("subject_id", None)
+        validated_data.pop("_enrollment", None)
+        return super().update(instance, validated_data)
+
+
+# ---------------------------------------------------------------------------
+# Academic Period & Bulletin serializers
+# ---------------------------------------------------------------------------
+
+
+class AcademicPeriodSerializer(serializers.ModelSerializer):
+    label = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AcademicPeriod
+        fields = [
+            "id",
+            "year",
+            "period_number",
+            "is_closed",
+            "closed_at",
+            "created_by",
+            "created_at",
+            "label",
+        ]
+        read_only_fields = ["is_closed", "closed_at", "created_by", "created_at"]
+
+    def get_label(self, obj):
+        return str(obj)
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+        if request and request.user:
+            validated_data["created_by"] = request.user
+        return super().create(validated_data)
+
+
+class BulletinEntrySerializer(serializers.ModelSerializer):
+    subject_name = serializers.CharField(
+        source="enrollment.subject.name", read_only=True
+    )
+    subject_code = serializers.CharField(
+        source="enrollment.subject.code", read_only=True
+    )
+    student_email = serializers.EmailField(
+        source="enrollment.student.email", read_only=True
+    )
+
+    class Meta:
+        model = BulletinEntry
+        fields = [
+            "id",
+            "enrollment",
+            "subject_name",
+            "subject_code",
+            "student_email",
+            "grade",
+            "semaphore",
+            "green_count",
+            "yellow_count",
+            "red_count",
+            "total_exercises",
+            "observations_summary",
+            "absence_count",
+            "unjustified_absence_count",
+        ]
+        read_only_fields = fields
+
+
+class BulletinSerializer(serializers.ModelSerializer):
+    entries = BulletinEntrySerializer(many=True, read_only=True)
+    period_label = serializers.SerializerMethodField()
+    year = serializers.IntegerField(source="academic_period.year", read_only=True)
+    period_number = serializers.IntegerField(
+        source="academic_period.period_number", read_only=True
+    )
+    average_grade = serializers.SerializerMethodField()
+    student_email = serializers.EmailField(source="student.email", read_only=True)
+    student_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Bulletin
+        fields = [
+            "id",
+            "student",
+            "student_email",
+            "student_name",
+            "academic_period",
+            "period_label",
+            "year",
+            "period_number",
+            "average_grade",
+            "created_at",
+            "entries",
+        ]
+        read_only_fields = fields
+
+    def get_period_label(self, obj):
+        return str(obj.academic_period)
+
+    def get_average_grade(self, obj):
+        return obj.average_grade()
+
+    def get_student_name(self, obj):
+        return f"{obj.student.first_name} {obj.student.last_name}".strip()
+
+
+class BulletinListSerializer(serializers.ModelSerializer):
+    """Lightweight serializer for bulletin list view (no nested entries)."""
+
+    period_label = serializers.SerializerMethodField()
+    year = serializers.IntegerField(source="academic_period.year", read_only=True)
+    period_number = serializers.IntegerField(
+        source="academic_period.period_number", read_only=True
+    )
+    average_grade = serializers.SerializerMethodField()
+    total_subjects = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Bulletin
+        fields = [
+            "id",
+            "academic_period",
+            "period_label",
+            "year",
+            "period_number",
+            "average_grade",
+            "total_subjects",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_period_label(self, obj):
+        return str(obj.academic_period)
+
+    def get_average_grade(self, obj):
+        return obj.average_grade()
+
+    def get_total_subjects(self, obj):
+        return obj.entries.count()

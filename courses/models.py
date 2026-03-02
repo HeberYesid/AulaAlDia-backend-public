@@ -1,10 +1,52 @@
 from __future__ import annotations
 from django.db import models
 from django.contrib.auth import get_user_model
-from django.utils import timezone
 from django.core.validators import FileExtensionValidator
 
 User = get_user_model()
+
+
+class AcademicPeriod(models.Model):
+    """
+    Represents an academic period within a year (e.g. Year=2026, Period=1).
+    There are typically 4 periods per year.
+    Only admins can create and close periods.
+    """
+
+    PERIOD_CHOICES = [
+        (1, "Periodo 1"),
+        (2, "Periodo 2"),
+        (3, "Periodo 3"),
+        (4, "Periodo 4"),
+    ]
+
+    year = models.PositiveIntegerField(help_text="Año académico")
+    period_number = models.PositiveSmallIntegerField(
+        choices=PERIOD_CHOICES, help_text="Número de periodo (1-4)"
+    )
+    is_closed = models.BooleanField(
+        default=False,
+        help_text="Indica si el periodo fue cerrado y las notas congeladas",
+    )
+    closed_at = models.DateTimeField(
+        null=True, blank=True, help_text="Fecha y hora en que se cerró el periodo"
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_periods",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("year", "period_number")
+        ordering = ["-year", "-period_number"]
+
+    def __str__(self) -> str:
+        status = " (Cerrado)" if self.is_closed else ""
+        return f"{self.year} - Periodo {self.period_number}{status}"
 
 
 class Subject(models.Model):
@@ -43,8 +85,11 @@ class Enrollment(models.Model):
     def results_qs(self):
         return self.results.select_related("exercise")
 
-    def stats(self) -> dict:
+    def stats(self, academic_period=None) -> dict:
+        """Compute grade statistics, optionally scoped to an academic period."""
         qs = self.results_qs()
+        if academic_period is not None:
+            qs = qs.filter(exercise__academic_period=academic_period)
         total = qs.count()
         green = qs.filter(status=StudentExerciseResult.Status.GREEN).count()
         yellow = qs.filter(status=StudentExerciseResult.Status.YELLOW).count()
@@ -66,6 +111,20 @@ class Enrollment(models.Model):
             else:
                 semaphore = "RED"
 
+        # Absence stats
+        absence_qs = self.absences.all()
+        if academic_period is not None:
+            absence_qs = absence_qs.filter(
+                date__gte=academic_period.created_at.date(),
+            )
+            if academic_period.closed_at:
+                absence_qs = absence_qs.filter(
+                    date__lte=academic_period.closed_at.date(),
+                )
+        total_absences = absence_qs.count()
+        justified_absences = absence_qs.filter(justified=True).count()
+        unjustified_absences = total_absences - justified_absences
+
         return {
             "total_exercises": total,
             "green_count": green,
@@ -73,6 +132,9 @@ class Enrollment(models.Model):
             "red_count": red,
             "grade": grade,
             "semaphore": semaphore,
+            "total_absences": total_absences,
+            "justified_absences": justified_absences,
+            "unjustified_absences": unjustified_absences,
             # Keep old keys for backwards compatibility
             "total": total,
             "green": green,
@@ -84,6 +146,14 @@ class Enrollment(models.Model):
 class Exercise(models.Model):
     subject = models.ForeignKey(
         Subject, on_delete=models.CASCADE, related_name="exercises"
+    )
+    academic_period = models.ForeignKey(
+        AcademicPeriod,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="exercises",
+        help_text="Periodo académico al que pertenece este ejercicio",
     )
     name = models.CharField(max_length=200)
     order = models.PositiveIntegerField(default=0)
@@ -261,6 +331,51 @@ class Observation(models.Model):
         return f"{self.student.email} - {self.get_category_display()} - {self.title}"
 
 
+class Absence(models.Model):
+    """
+    Tracks a single absence for a student in a specific subject.
+    Teachers record absences; students and tutors can view them.
+    """
+
+    enrollment = models.ForeignKey(
+        Enrollment,
+        on_delete=models.CASCADE,
+        related_name="absences",
+        help_text="Inscripción del estudiante en la materia",
+    )
+    date = models.DateField(help_text="Fecha de la falta")
+    justified = models.BooleanField(
+        default=False, help_text="Indica si la falta fue justificada"
+    )
+    reason = models.TextField(
+        blank=True,
+        null=True,
+        help_text="Motivo o justificación de la falta",
+    )
+    recorded_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="recorded_absences",
+        help_text="Profesor que registró la falta",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("enrollment", "date")
+        ordering = ["-date"]
+        indexes = [
+            models.Index(fields=["enrollment", "-date"]),
+        ]
+
+    def __str__(self) -> str:
+        status = "Justificada" if self.justified else "Injustificada"
+        return (
+            f"{self.enrollment.student.email} - "
+            f"{self.enrollment.subject.code} - {self.date} ({status})"
+        )
+
+
 class Notification(models.Model):
     """
     Model for in-app notifications.
@@ -274,6 +389,7 @@ class Notification(models.Model):
         EXERCISE_CREATED = "EXERCISE_CREATED", "Ejercicio Creado"
         SUBMISSION_CREATED = "SUBMISSION_CREATED", "Entrega Realizada"
         OBSERVATION_CREATED = "OBSERVATION_CREATED", "Observación Creada"
+        ABSENCE_RECORDED = "ABSENCE_RECORDED", "Falta Registrada"
         GENERAL = "GENERAL", "General"
 
     user = models.ForeignKey(
@@ -297,3 +413,85 @@ class Notification(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user.email} - {self.title} ({'Leída' if self.is_read else 'No leída'})"
+
+
+class Bulletin(models.Model):
+    """
+    A frozen grade snapshot for a student in a specific academic period.
+    Created automatically when an admin closes a period.
+    """
+
+    student = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="bulletins"
+    )
+    academic_period = models.ForeignKey(
+        AcademicPeriod, on_delete=models.CASCADE, related_name="bulletins"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("student", "academic_period")
+        ordering = ["-academic_period__year", "-academic_period__period_number"]
+        indexes = [
+            models.Index(fields=["student", "-created_at"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.student.email} - {self.academic_period}"
+
+    def average_grade(self) -> float:
+        """Compute average grade across all bulletin entries."""
+        entries = self.entries.all()
+        if not entries.exists():
+            return 0.0
+        total = sum(float(e.grade) for e in entries)
+        return round(total / entries.count(), 2)
+
+
+class BulletinEntry(models.Model):
+    """
+    A single subject grade within a bulletin.
+    Stores the frozen snapshot of the student's grade in a subject for the period.
+    """
+
+    SEMAPHORE_CHOICES = [
+        ("GREEN", "Verde"),
+        ("YELLOW", "Amarillo"),
+        ("RED", "Rojo"),
+    ]
+
+    bulletin = models.ForeignKey(
+        Bulletin, on_delete=models.CASCADE, related_name="entries"
+    )
+    enrollment = models.ForeignKey(
+        Enrollment, on_delete=models.CASCADE, related_name="bulletin_entries"
+    )
+    grade = models.DecimalField(
+        max_digits=3, decimal_places=2, help_text="Nota congelada (0.00 - 5.00)"
+    )
+    semaphore = models.CharField(max_length=6, choices=SEMAPHORE_CHOICES)
+    green_count = models.PositiveIntegerField(default=0)
+    yellow_count = models.PositiveIntegerField(default=0)
+    red_count = models.PositiveIntegerField(default=0)
+    total_exercises = models.PositiveIntegerField(default=0)
+    observations_summary = models.TextField(
+        blank=True,
+        default="",
+        help_text="Resumen compilado de observaciones del periodo",
+    )
+    absence_count = models.PositiveIntegerField(
+        default=0, help_text="Total de faltas en el periodo"
+    )
+    unjustified_absence_count = models.PositiveIntegerField(
+        default=0, help_text="Faltas injustificadas en el periodo"
+    )
+
+    class Meta:
+        unique_together = ("bulletin", "enrollment")
+        ordering = ["enrollment__subject__name"]
+
+    def __str__(self) -> str:
+        return (
+            f"{self.bulletin.student.email} - "
+            f"{self.enrollment.subject.code}: {self.grade}"
+        )

@@ -21,6 +21,10 @@ from .models import (
     Notification,
     CalendarEvent,
     Observation,
+    Absence,
+    AcademicPeriod,
+    Bulletin,
+    BulletinEntry,
 )
 from .serializers import (
     SubjectSerializer,
@@ -31,10 +35,15 @@ from .serializers import (
     NotificationSerializer,
     CalendarEventSerializer,
     ObservationSerializer,
+    AbsenceSerializer,
+    AcademicPeriodSerializer,
+    BulletinSerializer,
+    BulletinListSerializer,
 )
 from .permissions import (
     IsOwnerTeacherOrAdmin,
     IsTeacherOrAdmin,
+    IsAdmin,
 )
 from .ai_service import generate_grading_feedback, grade_submission
 from .services import process_enrollments_csv, process_results_csv
@@ -956,6 +965,8 @@ class StudentDashboardView(views.APIView):
                     "success_rate": round((green / completed_exercises * 100), 1)
                     if completed_exercises > 0
                     else 0,
+                    "total_absences": enrollment.absences.count(),
+                    "unjustified_absences": enrollment.absences.filter(justified=False).count(),
                 }
             )
 
@@ -1002,6 +1013,15 @@ class StudentDashboardView(views.APIView):
             )
 
         # Respuesta
+        # Total absence stats across all subjects
+        total_absences = sum(
+            Absence.objects.filter(enrollment=e).count() for e in enrollments
+        )
+        unjustified_absences = sum(
+            Absence.objects.filter(enrollment=e, justified=False).count()
+            for e in enrollments
+        )
+
         return Response(
             {
                 "summary": {
@@ -1012,6 +1032,8 @@ class StudentDashboardView(views.APIView):
                     "success_rate": success_rate,
                     "total_subjects": enrollments.count(),
                     "total_pending": pending_exercises_queryset.count(),
+                    "total_absences": total_absences,
+                    "unjustified_absences": unjustified_absences,
                 },
                 "subjects_progress": subjects_progress,
                 "pending_exercises": pending_exercises,
@@ -1212,3 +1234,329 @@ class ObservationViewSet(viewsets.ModelViewSet):
                 "Solo el autor o un administrador puede editar esta observaci\u00f3n."
             )
         serializer.save()
+
+
+class AbsenceViewSet(viewsets.ModelViewSet):
+    """ViewSet for managing student absences (attendance tracking)."""
+
+    serializer_class = AbsenceSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = Absence.objects.select_related(
+            "enrollment__student",
+            "enrollment__subject",
+            "recorded_by",
+        )
+
+        role = getattr(user, "role", None)
+        if role == "ADMIN":
+            pass  # admins see all
+        elif role == "TEACHER":
+            qs = qs.filter(enrollment__subject__teacher=user)
+        elif role == "TUTOR":
+            student_ids = _get_tutor_student_ids(user)
+            qs = qs.filter(enrollment__student_id__in=student_ids)
+        else:
+            # Students only see their own absences
+            qs = qs.filter(enrollment__student=user)
+
+        # Optional query-param filters
+        student_id = self.request.query_params.get("student")
+        if student_id:
+            qs = qs.filter(enrollment__student_id=student_id)
+
+        subject_id = self.request.query_params.get("subject")
+        if subject_id:
+            qs = qs.filter(enrollment__subject_id=subject_id)
+
+        justified = self.request.query_params.get("justified")
+        if justified is not None:
+            qs = qs.filter(justified=justified.lower() == "true")
+
+        date_from = self.request.query_params.get("date_from")
+        if date_from:
+            qs = qs.filter(date__gte=date_from)
+
+        date_to = self.request.query_params.get("date_to")
+        if date_to:
+            qs = qs.filter(date__lte=date_to)
+
+        return qs
+
+    def get_permissions(self):
+        if self.action in ["create"]:
+            return [permissions.IsAuthenticated(), IsTeacherOrAdmin()]
+        if self.action in ["update", "partial_update", "destroy"]:
+            return [permissions.IsAuthenticated(), IsTeacherOrAdmin()]
+        return super().get_permissions()
+
+    def perform_destroy(self, instance):
+        """Only the recording teacher or an admin can delete."""
+        user = self.request.user
+        if (
+            getattr(user, "role", None) != "ADMIN"
+            and instance.recorded_by_id != user.id
+        ):
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied(
+                "Solo quien registr\u00f3 la falta o un administrador puede eliminarla."
+            )
+        instance.delete()
+
+    def perform_update(self, serializer):
+        """Only the recording teacher or an admin can update."""
+        user = self.request.user
+        if (
+            getattr(user, "role", None) != "ADMIN"
+            and serializer.instance.recorded_by_id != user.id
+        ):
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied(
+                "Solo quien registr\u00f3 la falta o un administrador puede editarla."
+            )
+        serializer.save()
+
+    @decorators.action(detail=False, methods=["get"], url_path="summary")
+    def summary(self, request):
+        """Return per-student absence summary for a given subject."""
+        subject_id = request.query_params.get("subject")
+        if not subject_id:
+            return Response(
+                {"detail": "El par\u00e1metro 'subject' es requerido."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        qs = self.get_queryset().filter(enrollment__subject_id=subject_id)
+
+        from django.db.models import Count, Q
+
+        stats = (
+            qs.values(
+                "enrollment__student__email",
+                "enrollment__student__first_name",
+                "enrollment__student__last_name",
+            )
+            .annotate(
+                total=Count("id"),
+                justified_count=Count("id", filter=Q(justified=True)),
+                unjustified_count=Count("id", filter=Q(justified=False)),
+            )
+            .order_by("enrollment__student__first_name")
+        )
+
+        result = []
+        for s in stats:
+            name = f"{s['enrollment__student__first_name']} {s['enrollment__student__last_name']}".strip()
+            result.append(
+                {
+                    "student_email": s["enrollment__student__email"],
+                    "student_name": name,
+                    "total": s["total"],
+                    "justified": s["justified_count"],
+                    "unjustified": s["unjustified_count"],
+                }
+            )
+
+        return Response(result)
+
+
+# ---------------------------------------------------------------------------
+# Academic Period & Bulletin views
+# ---------------------------------------------------------------------------
+
+
+class AcademicPeriodViewSet(viewsets.ModelViewSet):
+    """CRUD for academic periods. Only admins can create/update/delete/close."""
+
+    serializer_class = AcademicPeriodSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    queryset = AcademicPeriod.objects.all()
+
+    def get_permissions(self):
+        if self.action in ["create", "update", "partial_update", "destroy", "close"]:
+            return [permissions.IsAuthenticated(), IsAdmin()]
+        return super().get_permissions()
+
+    def get_queryset(self):
+        qs = AcademicPeriod.objects.all()
+        is_closed = self.request.query_params.get("is_closed")
+        if is_closed is not None:
+            qs = qs.filter(is_closed=is_closed.lower() == "true")
+        year = self.request.query_params.get("year")
+        if year is not None:
+            qs = qs.filter(year=year)
+        return qs
+
+    @decorators.action(detail=True, methods=["post"], url_path="close")
+    def close(self, request, pk=None):
+        """Close an academic period and generate bulletins for all students."""
+        period = self.get_object()
+
+        if period.is_closed:
+            return Response(
+                {"detail": "Este periodo ya fue cerrado."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from django.utils import timezone as tz
+        from notifications.models import Notification as NotifModel
+
+        period.is_closed = True
+        period.closed_at = tz.now()
+        period.save(update_fields=["is_closed", "closed_at"])
+
+        # Gather all enrollments that have exercises in this period
+        enrollment_ids = (
+            StudentExerciseResult.objects.filter(exercise__academic_period=period)
+            .values_list("enrollment_id", flat=True)
+            .distinct()
+        )
+        enrollments = Enrollment.objects.filter(id__in=enrollment_ids).select_related(
+            "student", "subject"
+        )
+
+        bulletins_created = 0
+
+        for enrollment in enrollments:
+            student = enrollment.student
+            # Create or get bulletin for this student + period
+            bulletin, created = Bulletin.objects.get_or_create(
+                student=student, academic_period=period
+            )
+
+            if not created:
+                # Bulletin already exists — skip to avoid overwriting
+                continue
+
+            # Compute period-scoped stats
+            period_stats = enrollment.stats(academic_period=period)
+
+            # Compile observations for this student + subject during the period
+            obs_qs = Observation.objects.filter(
+                student=student,
+                subject=enrollment.subject,
+                created_at__gte=period.created_at,
+                created_at__lte=period.closed_at,
+            ).order_by("created_at")
+
+            obs_lines = []
+            for obs in obs_qs:
+                obs_lines.append(
+                    f"[{obs.get_category_display()}] {obs.title}: {obs.description}"
+                )
+            observations_summary = "\n".join(obs_lines)
+
+            BulletinEntry.objects.create(
+                bulletin=bulletin,
+                enrollment=enrollment,
+                grade=period_stats["grade"],
+                semaphore=period_stats["semaphore"],
+                green_count=period_stats["green_count"],
+                yellow_count=period_stats["yellow_count"],
+                red_count=period_stats["red_count"],
+                total_exercises=period_stats["total_exercises"],
+                observations_summary=observations_summary,
+                absence_count=period_stats.get("total_absences", 0),
+                unjustified_absence_count=period_stats.get("unjustified_absences", 0),
+            )
+
+            bulletins_created += 1
+
+        # Send REPORT_READY notifications to all students who got a bulletin
+        student_ids = (
+            Bulletin.objects.filter(academic_period=period)
+            .values_list("student_id", flat=True)
+            .distinct()
+        )
+        notifs = [
+            NotifModel(
+                recipient_id=sid,
+                type=NotifModel.Type.REPORT_READY,
+                title=f"\U0001f4cb Bolet\u00edn {period} disponible",
+                message=f"Tu bolet\u00edn para {period} ya est\u00e1 disponible. Revisa tus notas.",
+                link_url="/my-bulletins",
+            )
+            for sid in student_ids
+        ]
+        if notifs:
+            NotifModel.objects.bulk_create(notifs)
+
+        return Response(
+            {
+                "detail": f"Periodo cerrado. Se generaron {bulletins_created} boletines.",
+                "bulletins_created": bulletins_created,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class MyBulletinsView(views.APIView):
+    """List bulletins for the authenticated student (or tutor's students)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        role = getattr(user, "role", None)
+
+        if role == "STUDENT":
+            qs = Bulletin.objects.filter(student=user)
+        elif role == "TUTOR":
+            student_ids = _get_tutor_student_ids(user)
+            qs = Bulletin.objects.filter(student_id__in=student_ids)
+        elif role in ("ADMIN", "TEACHER"):
+            qs = Bulletin.objects.all()
+        else:
+            qs = Bulletin.objects.none()
+
+        qs = qs.select_related("student", "academic_period").prefetch_related(
+            "entries__enrollment__subject"
+        )
+
+        # Optional year filter
+        year = request.query_params.get("year")
+        if year:
+            qs = qs.filter(academic_period__year=year)
+
+        serializer = BulletinListSerializer(qs, many=True)
+        return Response({"bulletins": serializer.data})
+
+
+class BulletinDetailView(views.APIView):
+    """Retrieve a single bulletin with all entries."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        bulletin = get_object_or_404(
+            Bulletin.objects.select_related(
+                "student", "academic_period"
+            ).prefetch_related(
+                "entries__enrollment__subject", "entries__enrollment__student"
+            ),
+            pk=pk,
+        )
+
+        user = request.user
+        role = getattr(user, "role", None)
+
+        # Permission check: only owner student, their tutor, or admin/teacher
+        if role == "STUDENT" and bulletin.student_id != user.id:
+            return Response(
+                {"detail": "No tienes permiso para ver este bolet\u00edn."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if role == "TUTOR":
+            student_ids = list(_get_tutor_student_ids(user))
+            if bulletin.student_id not in student_ids:
+                return Response(
+                    {"detail": "No tienes permiso para ver este bolet\u00edn."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        serializer = BulletinSerializer(bulletin)
+        return Response(serializer.data)

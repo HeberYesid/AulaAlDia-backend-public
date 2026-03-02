@@ -6,6 +6,10 @@ from .models import (
     StudentExerciseResult,
     Notification,
     Observation,
+    Absence,
+    AcademicPeriod,
+    Bulletin,
+    BulletinEntry,
 )
 
 
@@ -67,4 +71,65 @@ class ObservationAdmin(admin.ModelAdmin):
     search_fields = ("student__email", "teacher__email", "title", "description")
     list_filter = ("category", "created_at", "subject")
     readonly_fields = ("created_at",)
+    list_per_page = 50
+
+
+@admin.register(Absence)
+class AbsenceAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "enrollment",
+        "date",
+        "justified",
+        "recorded_by",
+        "created_at",
+    )
+    search_fields = (
+        "enrollment__student__email",
+        "enrollment__subject__code",
+        "reason",
+    )
+    list_filter = ("justified", "date", "enrollment__subject")
+    readonly_fields = ("created_at",)
+    list_per_page = 50
+
+
+@admin.register(AcademicPeriod)
+class AcademicPeriodAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "year",
+        "period_number",
+        "is_closed",
+        "closed_at",
+        "created_by",
+        "created_at",
+    )
+    search_fields = ("year",)
+    list_filter = ("year", "is_closed")
+    readonly_fields = ("created_at",)
+    list_per_page = 50
+
+
+@admin.register(Bulletin)
+class BulletinAdmin(admin.ModelAdmin):
+    list_display = ("id", "student", "academic_period", "created_at")
+    search_fields = ("student__email",)
+    list_filter = ("academic_period__year", "academic_period__period_number")
+    readonly_fields = ("created_at",)
+    list_per_page = 50
+
+
+@admin.register(BulletinEntry)
+class BulletinEntryAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "bulletin",
+        "enrollment",
+        "grade",
+        "semaphore",
+        "total_exercises",
+    )
+    search_fields = ("bulletin__student__email", "enrollment__subject__code")
+    list_filter = ("semaphore",)
     list_per_page = 50
