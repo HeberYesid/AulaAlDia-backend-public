@@ -90,10 +90,13 @@ class Enrollment(models.Model):
         qs = self.results_qs()
         if academic_period is not None:
             qs = qs.filter(exercise__academic_period=academic_period)
-        total = qs.count()
-        green = qs.filter(status=StudentExerciseResult.Status.GREEN).count()
-        yellow = qs.filter(status=StudentExerciseResult.Status.YELLOW).count()
-        red = qs.filter(status=StudentExerciseResult.Status.RED).count()
+        # Only count results that have been graded (exclude SUBMITTED/pending)
+        graded_qs = qs.exclude(status=StudentExerciseResult.Status.SUBMITTED)
+        total = graded_qs.count()
+        green = graded_qs.filter(status=StudentExerciseResult.Status.GREEN).count()
+        yellow = graded_qs.filter(status=StudentExerciseResult.Status.YELLOW).count()
+        red = graded_qs.filter(status=StudentExerciseResult.Status.RED).count()
+        submitted = qs.filter(status=StudentExerciseResult.Status.SUBMITTED).count()
         grade = 0.0
         semaphore = "RED"
         if total > 0:
@@ -130,6 +133,7 @@ class Enrollment(models.Model):
             "green_count": green,
             "yellow_count": yellow,
             "red_count": red,
+            "submitted_count": submitted,
             "grade": grade,
             "semaphore": semaphore,
             "total_absences": total_absences,
@@ -140,6 +144,7 @@ class Enrollment(models.Model):
             "green": green,
             "yellow": yellow,
             "red": red,
+            "submitted": submitted,
         }
 
 
