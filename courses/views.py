@@ -621,7 +621,7 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
         if existing:
             return Response(
                 {
-                    "detail": "Ya existe un resultado para este estudiante y ejercicio. Usa PATCH para actualizarlo.",
+                    "detail": "Este estudiante ya tiene un resultado registrado para este ejercicio. Puedes editarlo desde la lista de resultados.",
                     "existing_result_id": existing.id,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
