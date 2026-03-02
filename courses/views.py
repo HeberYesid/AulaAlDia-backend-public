@@ -458,41 +458,8 @@ class ExerciseViewSet(viewsets.ModelViewSet):
         result.status = "SUBMITTED"
         result.save()
 
-        # AI Auto-Grading
-        try:
-            file_handle = None
-            file_name = None
-
-            if result.submission_file:
-                file_handle = result.submission_file.open("rb")
-                file_name = result.submission_file.name
-
-            grading_result = grade_submission(
-                exercise_description=exercise.description,
-                submission_file=file_handle,
-                submission_file_name=file_name,
-                submission_text=result.submission_text,
-            )
-
-            if file_handle:
-                file_handle.close()
-
-            result.status = grading_result["status"]
-            result.comment = grading_result["feedback"]
-            result.save()
-
-            # Notify Teacher about AI grading
-            Notification.objects.create(
-                user=exercise.subject.teacher,
-                notification_type=Notification.NotificationType.GENERAL,
-                title=f"🤖 IA Calificó: {exercise.name}",
-                message=f"La IA asignó {result.get_status_display()} a {enrollment.student.email}. Revisa si es correcto.",
-                link=f"/subjects/{exercise.subject.id}",
-            )
-
-        except Exception as e:
-            print(f"Auto-grading failed: {e}")
-            # Keep as SUBMITTED if AI fails
+        # AI Auto-Grading is currently disabled.
+        # To re-enable, restore the grading block and ensure GEMINI_API_KEY is configured.
 
         return Response(StudentExerciseResultSerializer(result).data)
 
@@ -711,7 +678,16 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
     @decorators.action(detail=False, methods=["post"], url_path="generate-ai-feedback")
     def generate_ai_feedback(self, request):
         """
-        Generate AI feedback for a result.
+        Generate AI feedback for a result. Currently disabled.
+        """
+        return Response(
+            {"detail": "La generación de feedback con IA está deshabilitada."},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    def _generate_ai_feedback_disabled(self, request):
+        """
+        Original generate_ai_feedback implementation (disabled).
         Expects: {
             "exercise_id": int,
             "status": "GREEN"|"YELLOW"|"RED",
@@ -966,7 +942,9 @@ class StudentDashboardView(views.APIView):
                     if completed_exercises > 0
                     else 0,
                     "total_absences": enrollment.absences.count(),
-                    "unjustified_absences": enrollment.absences.filter(justified=False).count(),
+                    "unjustified_absences": enrollment.absences.filter(
+                        justified=False
+                    ).count(),
                 }
             )
 
