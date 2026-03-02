@@ -2,6 +2,7 @@ from __future__ import annotations
 from django.db import models
 from django.contrib.auth import get_user_model
 from django.core.validators import FileExtensionValidator
+from django.core.validators import MinValueValidator, MaxValueValidator
 
 User = get_user_model()
 
@@ -69,6 +70,14 @@ class Enrollment(models.Model):
     student = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="enrollments"
     )
+    manual_final_grade = models.DecimalField(
+        max_digits=3,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1.0), MaxValueValidator(5.0)],
+        help_text="Nota final manual definida por el profesor (1.00 - 5.00)",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -86,33 +95,22 @@ class Enrollment(models.Model):
         return self.results.select_related("exercise")
 
     def stats(self, academic_period=None) -> dict:
-        """Compute grade statistics, optionally scoped to an academic period."""
+        """Compute score statistics, optionally scoped to an academic period."""
         qs = self.results_qs()
         if academic_period is not None:
             qs = qs.filter(exercise__academic_period=academic_period)
-        # Only count results that have been graded (exclude SUBMITTED/pending)
-        graded_qs = qs.exclude(status=StudentExerciseResult.Status.SUBMITTED)
+        graded_qs = qs.filter(score__isnull=False)
         total = graded_qs.count()
-        green = graded_qs.filter(status=StudentExerciseResult.Status.GREEN).count()
-        yellow = graded_qs.filter(status=StudentExerciseResult.Status.YELLOW).count()
-        red = graded_qs.filter(status=StudentExerciseResult.Status.RED).count()
         submitted = qs.filter(status=StudentExerciseResult.Status.SUBMITTED).count()
-        grade = 0.0
-        semaphore = "RED"
+        average_score = 0.0
         if total > 0:
-            if green == total:
-                grade = 5.0
-            elif yellow / total >= 0.6:
-                grade = 3.0
-            else:
-                grade = round(5.0 * (green / total), 2)
+            average_score = round(
+                sum(float(result.score) for result in graded_qs if result.score is not None)
+                / total,
+                2,
+            )
 
-            if green == total or grade >= 4.5:
-                semaphore = "GREEN"
-            elif yellow / total >= 0.6 or grade >= 3.0:
-                semaphore = "YELLOW"
-            else:
-                semaphore = "RED"
+        grade = float(self.manual_final_grade) if self.manual_final_grade is not None else 0.0
 
         # Absence stats
         absence_qs = self.absences.all()
@@ -130,21 +128,14 @@ class Enrollment(models.Model):
 
         return {
             "total_exercises": total,
-            "green_count": green,
-            "yellow_count": yellow,
-            "red_count": red,
+            "graded_count": total,
             "submitted_count": submitted,
+            "average_score": average_score,
             "grade": grade,
-            "semaphore": semaphore,
+            "has_manual_grade": self.manual_final_grade is not None,
             "total_absences": total_absences,
             "justified_absences": justified_absences,
             "unjustified_absences": unjustified_absences,
-            # Keep old keys for backwards compatibility
-            "total": total,
-            "green": green,
-            "yellow": yellow,
-            "red": red,
-            "submitted": submitted,
         }
 
 
@@ -218,9 +209,6 @@ class Exercise(models.Model):
 
 class StudentExerciseResult(models.Model):
     class Status(models.TextChoices):
-        GREEN = "GREEN", "Verde"
-        YELLOW = "YELLOW", "Amarillo"
-        RED = "RED", "Rojo"
         SUBMITTED = "SUBMITTED", "Entregado"
 
     enrollment = models.ForeignKey(
@@ -229,7 +217,15 @@ class StudentExerciseResult(models.Model):
     exercise = models.ForeignKey(
         Exercise, on_delete=models.CASCADE, related_name="results"
     )
-    status = models.CharField(max_length=10, choices=Status.choices)
+    status = models.CharField(max_length=10, choices=Status.choices, null=True, blank=True)
+    score = models.DecimalField(
+        max_digits=3,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1.0), MaxValueValidator(5.0)],
+        help_text="Calificación del ejercicio (1.00 - 5.00)",
+    )
     submission_file = models.FileField(
         upload_to="submissions/%Y/%m/%d/",
         null=True,
@@ -253,7 +249,13 @@ class StudentExerciseResult(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.enrollment.student.email} - {self.exercise.name}: {self.status}"
+        if self.status == self.Status.SUBMITTED:
+            result_value = self.status
+        elif self.score is not None:
+            result_value = f"{self.score}"
+        else:
+            result_value = "SIN_CALIFICAR"
+        return f"{self.enrollment.student.email} - {self.exercise.name}: {result_value}"
 
 
 class CalendarEvent(models.Model):
@@ -459,12 +461,6 @@ class BulletinEntry(models.Model):
     Stores the frozen snapshot of the student's grade in a subject for the period.
     """
 
-    SEMAPHORE_CHOICES = [
-        ("GREEN", "Verde"),
-        ("YELLOW", "Amarillo"),
-        ("RED", "Rojo"),
-    ]
-
     bulletin = models.ForeignKey(
         Bulletin, on_delete=models.CASCADE, related_name="entries"
     )
@@ -474,10 +470,14 @@ class BulletinEntry(models.Model):
     grade = models.DecimalField(
         max_digits=3, decimal_places=2, help_text="Nota congelada (0.00 - 5.00)"
     )
-    semaphore = models.CharField(max_length=6, choices=SEMAPHORE_CHOICES)
-    green_count = models.PositiveIntegerField(default=0)
-    yellow_count = models.PositiveIntegerField(default=0)
-    red_count = models.PositiveIntegerField(default=0)
+    average_score = models.DecimalField(
+        max_digits=3,
+        decimal_places=2,
+        default=0,
+        help_text="Promedio de ejercicios calificados en el periodo (1.00 - 5.00)",
+    )
+    graded_count = models.PositiveIntegerField(default=0)
+    submitted_count = models.PositiveIntegerField(default=0)
     total_exercises = models.PositiveIntegerField(default=0)
     observations_summary = models.TextField(
         blank=True,

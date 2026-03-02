@@ -12,13 +12,16 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("csv_file", type=str, help="Path to the CSV file")
 
-    def validate_status(self, status):
-        """Validate status value"""
-        valid_statuses = ["GREEN", "YELLOW", "RED"]
-        status_upper = status.strip().upper()
-        if status_upper not in valid_statuses:
-            raise ValueError(f"Status inválido: {status}. Debe ser GREEN, YELLOW o RED")
-        return status_upper
+    def validate_score(self, score):
+        """Validate score value between 1.0 and 5.0."""
+        try:
+            parsed_score = float(str(score).strip().replace(",", "."))
+        except (TypeError, ValueError):
+            raise ValueError(f"Nota inválida: {score}. Debe ser numérica.")
+
+        if parsed_score < 1.0 or parsed_score > 5.0:
+            raise ValueError(f"Nota inválida: {score}. Debe estar entre 1.0 y 5.0")
+        return round(parsed_score, 2)
 
     def handle(self, *args, **options):
         csv_file_path = options["csv_file"]
@@ -43,7 +46,7 @@ class Command(BaseCommand):
                 reader = csv.DictReader(file)
 
                 # Validate headers
-                required_headers = ["email", "subject_code", "exercise_name", "status"]
+                required_headers = ["email", "subject_code", "exercise_name", "score"]
                 if not all(header in reader.fieldnames for header in required_headers):
                     self.stdout.write(
                         self.style.ERROR(
@@ -64,7 +67,7 @@ class Command(BaseCommand):
                         email = row["email"].strip().lower()
                         subject_code = row["subject_code"].strip().upper()
                         exercise_name = row["exercise_name"].strip()
-                        status = self.validate_status(row["status"])
+                        score = self.validate_score(row["score"])
 
                         with transaction.atomic():
                             try:
@@ -108,26 +111,21 @@ class Command(BaseCommand):
                                 StudentExerciseResult.objects.update_or_create(
                                     enrollment=enrollment,
                                     exercise=exercise,
-                                    defaults={"status": status},
+                                    defaults={"score": score, "status": None},
                                 )
                             )
 
-                            status_emoji = {
-                                "GREEN": "🟢",
-                                "YELLOW": "🟡",
-                                "RED": "🔴",
-                            }.get(status, "⚪")
                             if created:
                                 stats["created"] += 1
                                 self.stdout.write(
                                     self.style.SUCCESS(
-                                        f"   ✅ Línea {line_num}: {email} | {subject_code} | {exercise_name} {status_emoji}"
+                                        f"   ✅ Línea {line_num}: {email} | {subject_code} | {exercise_name} | nota {score}"
                                     )
                                 )
                             else:
                                 stats["updated"] += 1
                                 self.stdout.write(
-                                    f"   🔄 Línea {line_num}: {email} | {subject_code} | {exercise_name} {status_emoji} (actualizado)"
+                                    f"   🔄 Línea {line_num}: {email} | {subject_code} | {exercise_name} | nota {score} (actualizado)"
                                 )
 
                     except Exception as e:

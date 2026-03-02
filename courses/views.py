@@ -45,7 +45,7 @@ from .permissions import (
     IsTeacherOrAdmin,
     IsAdmin,
 )
-from .ai_service import generate_grading_feedback, grade_submission
+from .ai_service import generate_grading_feedback
 from .services import process_enrollments_csv, process_results_csv
 from .validators import validate_file_content
 
@@ -107,7 +107,9 @@ class SubjectViewSet(viewsets.ModelViewSet):
         request=EnrollmentSerializer,
         responses={201: EnrollmentSerializer},
     )
-    @decorators.action(detail=True, methods=["get", "post"], url_path="enrollments")
+    @decorators.action(
+        detail=True, methods=["get", "post", "patch"], url_path="enrollments"
+    )
     def enrollments(self, request, pk=None):
         subject = self.get_object()
         if request.method == "GET":
@@ -123,12 +125,13 @@ class SubjectViewSet(viewsets.ModelViewSet):
                         "first_name": e.student.first_name,
                         "last_name": e.student.last_name,
                     },
+                    "manual_final_grade": e.manual_final_grade,
                     "created_at": e.created_at,
                 }
                 for e in enrollments
             ]
             return Response(data)
-        else:
+        elif request.method == "POST":
             if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
                 return Response(
                     {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
@@ -141,6 +144,49 @@ class SubjectViewSet(viewsets.ModelViewSet):
             return Response(
                 EnrollmentSerializer(enrollment).data, status=status.HTTP_201_CREATED
             )
+        else:
+            if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
+                return Response(
+                    {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
+                )
+
+            enrollment_id = request.data.get("enrollment_id")
+            manual_final_grade = request.data.get("manual_final_grade")
+
+            if enrollment_id is None or manual_final_grade is None:
+                return Response(
+                    {
+                        "detail": "Debes enviar enrollment_id y manual_final_grade (1.0 a 5.0)."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            try:
+                parsed_grade = float(manual_final_grade)
+            except (TypeError, ValueError):
+                return Response(
+                    {"detail": "manual_final_grade debe ser un número válido."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if parsed_grade < 1.0 or parsed_grade > 5.0:
+                return Response(
+                    {"detail": "manual_final_grade debe estar entre 1.0 y 5.0."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            enrollment = get_object_or_404(subject.enrollments, id=enrollment_id)
+            if (
+                getattr(request.user, "role", None) == "TEACHER"
+                and subject.teacher_id != request.user.id
+            ):
+                return Response(
+                    {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
+                )
+
+            enrollment.manual_final_grade = round(parsed_grade, 2)
+            enrollment.save(update_fields=["manual_final_grade"])
+            return Response(EnrollmentSerializer(enrollment).data)
 
     @extend_schema(
         summary="Upload enrollments via CSV",
@@ -183,7 +229,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
 
     @extend_schema(
         summary="Get subject dashboard",
-        description="Returns aggregated stats and grades for the subject.",
+        description="Returns aggregated score stats and final grades for the subject.",
         responses={
             200: inline_serializer(
                 name="SubjectDashboardResponse",
@@ -208,32 +254,38 @@ class SubjectViewSet(viewsets.ModelViewSet):
 
         items = []
         grades = []
-        greens = yellows = reds = totals = 0
+        average_scores = []
+        graded_totals = 0
+        submitted_totals = 0
         for e in enrollments:
             s = e.stats()
             items.append(
                 {
                     "enrollment_id": e.id,
                     "student_email": e.student.email,
-                    "total": s["total"],
-                    "green": s["green"],
-                    "yellow": s["yellow"],
-                    "red": s["red"],
+                    "total_exercises": s["total_exercises"],
+                    "graded_count": s["graded_count"],
+                    "submitted_count": s["submitted_count"],
+                    "average_score": s["average_score"],
                     "grade": s["grade"],
-                    "semaphore": s["semaphore"],
+                    "has_manual_grade": s["has_manual_grade"],
                 }
             )
             grades.append(s["grade"])
-            greens += s["green"]
-            yellows += s["yellow"]
-            reds += s["red"]
-            totals += s["total"]
+            if s["graded_count"] > 0:
+                average_scores.append(s["average_score"])
+            graded_totals += s["graded_count"]
+            submitted_totals += s["submitted_count"]
 
         aggregates = {
             "avg_grade": round(sum(grades) / len(grades), 2) if grades else 0.0,
-            "pct_green": round(100.0 * greens / totals, 2) if totals else 0.0,
-            "pct_yellow": round(100.0 * yellows / totals, 2) if totals else 0.0,
-            "pct_red": round(100.0 * reds / totals, 2) if totals else 0.0,
+            "avg_score": (
+                round(sum(average_scores) / len(average_scores), 2)
+                if average_scores
+                else 0.0
+            ),
+            "total_graded_results": graded_totals,
+            "total_submitted_results": submitted_totals,
         }
         return Response(
             {
@@ -248,20 +300,29 @@ class SubjectViewSet(viewsets.ModelViewSet):
 
     @extend_schema(
         summary="Export results CSV",
-        description="Download a CSV with all student grades and stats.",
+        description="Download a CSV with all student grades and score stats.",
         responses={(200, "text/csv"): OpenApiTypes.BINARY},
     )
     @decorators.action(detail=True, methods=["get"], url_path="export-csv")
     def export_csv(self, request, pk=None):
         subject = self.get_object()
-        # Prepare CSV with header: student_email, total, green, yellow, red, grade
+        # Prepare CSV with score-based columns
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = (
             f'attachment; filename="{subject.code}_consolidado.csv"'
         )
 
         writer = csv.writer(response)
-        writer.writerow(["student_email", "total", "green", "yellow", "red", "grade"])
+        writer.writerow(
+            [
+                "student_email",
+                "total_exercises",
+                "graded_count",
+                "submitted_count",
+                "average_score",
+                "final_grade",
+            ]
+        )
         enrollments = subject.enrollments.select_related("student").all()
         if _is_tutor(request.user):
             enrollments = enrollments.filter(student__tutor=request.user)
@@ -270,10 +331,10 @@ class SubjectViewSet(viewsets.ModelViewSet):
             writer.writerow(
                 [
                     e.student.email,
-                    s["total"],
-                    s["green"],
-                    s["yellow"],
-                    s["red"],
+                    s["total_exercises"],
+                    s["graded_count"],
+                    s["submitted_count"],
+                    s["average_score"],
                     s["grade"],
                 ]
             )
@@ -281,7 +342,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
 
     @extend_schema(
         summary="Upload results via CSV",
-        description="Upload a CSV file to bulk upload results. Required columns: student_email, exercise_name, status.",
+        description="Upload a CSV file to bulk upload results. Required columns: student_email, exercise_name, score.",
         request=CSVUploadSerializer,
         responses={
             200: inline_serializer(
@@ -456,6 +517,7 @@ class ExerciseViewSet(viewsets.ModelViewSet):
             result.submission_text = submission_text
 
         result.status = "SUBMITTED"
+        result.score = None
         result.save()
 
         # AI Auto-Grading is currently disabled.
@@ -507,6 +569,7 @@ class EnrollmentResultsView(viewsets.ViewSet):
                 "exercise_id": r.exercise_id,
                 "exercise_name": r.exercise.name,
                 "status": r.status,
+                "score": r.score,
                 "updated_at": r.updated_at,
             }
             for r in results
@@ -524,7 +587,7 @@ class EnrollmentResultsView(viewsets.ViewSet):
 class StudentExerciseResultViewSet(viewsets.ModelViewSet):
     """
     ViewSet for managing individual student exercise results.
-    Allows teachers and admins to create and update result status.
+    Allows teachers and admins to create and update result scores.
     """
 
     serializer_class = StudentExerciseResultSerializer
@@ -571,14 +634,28 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
         # Get enrollment and exercise from request
         enrollment_id = request.data.get("enrollment")
         exercise_id = request.data.get("exercise")
-        result_status = request.data.get("status")
+        result_score = request.data.get("score")
         comment = request.data.get("comment", "")
 
-        if not enrollment_id or not exercise_id or not result_status:
+        if not enrollment_id or not exercise_id or result_score is None:
             return Response(
                 {
                     "detail": "Faltan datos para registrar el resultado. Por favor, completa todos los campos."
                 },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            parsed_score = float(result_score)
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "La nota debe ser un número entre 1.0 y 5.0."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if parsed_score < 1.0 or parsed_score > 5.0:
+            return Response(
+                {"detail": "La nota debe estar entre 1.0 y 5.0."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -631,7 +708,8 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
         result = StudentExerciseResult.objects.create(
             enrollment=enrollment,
             exercise=exercise,
-            status=result_status,
+            score=round(parsed_score, 2),
+            status=None,
             comment=comment,
         )
 
@@ -639,7 +717,7 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     def update(self, request, *args, **kwargs):
-        """Update a result status"""
+        """Update a result"""
         partial = kwargs.pop("partial", False)
         instance = self.get_object()
 
@@ -692,7 +770,7 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
         Original generate_ai_feedback implementation (disabled).
         Expects: {
             "exercise_id": int,
-            "status": "GREEN"|"YELLOW"|"RED",
+            "score": float,
             "current_comment": "..." (optional),
             "student_email": "..." (optional, for context)
         }
@@ -704,11 +782,11 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
             )
 
         exercise_id = request.data.get("exercise_id")
-        result_status = request.data.get("status")
+        result_score = request.data.get("score")
         current_comment = request.data.get("current_comment")
         student_email = request.data.get("student_email", "student@example.com")
 
-        if not exercise_id or not result_status:
+        if not exercise_id or result_score is None:
             return Response(
                 {
                     "detail": "Faltan datos para generar el feedback. Por favor, completa todos los campos."
@@ -754,13 +832,13 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
             feedback = generate_grading_feedback(
                 exercise_description=exercise.description or exercise.name,
                 student_email=student_email,
-                status=result_status,
+                score=result_score,
                 current_comment=current_comment,
                 submission_file=submission_file,
                 submission_file_name=submission_file_name,
             )
             return Response({"feedback": feedback})
-        except Exception as e:
+        except Exception:
             import traceback
 
             traceback.print_exc()
@@ -894,14 +972,14 @@ class StudentDashboardView(views.APIView):
         # Resumen general
         all_results = StudentExerciseResult.objects.filter(enrollment__student=user)
         total_results = all_results.count()
-        green_count = all_results.filter(status="GREEN").count()
-        yellow_count = all_results.filter(status="YELLOW").count()
-        red_count = all_results.filter(status="RED").count()
-
-        # Calcular porcentaje de éxito
-        success_rate = (
-            round((green_count / total_results * 100), 1) if total_results > 0 else 0
+        graded_count = all_results.filter(score__isnull=False).count()
+        submitted_count = all_results.filter(
+            status=StudentExerciseResult.Status.SUBMITTED
+        ).count()
+        score_sum = sum(
+            float(result.score) for result in all_results if result.score is not None
         )
+        average_score = round(score_sum / graded_count, 2) if graded_count > 0 else 0
 
         # Progreso por materia
         subjects_progress = []
@@ -916,10 +994,18 @@ class StudentDashboardView(views.APIView):
             results = StudentExerciseResult.objects.filter(enrollment=enrollment)
             completed_exercises = results.count()
 
-            # Contar por estado
-            green = results.filter(status="GREEN").count()
-            yellow = results.filter(status="YELLOW").count()
-            red = results.filter(status="RED").count()
+            graded_subject_count = results.filter(score__isnull=False).count()
+            submitted_subject_count = results.filter(
+                status=StudentExerciseResult.Status.SUBMITTED
+            ).count()
+            subject_score_sum = sum(
+                float(result.score) for result in results if result.score is not None
+            )
+            subject_average_score = (
+                round(subject_score_sum / graded_subject_count, 2)
+                if graded_subject_count > 0
+                else 0
+            )
 
             # Calcular porcentaje de completado
             completion_rate = (
@@ -941,12 +1027,9 @@ class StudentDashboardView(views.APIView):
                     "completed_exercises": completed_exercises,
                     "pending_exercises": pending_exercises.count(),
                     "completion_rate": completion_rate,
-                    "green_count": green,
-                    "yellow_count": yellow,
-                    "red_count": red,
-                    "success_rate": round((green / completed_exercises * 100), 1)
-                    if completed_exercises > 0
-                    else 0,
+                    "graded_count": graded_subject_count,
+                    "submitted_count": submitted_subject_count,
+                    "average_score": subject_average_score,
                     "total_absences": enrollment.absences.count(),
                     "unjustified_absences": enrollment.absences.filter(
                         justified=False
@@ -991,6 +1074,7 @@ class StudentDashboardView(views.APIView):
                     "exercise_name": result.exercise.name,
                     "subject_name": result.enrollment.subject.name,
                     "status": result.status,
+                    "score": result.score,
                     "comment": result.comment or "",
                     "created_at": result.created_at.strftime("%d/%m/%Y %H:%M"),
                 }
@@ -1010,10 +1094,9 @@ class StudentDashboardView(views.APIView):
             {
                 "summary": {
                     "total_results": total_results,
-                    "green_count": green_count,
-                    "yellow_count": yellow_count,
-                    "red_count": red_count,
-                    "success_rate": success_rate,
+                    "graded_count": graded_count,
+                    "submitted_count": submitted_count,
+                    "average_score": average_score,
                     "total_subjects": enrollments.count(),
                     "total_pending": pending_exercises_queryset.count(),
                     "total_absences": total_absences,
@@ -1438,10 +1521,9 @@ class AcademicPeriodViewSet(viewsets.ModelViewSet):
                 bulletin=bulletin,
                 enrollment=enrollment,
                 grade=period_stats["grade"],
-                semaphore=period_stats["semaphore"],
-                green_count=period_stats["green_count"],
-                yellow_count=period_stats["yellow_count"],
-                red_count=period_stats["red_count"],
+                average_score=period_stats["average_score"],
+                graded_count=period_stats["graded_count"],
+                submitted_count=period_stats["submitted_count"],
                 total_exercises=period_stats["total_exercises"],
                 observations_summary=observations_summary,
                 absence_count=period_stats.get("total_absences", 0),

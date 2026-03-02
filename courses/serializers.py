@@ -54,7 +54,14 @@ class EnrollmentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Enrollment
-        fields = ["id", "subject", "student", "student_email", "created_at"]
+        fields = [
+            "id",
+            "subject",
+            "student",
+            "student_email",
+            "manual_final_grade",
+            "created_at",
+        ]
         read_only_fields = ["student", "created_at", "subject"]
 
     def validate_student_email(self, value):
@@ -175,6 +182,7 @@ class StudentExerciseResultSerializer(serializers.ModelSerializer):
             "enrollment",
             "exercise",
             "status",
+            "score",
             "submission_file",
             "submission_text",
             "comment",
@@ -232,12 +240,12 @@ class CSVUploadSerializer(serializers.Serializer):
 class EnrollmentStatsSerializer(serializers.Serializer):
     enrollment_id = serializers.IntegerField()
     student_email = serializers.EmailField()
-    total = serializers.IntegerField()
-    green = serializers.IntegerField()
-    yellow = serializers.IntegerField()
-    red = serializers.IntegerField()
+    total_exercises = serializers.IntegerField()
+    graded_count = serializers.IntegerField()
+    submitted_count = serializers.IntegerField()
+    average_score = serializers.FloatField()
     grade = serializers.FloatField()
-    semaphore = serializers.CharField()
+    has_manual_grade = serializers.BooleanField()
 
 
 class SubjectDashboardSerializer(serializers.Serializer):
@@ -461,16 +469,27 @@ class AbsenceSerializer(serializers.ModelSerializer):
             # Check teacher owns the subject
             request = self.context.get("request")
             user = request.user if request else None
-            if user and user.role == "TEACHER" and enrollment.subject.teacher_id != user.id:
+            if (
+                user
+                and user.role == "TEACHER"
+                and enrollment.subject.teacher_id != user.id
+            ):
                 raise serializers.ValidationError(
-                    {"detail": "Solo puedes registrar faltas en materias que te pertenecen."}
+                    {
+                        "detail": "Solo puedes registrar faltas en materias que te pertenecen."
+                    }
                 )
 
             # Check for duplicate
-            if date and Absence.objects.filter(enrollment=enrollment, date=date).exists():
+            if (
+                date
+                and Absence.objects.filter(enrollment=enrollment, date=date).exists()
+            ):
                 if not self.instance:  # Only check on create, not update
                     raise serializers.ValidationError(
-                        {"detail": f"Ya existe una falta registrada para este estudiante en la fecha {date}."}
+                        {
+                            "detail": f"Ya existe una falta registrada para este estudiante en la fecha {date}."
+                        }
                     )
 
             attrs["_enrollment"] = enrollment
@@ -546,10 +565,9 @@ class BulletinEntrySerializer(serializers.ModelSerializer):
             "subject_code",
             "student_email",
             "grade",
-            "semaphore",
-            "green_count",
-            "yellow_count",
-            "red_count",
+            "average_score",
+            "graded_count",
+            "submitted_count",
             "total_exercises",
             "observations_summary",
             "absence_count",

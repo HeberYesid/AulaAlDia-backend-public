@@ -2,7 +2,14 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.contrib.auth import get_user_model
 
-from .models import Enrollment, StudentExerciseResult, Exercise, Subject, Observation, Absence
+from .models import (
+    Enrollment,
+    StudentExerciseResult,
+    Exercise,
+    Subject,
+    Observation,
+    Absence,
+)
 from notifications.models import Notification
 from .models import Notification as CourseNotification
 
@@ -78,13 +85,6 @@ def notify_result_updated(
         enrollment = instance.enrollment
         subject = enrollment.subject
 
-        status_emoji = {
-            "GREEN": "🟢",
-            "YELLOW": "🟡",
-            "RED": "🔴",
-            "SUBMITTED": "🔵",
-        }.get(instance.status, "📊")
-
         if instance.status == "SUBMITTED":
             # Notify Teacher about submission
             Notification.objects.create(
@@ -96,21 +96,31 @@ def notify_result_updated(
             )
 
         if created:
+            label = (
+                f"nota {instance.score}"
+                if instance.score is not None
+                else "estado registrado"
+            )
             # Notify student about new result
             Notification.objects.create(
                 recipient=enrollment.student,
                 type=Notification.Type.GENERAL,  # Fallback
-                title=f"{status_emoji} Nuevo resultado en {subject.code}",
-                message=f"Ejercicio '{instance.exercise.name}' calificado como {instance.status}.",
+                title=f"📊 Nuevo resultado en {subject.code}",
+                message=f"Ejercicio '{instance.exercise.name}' calificado con {label}.",
                 link_url=f"/subjects/{subject.id}",
             )
         else:
+            label = (
+                f"nota {instance.score}"
+                if instance.score is not None
+                else (instance.status or "actualización")
+            )
             # Notify student about result update
             Notification.objects.create(
                 recipient=enrollment.student,
                 type=Notification.Type.RESULTS_UPDATED,
-                title=f"{status_emoji} Resultado actualizado en {subject.code}",
-                message=f"El ejercicio '{instance.exercise.name}' fue actualizado a {instance.status}.",
+                title=f"📊 Resultado actualizado en {subject.code}",
+                message=f"El ejercicio '{instance.exercise.name}' fue actualizado a {label}.",
                 link_url=f"/subjects/{subject.id}",
             )
     except Exception as e:
@@ -209,8 +219,7 @@ def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
         tutor = getattr(student, "tutor", None)
         if tutor:
             student_name = (
-                f"{student.first_name} {student.last_name}".strip()
-                or student.email
+                f"{student.first_name} {student.last_name}".strip() or student.email
             )
             CourseNotification.objects.create(
                 user=tutor,

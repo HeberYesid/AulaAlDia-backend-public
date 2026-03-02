@@ -122,7 +122,8 @@ class TestSubjectViewSetAdvanced:
         StudentExerciseResult.objects.create(
             enrollment=enrollment,
             exercise=exercise,
-            status=StudentExerciseResult.Status.GREEN,
+            score=4.8,
+            status=None,
         )
 
         url = reverse("subject-dashboard", kwargs={"pk": subject.pk})
@@ -260,7 +261,7 @@ class TestCSVUploadResults:
         enrollment = Enrollment.objects.create(subject=subject, student=student)
 
         csv_content = (
-            b"student_email,exercise_name,status\nstudent@test.com,Exercise 1,green"
+            b"student_email,exercise_name,score\nstudent@test.com,Exercise 1,4.8"
         )
         csv_file = SimpleUploadedFile(
             "results.csv", csv_content, content_type="text/csv"
@@ -289,7 +290,7 @@ class TestCSVUploadResults:
         enrollment = Enrollment.objects.create(subject=subject, student=student)
 
         csv_content = (
-            b"student_email,exercise_name,status\nstudent@test.com,New Exercise,green"
+            b"student_email,exercise_name,score\nstudent@test.com,New Exercise,4.8"
         )
         csv_file = SimpleUploadedFile(
             "results.csv", csv_content, content_type="text/csv"
@@ -320,11 +321,12 @@ class TestCSVUploadResults:
         result = StudentExerciseResult.objects.create(
             enrollment=enrollment,
             exercise=exercise,
-            status=StudentExerciseResult.Status.RED,
+            score=2.0,
+            status=None,
         )
 
         csv_content = (
-            b"student_email,exercise_name,status\nstudent@test.com,Exercise 1,green"
+            b"student_email,exercise_name,score\nstudent@test.com,Exercise 1,4.2"
         )
         csv_file = SimpleUploadedFile(
             "results.csv", csv_content, content_type="text/csv"
@@ -338,7 +340,7 @@ class TestCSVUploadResults:
         assert response.data["created"] == 0
 
         result.refresh_from_db()
-        assert result.status == StudentExerciseResult.Status.GREEN
+        assert float(result.score) == 4.2
 
     def test_upload_results_csv_student_not_found(self, teacher_client, teacher_user):
         """Test CSV upload with non-existent student"""
@@ -347,7 +349,7 @@ class TestCSVUploadResults:
         )
 
         csv_content = (
-            b"student_email,exercise_name,status\nnonexistent@test.com,Exercise 1,green"
+            b"student_email,exercise_name,score\nnonexistent@test.com,Exercise 1,4.0"
         )
         csv_file = SimpleUploadedFile(
             "results.csv", csv_content, content_type="text/csv"
@@ -376,7 +378,7 @@ class TestCSVUploadResults:
         # Student exists but not enrolled
 
         csv_content = (
-            b"student_email,exercise_name,status\nstudent@test.com,Exercise 1,green"
+            b"student_email,exercise_name,score\nstudent@test.com,Exercise 1,4.0"
         )
         csv_file = SimpleUploadedFile(
             "results.csv", csv_content, content_type="text/csv"
@@ -389,10 +391,10 @@ class TestCSVUploadResults:
         assert len(response.data["errors"]) == 1
         assert "no inscrito" in response.data["errors"][0]["error"].lower()
 
-    def test_upload_results_csv_status_variations(
+    def test_upload_results_csv_score_variations(
         self, teacher_client, teacher_user, create_user
     ):
-        """Test CSV upload with different status formats"""
+        """Test CSV upload with score values"""
         subject = Subject.objects.create(
             name="Math", code="MATH101", teacher=teacher_user
         )
@@ -408,8 +410,7 @@ class TestCSVUploadResults:
         )
         enrollment = Enrollment.objects.create(subject=subject, student=student)
 
-        # Test various status formats
-        csv_content = b"student_email,exercise_name,status\nstudent@test.com,Ex1,verde\nstudent@test.com,Ex2,yellow\nstudent@test.com,Ex3,r"
+        csv_content = b"student_email,exercise_name,score\nstudent@test.com,Ex1,5\nstudent@test.com,Ex2,3.5\nstudent@test.com,Ex3,2"
         csv_file = SimpleUploadedFile(
             "results.csv", csv_content, content_type="text/csv"
         )
@@ -423,9 +424,9 @@ class TestCSVUploadResults:
         results = StudentExerciseResult.objects.filter(enrollment=enrollment).order_by(
             "exercise__order"
         )
-        assert results[0].status == StudentExerciseResult.Status.GREEN
-        assert results[1].status == StudentExerciseResult.Status.YELLOW
-        assert results[2].status == StudentExerciseResult.Status.RED
+        assert float(results[0].score) == 5.0
+        assert float(results[1].score) == 3.5
+        assert float(results[2].score) == 2.0
 
 
 @pytest.mark.django_db
@@ -520,12 +521,14 @@ class TestTutorReadOnlyScope:
         StudentExerciseResult.objects.create(
             enrollment=linked_enrollment,
             exercise=exercise,
-            status=StudentExerciseResult.Status.GREEN,
+            score=4.8,
+            status=None,
         )
         StudentExerciseResult.objects.create(
             enrollment=other_enrollment,
             exercise=exercise,
-            status=StudentExerciseResult.Status.RED,
+            score=2.0,
+            status=None,
         )
 
         api_client.force_authenticate(user=tutor)
@@ -559,7 +562,7 @@ class TestStudentExerciseResultViewSet:
         data = {
             "enrollment": enrollment.id,
             "exercise": exercise.id,
-            "status": StudentExerciseResult.Status.GREEN,
+            "score": 4.8,
         }
         response = teacher_client.post(url, data, format="json")
 
@@ -583,17 +586,18 @@ class TestStudentExerciseResultViewSet:
         result = StudentExerciseResult.objects.create(
             enrollment=enrollment,
             exercise=exercise,
-            status=StudentExerciseResult.Status.RED,
+            score=2.1,
+            status=None,
         )
 
         # Correct basename is 'result', not 'studentexerciseresult'
         url = reverse("result-detail", kwargs={"pk": result.pk})
-        data = {"status": StudentExerciseResult.Status.GREEN}
+        data = {"score": 4.3, "status": None}
         response = teacher_client.patch(url, data, format="json")
 
         assert response.status_code == 200
         result.refresh_from_db()
-        assert result.status == StudentExerciseResult.Status.GREEN
+        assert float(result.score) == 4.3
 
     def test_list_results_for_enrollment(
         self, authenticated_client, teacher_user, student_user
@@ -610,12 +614,14 @@ class TestStudentExerciseResultViewSet:
         StudentExerciseResult.objects.create(
             enrollment=enrollment,
             exercise=ex1,
-            status=StudentExerciseResult.Status.GREEN,
+            score=4.2,
+            status=None,
         )
         StudentExerciseResult.objects.create(
             enrollment=enrollment,
             exercise=ex2,
-            status=StudentExerciseResult.Status.YELLOW,
+            score=3.1,
+            status=None,
         )
 
         # Correct basename is 'result', not 'studentexerciseresult'

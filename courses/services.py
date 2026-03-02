@@ -1,9 +1,8 @@
 from __future__ import annotations
 import csv
 import io
-from typing import Dict, List, Any, Tuple
+from typing import Dict, Any
 from django.contrib.auth import get_user_model
-from django.db.models import QuerySet
 from rest_framework.exceptions import ValidationError
 
 from .models import Subject, Enrollment, Exercise, StudentExerciseResult
@@ -75,32 +74,34 @@ def process_enrollments_csv(subject: Subject, file_obj) -> Dict[str, Any]:
     return {"created": created, "existed": existed, "errors": errors}
 
 
-def normalize_result_status(val: str) -> str | None:
-    """Normalize status string to Enum value"""
-    v = (val or "").strip().lower()
-    if v in {"green", "verde", "g", "1", "true"}:
-        return StudentExerciseResult.Status.GREEN
-    if v in {"yellow", "amarillo", "y"}:
-        return StudentExerciseResult.Status.YELLOW
-    if v in {"red", "rojo", "r", "0", "false"}:
-        return StudentExerciseResult.Status.RED
+def normalize_result_score(val: str) -> float | None:
+    """Normalize score string to float within 1.0-5.0 range."""
+    raw = (val or "").strip().replace(",", ".")
+    if not raw:
+        return None
+    try:
+        score = float(raw)
+    except ValueError:
+        return None
+    if 1.0 <= score <= 5.0:
+        return round(score, 2)
     return None
 
 
 def process_results_csv(subject: Subject, file_obj) -> Dict[str, Any]:
     """
     Process CSV file to upload student results.
-    CSV format: student_email, exercise_name, status
+    CSV format: student_email, exercise_name, score
     """
     decoded = file_obj.read().decode("utf-8", errors="ignore")
     reader = csv.DictReader(io.StringIO(decoded))
 
-    required = {"student_email", "exercise_name", "status"}
+    required = {"student_email", "exercise_name", "score"}
     fieldnames = [c.strip().lower() for c in (reader.fieldnames or [])]
     if not required.issubset(set(fieldnames)):
         raise ValidationError(
             {
-                "detail": "CSV inválido. Debe tener columnas: student_email, exercise_name, status."
+                "detail": "CSV inválido. Debe tener columnas: student_email, exercise_name, score."
             }
         )
 
@@ -114,9 +115,10 @@ def process_results_csv(subject: Subject, file_obj) -> Dict[str, Any]:
     for i, row in enumerate(reader, start=2):
         email = (row.get("student_email") or "").strip().lower()
         ex_name = (row.get("exercise_name") or "").strip()
-        status_val = normalize_result_status(row.get("status"))
+        score_val = normalize_result_score(row.get("score"))
+        comment = (row.get("comment") or "").strip()
 
-        if not email or not ex_name or status_val is None:
+        if not email or not ex_name or score_val is None:
             errors.append({"row": i, "error": "Datos inválidos en columnas requeridas"})
             continue
 
@@ -144,7 +146,9 @@ def process_results_csv(subject: Subject, file_obj) -> Dict[str, Any]:
 
         # Update or create result
         _, was_created = StudentExerciseResult.objects.update_or_create(
-            enrollment=enrollment, exercise=exercise, defaults={"status": status_val}
+            enrollment=enrollment,
+            exercise=exercise,
+            defaults={"score": score_val, "status": None, "comment": comment},
         )
 
         if was_created:

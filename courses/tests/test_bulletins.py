@@ -58,16 +58,16 @@ class TestEnrollmentStatsWithPeriod:
         ex1 = Exercise.objects.create(subject=subject, name="Ex1", order=1)
         ex2 = Exercise.objects.create(subject=subject, name="Ex2", order=2)
         StudentExerciseResult.objects.create(
-            enrollment=enrollment, exercise=ex1, status="GREEN"
+            enrollment=enrollment, exercise=ex1, score=4.5, status=None
         )
         StudentExerciseResult.objects.create(
-            enrollment=enrollment, exercise=ex2, status="YELLOW"
+            enrollment=enrollment, exercise=ex2, score=3.0, status=None
         )
 
         stats = enrollment.stats()
         assert stats["total_exercises"] == 2
-        assert stats["green_count"] == 1
-        assert stats["yellow_count"] == 1
+        assert stats["graded_count"] == 2
+        assert stats["average_score"] == 3.75
 
     def test_stats_with_period_filters_correctly(
         self, admin_user, teacher_user, student_user
@@ -90,10 +90,10 @@ class TestEnrollmentStatsWithPeriod:
         )
 
         StudentExerciseResult.objects.create(
-            enrollment=enrollment, exercise=ex_period, status="GREEN"
+            enrollment=enrollment, exercise=ex_period, score=5.0, status=None
         )
         StudentExerciseResult.objects.create(
-            enrollment=enrollment, exercise=ex_no_period, status="RED"
+            enrollment=enrollment, exercise=ex_no_period, score=2.0, status=None
         )
 
         # Without period — all results
@@ -103,8 +103,9 @@ class TestEnrollmentStatsWithPeriod:
         # With period — only the period exercise
         period_stats = enrollment.stats(academic_period=period)
         assert period_stats["total_exercises"] == 1
-        assert period_stats["green_count"] == 1
-        assert period_stats["grade"] == 5.0
+        assert period_stats["graded_count"] == 1
+        assert period_stats["average_score"] == 5.0
+        assert period_stats["grade"] == 0.0
 
 
 @pytest.mark.django_db
@@ -174,8 +175,10 @@ class TestClosePeriodAPI:
             academic_period=period,
         )
         StudentExerciseResult.objects.create(
-            enrollment=enrollment, exercise=exercise, status="GREEN"
+            enrollment=enrollment, exercise=exercise, score=4.8, status=None
         )
+        enrollment.manual_final_grade = 5.0
+        enrollment.save(update_fields=["manual_final_grade"])
         return period, subject, enrollment
 
     def test_close_generates_bulletins(
@@ -200,8 +203,9 @@ class TestClosePeriodAPI:
         assert bulletin.entries.count() == 1
         entry = bulletin.entries.first()
         assert float(entry.grade) == 5.0
-        assert entry.semaphore == "GREEN"
-        assert entry.green_count == 1
+        assert float(entry.average_score) == 4.8
+        assert entry.graded_count == 1
+        assert entry.submitted_count == 0
 
     def test_close_already_closed_returns_error(
         self, admin_client, admin_user, teacher_user, student_user
@@ -279,10 +283,9 @@ class TestMyBulletinsAPI:
             bulletin=bulletin,
             enrollment=enrollment,
             grade=4.50,
-            semaphore="GREEN",
-            green_count=3,
-            yellow_count=0,
-            red_count=0,
+            average_score=4.5,
+            graded_count=3,
+            submitted_count=0,
             total_exercises=3,
         )
         return bulletin
@@ -345,10 +348,9 @@ class TestBulletinDetailAPI:
             bulletin=bulletin,
             enrollment=enrollment,
             grade=3.50,
-            semaphore="YELLOW",
-            green_count=1,
-            yellow_count=2,
-            red_count=0,
+            average_score=3.5,
+            graded_count=3,
+            submitted_count=0,
             total_exercises=3,
             observations_summary="Good performance.",
         )
@@ -386,10 +388,9 @@ class TestBulletinDetailAPI:
             bulletin=bulletin,
             enrollment=enrollment,
             grade=2.0,
-            semaphore="RED",
-            green_count=0,
-            yellow_count=0,
-            red_count=3,
+            average_score=2.0,
+            graded_count=3,
+            submitted_count=0,
             total_exercises=3,
         )
 
@@ -411,10 +412,9 @@ class TestBulletinDetailAPI:
             bulletin=bulletin,
             enrollment=enrollment,
             grade=4.0,
-            semaphore="YELLOW",
-            green_count=2,
-            yellow_count=1,
-            red_count=0,
+            average_score=4.0,
+            graded_count=3,
+            submitted_count=0,
             total_exercises=3,
         )
 
@@ -442,14 +442,18 @@ class TestBulletinModel:
             bulletin=bulletin,
             enrollment=e1,
             grade=5.0,
-            semaphore="GREEN",
+            average_score=5.0,
+            graded_count=2,
+            submitted_count=0,
             total_exercises=2,
         )
         BulletinEntry.objects.create(
             bulletin=bulletin,
             enrollment=e2,
             grade=3.0,
-            semaphore="YELLOW",
+            average_score=3.0,
+            graded_count=2,
+            submitted_count=0,
             total_exercises=2,
         )
 

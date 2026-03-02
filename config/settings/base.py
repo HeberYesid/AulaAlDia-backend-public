@@ -170,8 +170,8 @@ SECURE_BROWSER_XSS_FILTER = True
 X_FRAME_OPTIONS = "DENY"
 
 # --- Content Security Policy ---
-CSP_DEFAULT_SRC = ("'self'",)
-CSP_SCRIPT_SRC = (
+_DEFAULT_SRC = ("'self'",)
+_SCRIPT_SRC = (
     "'self'",
     "'unsafe-inline'",
     "'unsafe-eval'",
@@ -179,31 +179,31 @@ CSP_SCRIPT_SRC = (
     "https://cdn.jsdelivr.net",
     "https://devtrack-production-2b1d.up.railway.app",
 )
-CSP_STYLE_SRC = (
+_STYLE_SRC = (
     "'self'",
     "'unsafe-inline'",
     "https://fonts.googleapis.com",
     "https://cdn.jsdelivr.net",
 )
-CSP_IMG_SRC = ("'self'", "data:", "https://*", "https://cdn.jsdelivr.net")
-CSP_FONT_SRC = ("'self'", "https://fonts.gstatic.com", "data:")
-CSP_CONNECT_SRC = (
+_IMG_SRC = ("'self'", "data:", "https://*", "https://cdn.jsdelivr.net")
+_FONT_SRC = ("'self'", "https://fonts.gstatic.com", "data:")
+_CONNECT_SRC = (
     "'self'",
     "https://accounts.google.com",
     "https://devtrack-production-2b1d.up.railway.app",
 )
-CSP_FRAME_SRC = ("'self'", "https://accounts.google.com")
-CSP_WORKER_SRC = ("'self'", "blob:")
+_FRAME_SRC = ("'self'", "https://accounts.google.com")
+_WORKER_SRC = ("'self'", "blob:")
 
 CONTENT_SECURITY_POLICY = {
     "DIRECTIVES": {
-        "default-src": CSP_DEFAULT_SRC,
-        "script-src": CSP_SCRIPT_SRC,
-        "style-src": CSP_STYLE_SRC,
-        "img-src": CSP_IMG_SRC,
-        "font-src": CSP_FONT_SRC,
-        "connect-src": CSP_CONNECT_SRC,
-        "frame-src": CSP_FRAME_SRC,
-        "worker-src": CSP_WORKER_SRC,
+        "default-src": _DEFAULT_SRC,
+        "script-src": _SCRIPT_SRC,
+        "style-src": _STYLE_SRC,
+        "img-src": _IMG_SRC,
+        "font-src": _FONT_SRC,
+        "connect-src": _CONNECT_SRC,
+        "frame-src": _FRAME_SRC,
+        "worker-src": _WORKER_SRC,
     }
 }

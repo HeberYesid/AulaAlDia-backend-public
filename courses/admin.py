@@ -41,6 +41,7 @@ class StudentExerciseResultAdmin(admin.ModelAdmin):
         "enrollment",
         "exercise",
         "status",
+        "score",
         "created_at",
         "updated_at",
     )
@@ -127,9 +128,10 @@ class BulletinEntryAdmin(admin.ModelAdmin):
         "bulletin",
         "enrollment",
         "grade",
-        "semaphore",
+        "average_score",
+        "graded_count",
         "total_exercises",
     )
     search_fields = ("bulletin__student__email", "enrollment__subject__code")
-    list_filter = ("semaphore",)
+    list_filter = ("bulletin__academic_period__year",)
     list_per_page = 50
