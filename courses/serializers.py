@@ -6,7 +6,6 @@ from .models import (
     Enrollment,
     Exercise,
     StudentExerciseResult,
-    Notification,
     CalendarEvent,
     Observation,
     Absence,
@@ -14,6 +13,7 @@ from .models import (
     Bulletin,
     BulletinEntry,
 )
+from notifications.models import Notification
 from .validators import validate_file_content
 
 User = get_user_model()
@@ -259,6 +259,8 @@ class SubjectDashboardSerializer(serializers.Serializer):
 
 class NotificationSerializer(serializers.ModelSerializer):
     time_ago = serializers.SerializerMethodField()
+    notification_type = serializers.CharField(source="type", read_only=True)
+    link = serializers.CharField(source="link_url", read_only=True)
 
     class Meta:
         model = Notification
@@ -272,7 +274,7 @@ class NotificationSerializer(serializers.ModelSerializer):
             "created_at",
             "time_ago",
         ]
-        read_only_fields = ["created_at"]
+        read_only_fields = ["created_at", "notification_type", "link"]
 
     def get_time_ago(self, obj):
         """Return human-readable time difference"""
