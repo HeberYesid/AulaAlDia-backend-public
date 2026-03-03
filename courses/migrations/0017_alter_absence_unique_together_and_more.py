@@ -55,82 +55,134 @@ def noop_reverse(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('accounts', '0011_user_active_tenant_tenantaccessaudit'),
-        ('courses', '0016_alter_enrollment_unique_together_and_more'),
+        ("accounts", "0011_user_active_tenant_tenantaccessaudit"),
+        ("courses", "0016_alter_enrollment_unique_together_and_more"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
     operations = [
         migrations.AlterUniqueTogether(
-            name='absence',
+            name="absence",
             unique_together=set(),
         ),
         migrations.AlterUniqueTogether(
-            name='bulletin',
+            name="bulletin",
             unique_together=set(),
         ),
         migrations.AlterUniqueTogether(
-            name='bulletinentry',
+            name="bulletinentry",
             unique_together=set(),
         ),
         migrations.AddField(
-            model_name='absence',
-            name='tenant',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='absences', to='accounts.tenant'),
+            model_name="absence",
+            name="tenant",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="absences",
+                to="accounts.tenant",
+            ),
         ),
         migrations.AddField(
-            model_name='bulletin',
-            name='tenant',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='bulletins', to='accounts.tenant'),
+            model_name="bulletin",
+            name="tenant",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="bulletins",
+                to="accounts.tenant",
+            ),
         ),
         migrations.AddField(
-            model_name='bulletinentry',
-            name='tenant',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='bulletin_entries', to='accounts.tenant'),
+            model_name="bulletinentry",
+            name="tenant",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="bulletin_entries",
+                to="accounts.tenant",
+            ),
         ),
         migrations.AddField(
-            model_name='calendarevent',
-            name='tenant',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='calendar_events', to='accounts.tenant'),
+            model_name="calendarevent",
+            name="tenant",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="calendar_events",
+                to="accounts.tenant",
+            ),
         ),
         migrations.AddField(
-            model_name='observation',
-            name='tenant',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='observations', to='accounts.tenant'),
+            model_name="observation",
+            name="tenant",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="observations",
+                to="accounts.tenant",
+            ),
         ),
         migrations.RunPython(backfill_tenant_fields, noop_reverse),
         migrations.AddIndex(
-            model_name='absence',
-            index=models.Index(fields=['tenant', 'enrollment', '-date'], name='courses_abs_tenant__ebfee7_idx'),
+            model_name="absence",
+            index=models.Index(
+                fields=["tenant", "enrollment", "-date"],
+                name="courses_abs_tenant__ebfee7_idx",
+            ),
         ),
         migrations.AddIndex(
-            model_name='bulletin',
-            index=models.Index(fields=['tenant', 'student', '-created_at'], name='courses_bul_tenant__d8fab3_idx'),
+            model_name="bulletin",
+            index=models.Index(
+                fields=["tenant", "student", "-created_at"],
+                name="courses_bul_tenant__d8fab3_idx",
+            ),
         ),
         migrations.AddIndex(
-            model_name='bulletinentry',
-            index=models.Index(fields=['tenant', 'bulletin', 'enrollment'], name='courses_bul_tenant__ee8793_idx'),
+            model_name="bulletinentry",
+            index=models.Index(
+                fields=["tenant", "bulletin", "enrollment"],
+                name="courses_bul_tenant__ee8793_idx",
+            ),
         ),
         migrations.AddIndex(
-            model_name='calendarevent',
-            index=models.Index(fields=['tenant', 'subject', 'start_time'], name='courses_cal_tenant__804568_idx'),
+            model_name="calendarevent",
+            index=models.Index(
+                fields=["tenant", "subject", "start_time"],
+                name="courses_cal_tenant__804568_idx",
+            ),
         ),
         migrations.AddIndex(
-            model_name='observation',
-            index=models.Index(fields=['tenant', '-created_at'], name='courses_obs_tenant__ab0eba_idx'),
+            model_name="observation",
+            index=models.Index(
+                fields=["tenant", "-created_at"], name="courses_obs_tenant__ab0eba_idx"
+            ),
         ),
         migrations.AddConstraint(
-            model_name='absence',
-            constraint=models.UniqueConstraint(fields=('tenant', 'enrollment', 'date'), name='courses_absence_unique_tenant_enrollment_date'),
+            model_name="absence",
+            constraint=models.UniqueConstraint(
+                fields=("tenant", "enrollment", "date"),
+                name="courses_absence_unique_tenant_enrollment_date",
+            ),
         ),
         migrations.AddConstraint(
-            model_name='bulletin',
-            constraint=models.UniqueConstraint(fields=('tenant', 'student', 'academic_period'), name='courses_bulletin_unique_tenant_student_period'),
+            model_name="bulletin",
+            constraint=models.UniqueConstraint(
+                fields=("tenant", "student", "academic_period"),
+                name="courses_bulletin_unique_tenant_student_period",
+            ),
         ),
         migrations.AddConstraint(
-            model_name='bulletinentry',
-            constraint=models.UniqueConstraint(fields=('tenant', 'bulletin', 'enrollment'), name='courses_bulletin_entry_unique_tenant_bulletin_enrollment'),
+            model_name="bulletinentry",
+            constraint=models.UniqueConstraint(
+                fields=("tenant", "bulletin", "enrollment"),
+                name="courses_bulletin_entry_unique_tenant_bulletin_enrollment",
+            ),
         ),
     ]

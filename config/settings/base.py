@@ -156,7 +156,9 @@ CACHES = {
 }
 
 # --- Rate Limiting ---
-IS_PYTEST_RUN = "pytest" in Path(sys.argv[0]).name.lower() or "PYTEST_CURRENT_TEST" in os.environ
+IS_PYTEST_RUN = (
+    "pytest" in Path(sys.argv[0]).name.lower() or "PYTEST_CURRENT_TEST" in os.environ
+)
 ratelimit_default = "False" if IS_PYTEST_RUN else "True"
 RATELIMIT_ENABLE = os.getenv("RATELIMIT_ENABLE", ratelimit_default) == "True"
 RATELIMIT_USE_CACHE = "default"

@@ -991,9 +991,7 @@ class MyEnrollmentsView(views.APIView):
             return Response({"detail": "No autorizado."}, status=403)
         active_tenant = _active_tenant_for_request(request)
         tenant_filter = (
-            {"tenant": active_tenant}
-            if active_tenant
-            else {"tenant__isnull": True}
+            {"tenant": active_tenant} if active_tenant else {"tenant__isnull": True}
         )
 
         if getattr(user, "role", None) == "TUTOR":
@@ -1108,14 +1106,10 @@ class StudentDashboardView(views.APIView):
 
         active_tenant = _active_tenant_for_request(request)
         tenant_filter = (
-            {"tenant": active_tenant}
-            if active_tenant
-            else {"tenant__isnull": True}
+            {"tenant": active_tenant} if active_tenant else {"tenant__isnull": True}
         )
         results_tenant_filter = (
-            {"tenant": active_tenant}
-            if active_tenant
-            else {"tenant__isnull": True}
+            {"tenant": active_tenant} if active_tenant else {"tenant__isnull": True}
         )
 
         # Obtener todas las inscripciones del estudiante
