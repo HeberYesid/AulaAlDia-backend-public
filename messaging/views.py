@@ -3,6 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.contrib.auth import get_user_model
 from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiTypes
+from accounts.tenant_context import resolve_active_tenant
 from .models import Conversation, Message
 from .serializers import ConversationSerializer, MessageSerializer, UserSimpleSerializer
 
@@ -23,7 +24,14 @@ class ConversationViewSet(viewsets.ModelViewSet):
     serializer_class = ConversationSerializer
 
     def get_queryset(self):
-        return Conversation.objects.filter(participants=self.request.user)
+        active_tenant = resolve_active_tenant(self.request, self.request.user)
+        if not active_tenant:
+            return Conversation.objects.none()
+
+        return Conversation.objects.filter(
+            participants=self.request.user,
+            tenant=active_tenant,
+        )
 
     @extend_schema(
         summary="Mark conversation as read",
@@ -46,6 +54,13 @@ class ConversationViewSet(viewsets.ModelViewSet):
     )
     @action(detail=False, methods=["post"])
     def start(self, request):
+        active_tenant = resolve_active_tenant(request, request.user)
+        if not active_tenant:
+            return Response(
+                {"detail": "No tienes un tenant activo válido."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
         recipient_id = request.data.get("recipient_id")
         if not recipient_id:
             return Response(
@@ -54,7 +69,11 @@ class ConversationViewSet(viewsets.ModelViewSet):
             )
 
         try:
-            recipient = User.objects.get(id=recipient_id)
+            recipient = User.objects.get(
+                id=recipient_id,
+                memberships__tenant=active_tenant,
+                memberships__is_active=True,
+            )
         except User.DoesNotExist:
             return Response(
                 {"detail": "El usuario seleccionado no existe."},
@@ -68,8 +87,11 @@ class ConversationViewSet(viewsets.ModelViewSet):
             )
 
         # Check if conversation already exists
-        conversations = Conversation.objects.filter(participants=request.user).filter(
-            participants=recipient
+        conversations = (
+            Conversation.objects.filter(tenant=active_tenant)
+            .filter(participants=request.user)
+            .filter(participants=recipient)
+            .distinct()
         )
         if conversations.exists():
             return Response(
@@ -79,7 +101,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
             )
 
         # Create new conversation
-        conversation = Conversation.objects.create()
+        conversation = Conversation.objects.create(tenant=active_tenant)
         conversation.participants.add(request.user, recipient)
         return Response(
             ConversationSerializer(conversation, context={"request": request}).data,
@@ -94,13 +116,27 @@ class MessageViewSet(viewsets.ModelViewSet):
     ordering_fields = ["created_at"]
 
     def get_queryset(self):
-        queryset = Message.objects.filter(conversation__participants=self.request.user)
+        active_tenant = resolve_active_tenant(self.request, self.request.user)
+        if not active_tenant:
+            return Message.objects.none()
+
+        queryset = Message.objects.filter(
+            conversation__participants=self.request.user,
+            conversation__tenant=active_tenant,
+        )
         conversation_id = self.request.query_params.get("conversation")
         if conversation_id:
             queryset = queryset.filter(conversation_id=conversation_id)
         return queryset
 
     def create(self, request, *args, **kwargs):
+        active_tenant = resolve_active_tenant(request, request.user)
+        if not active_tenant:
+            return Response(
+                {"detail": "No tienes un tenant activo válido."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
         conversation_id = request.data.get("conversation_id")
         content = request.data.get("content")
 
@@ -112,7 +148,9 @@ class MessageViewSet(viewsets.ModelViewSet):
 
         try:
             conversation = Conversation.objects.get(
-                id=conversation_id, participants=request.user
+                id=conversation_id,
+                participants=request.user,
+                tenant=active_tenant,
             )
         except Conversation.DoesNotExist:
             return Response(
@@ -129,10 +167,20 @@ class MessageViewSet(viewsets.ModelViewSet):
 class UserSearchViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [permissions.IsAuthenticated, IsNotTutor]
     serializer_class = UserSimpleSerializer
-    queryset = User.objects.all()
+    queryset = User.objects.none()
     filter_backends = [filters.SearchFilter]
     search_fields = ["email", "first_name", "last_name"]
 
     def get_queryset(self):
-        # Exclude self
-        return User.objects.exclude(id=self.request.user.id)
+        active_tenant = resolve_active_tenant(self.request, self.request.user)
+        if not active_tenant:
+            return User.objects.none()
+
+        return (
+            User.objects.filter(
+                memberships__tenant=active_tenant,
+                memberships__is_active=True,
+            )
+            .exclude(id=self.request.user.id)
+            .distinct()
+        )

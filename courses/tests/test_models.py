@@ -1,6 +1,19 @@
 import pytest
+from datetime import datetime, date, timezone
 from django.contrib.auth import get_user_model
-from courses.models import Subject, Enrollment, Exercise, StudentExerciseResult
+from courses.models import (
+    Subject,
+    Enrollment,
+    Exercise,
+    StudentExerciseResult,
+    CalendarEvent,
+    Observation,
+    Absence,
+    AcademicPeriod,
+    Bulletin,
+    BulletinEntry,
+)
+from accounts.models import Tenant
 
 User = get_user_model()
 
@@ -235,7 +248,6 @@ class TestStudentExerciseResultModel:
             name="Art", code="ART101", teacher=teacher_user
         )
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
-        exercise = Exercise.objects.create(subject=subject, name="Drawing", order=1)
 
         submitted_result = StudentExerciseResult.objects.create(
             enrollment=enrollment,
@@ -279,3 +291,122 @@ class TestStudentExerciseResultModel:
         assert "Compose a Song" in str(result)
         assert student_user.email in str(result)
         assert "4.6" in str(result)
+
+
+@pytest.mark.django_db
+class TestTenantPropagationModels:
+    def test_enrollment_copies_tenant_from_subject(self, teacher_user, student_user):
+        tenant = Tenant.objects.create(name="Tenant A", slug="tenant-a")
+        subject = Subject.objects.create(
+            name="Math",
+            code="MATH-T1",
+            teacher=teacher_user,
+            tenant=tenant,
+        )
+
+        enrollment = Enrollment.objects.create(subject=subject, student=student_user)
+
+        assert enrollment.tenant_id == tenant.id
+
+    def test_exercise_copies_tenant_from_subject(self, teacher_user):
+        tenant = Tenant.objects.create(name="Tenant B", slug="tenant-b")
+        subject = Subject.objects.create(
+            name="Physics",
+            code="PHY-T1",
+            teacher=teacher_user,
+            tenant=tenant,
+        )
+
+        exercise = Exercise.objects.create(subject=subject, name="Lab 1", order=1)
+
+        assert exercise.tenant_id == tenant.id
+
+    def test_result_copies_tenant_from_enrollment(self, teacher_user, student_user):
+        tenant = Tenant.objects.create(name="Tenant C", slug="tenant-c")
+        subject = Subject.objects.create(
+            name="Biology",
+            code="BIO-T1",
+            teacher=teacher_user,
+            tenant=tenant,
+        )
+        enrollment = Enrollment.objects.create(subject=subject, student=student_user)
+        exercise = Exercise.objects.create(subject=subject, name="Quiz 1", order=1)
+
+        result = StudentExerciseResult.objects.create(
+            enrollment=enrollment,
+            exercise=exercise,
+            score=4.5,
+            status=None,
+        )
+
+        assert result.tenant_id == tenant.id
+
+    def test_calendar_event_copies_tenant_from_subject(self, teacher_user):
+        tenant = Tenant.objects.create(name="Tenant D", slug="tenant-d")
+        subject = Subject.objects.create(
+            name="Chemistry",
+            code="CHEM-T1",
+            teacher=teacher_user,
+            tenant=tenant,
+        )
+
+        event = CalendarEvent.objects.create(
+            subject=subject,
+            title="Examen parcial",
+            start_time=datetime(2026, 3, 10, 10, 0, tzinfo=timezone.utc),
+            end_time=datetime(2026, 3, 10, 11, 0, tzinfo=timezone.utc),
+        )
+
+        assert event.tenant_id == tenant.id
+
+    def test_observation_and_absence_copy_tenant(self, teacher_user, student_user):
+        tenant = Tenant.objects.create(name="Tenant E", slug="tenant-e")
+        subject = Subject.objects.create(
+            name="History",
+            code="HIS-T1",
+            teacher=teacher_user,
+            tenant=tenant,
+        )
+        enrollment = Enrollment.objects.create(subject=subject, student=student_user)
+
+        observation = Observation.objects.create(
+            teacher=teacher_user,
+            student=student_user,
+            subject=subject,
+            title="Observación",
+            description="Descripción",
+        )
+        absence = Absence.objects.create(
+            enrollment=enrollment,
+            date=date(2026, 3, 2),
+            recorded_by=teacher_user,
+        )
+
+        assert observation.tenant_id == tenant.id
+        assert absence.tenant_id == tenant.id
+
+    def test_bulletin_entry_copies_tenant_from_bulletin_or_enrollment(
+        self, teacher_user, student_user
+    ):
+        tenant = Tenant.objects.create(name="Tenant F", slug="tenant-f")
+        subject = Subject.objects.create(
+            name="Math",
+            code="MTH-T9",
+            teacher=teacher_user,
+            tenant=tenant,
+        )
+        enrollment = Enrollment.objects.create(subject=subject, student=student_user)
+        period = AcademicPeriod.objects.create(year=2026, period_number=1)
+        bulletin = Bulletin.objects.create(
+            tenant=tenant,
+            student=student_user,
+            academic_period=period,
+        )
+
+        entry = BulletinEntry.objects.create(
+            bulletin=bulletin,
+            enrollment=enrollment,
+            grade=4.2,
+        )
+
+        assert entry.tenant_id == tenant.id

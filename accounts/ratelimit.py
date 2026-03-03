@@ -6,8 +6,6 @@ against brute force attacks, abuse, and excessive API usage.
 """
 from functools import wraps
 from django.http import JsonResponse
-from django_ratelimit.decorators import ratelimit
-from django_ratelimit.exceptions import Ratelimited
 
 
 def ratelimit_handler(request, exception):
@@ -34,6 +32,7 @@ def apply_ratelimit(key='ip', rate='5/m', method='POST', block=True):
     from django_ratelimit.core import is_ratelimited
 
     def decorator(view_func):
+
         @wraps(view_func)
         def wrapped_view(*args, **kwargs):
             # Find request object in args
@@ -42,7 +41,7 @@ def apply_ratelimit(key='ip', rate='5/m', method='POST', block=True):
                 if hasattr(arg, 'META') and hasattr(arg, 'method'):
                     request = arg
                     break
-            
+
             # If we found a request, apply rate limiting manually
             if request:
                 # Determine group name (default to path or func name)
@@ -54,17 +53,17 @@ def apply_ratelimit(key='ip', rate='5/m', method='POST', block=True):
                 # Check limit
                 # Note: is_ratelimited returns True if limited
                 is_limited = is_ratelimited(
-                    request, 
-                    group=group_name, 
-                    key=key, 
-                    rate=rate, 
-                    method=method, 
+                    request,
+                    group=group_name,
+                    key=key,
+                    rate=rate,
+                    method=method,
                     increment=True
                 )
-                
+
                 if is_limited and block:
                     return ratelimit_handler(request, None)
-            
+
             return view_func(*args, **kwargs)
         return wrapped_view
     return decorator

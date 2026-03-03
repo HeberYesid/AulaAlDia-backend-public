@@ -1,7 +1,8 @@
 from __future__ import annotations
 import csv
+import os
 
-from django.http import HttpResponse
+from django.http import HttpResponse, FileResponse
 from django.shortcuts import get_object_or_404
 from django.contrib.auth import get_user_model
 
@@ -48,8 +49,14 @@ from .permissions import (
 from .ai_service import generate_grading_feedback
 from .services import process_enrollments_csv, process_results_csv
 from .validators import validate_file_content
+from accounts.tenant_context import resolve_active_tenant
 
 User = get_user_model()
+
+
+def _file_belongs_to_tenant(file_name: str, tenant_public_id: str) -> bool:
+    prefix = f"tenants/{tenant_public_id}/"
+    return file_name.startswith(prefix)
 
 
 def _is_tutor(user):
@@ -60,6 +67,27 @@ def _get_tutor_student_ids(user):
     return User.objects.filter(role="STUDENT", tutor=user).values_list("id", flat=True)
 
 
+def _is_global_support_user(user):
+    return bool(
+        user
+        and getattr(user, "is_global_admin", False)
+        and user.has_active_support_access()
+    )
+
+
+def _active_tenant_for_request(request):
+    return resolve_active_tenant(request, request.user)
+
+
+def _tenant_scope_or_none(queryset, tenant_lookup, request):
+    active_tenant = _active_tenant_for_request(request)
+    if active_tenant:
+        return queryset.filter(**{tenant_lookup: active_tenant})
+    if _is_global_support_user(request.user):
+        return queryset
+    return queryset.filter(**{f"{tenant_lookup}__isnull": True})
+
+
 class SubjectViewSet(viewsets.ModelViewSet):
     serializer_class = SubjectSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -68,8 +96,9 @@ class SubjectViewSet(viewsets.ModelViewSet):
         user = self.request.user
         # Annotate to avoid N+1 queries when getting enrollments_count
         qs = Subject.objects.select_related("teacher").prefetch_related("enrollments")
+        qs = _tenant_scope_or_none(qs, "tenant", self.request)
 
-        if getattr(user, "role", None) == "ADMIN":
+        if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
             return qs
         if getattr(user, "role", None) == "TEACHER":
             return qs.filter(teacher=user)
@@ -385,8 +414,9 @@ class ExerciseViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         qs = Exercise.objects.select_related("subject", "subject__teacher")
+        qs = _tenant_scope_or_none(qs, "tenant", self.request)
 
-        if getattr(user, "role", None) == "ADMIN":
+        if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
             filtered_qs = qs
         elif getattr(user, "role", None) == "TEACHER":
             filtered_qs = qs.filter(subject__teacher=user)
@@ -452,7 +482,9 @@ class ExerciseViewSet(viewsets.ModelViewSet):
 
         # Get or create result
         result, created = StudentExerciseResult.objects.get_or_create(
-            enrollment=enrollment, exercise=exercise, defaults={"status": "SUBMITTED"}
+            enrollment=enrollment,
+            exercise=exercise,
+            defaults={"tenant": enrollment.tenant, "status": "SUBMITTED"},
         )
 
         submission_file = request.FILES.get("submission_file")
@@ -506,6 +538,7 @@ class ExerciseViewSet(viewsets.ModelViewSet):
                     {"detail": "El archivo excede el tamaño máximo de 1MB."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            result._tenant_for_storage = resolve_active_tenant(request, user)
             result.submission_file = submission_file
 
         if submission_text:
@@ -523,7 +556,52 @@ class ExerciseViewSet(viewsets.ModelViewSet):
         # AI Auto-Grading is currently disabled.
         # To re-enable, restore the grading block and ensure GEMINI_API_KEY is configured.
 
-        return Response(StudentExerciseResultSerializer(result).data)
+        return Response(
+            StudentExerciseResultSerializer(result, context={"request": request}).data
+        )
+
+    @extend_schema(
+        summary="Download exercise attachment",
+        responses={(200, "application/octet-stream"): OpenApiTypes.BINARY},
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="download-attachment")
+    def download_attachment(self, request, pk=None):
+        exercise = self.get_object()
+
+        if not exercise.attachment:
+            return Response(
+                {"detail": "Este ejercicio no tiene archivo adjunto."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        active_tenant = resolve_active_tenant(request, request.user)
+        file_name = exercise.attachment.name
+
+        if file_name.startswith("tenants/"):
+            if not active_tenant:
+                return Response(
+                    {"detail": "No tienes un tenant activo válido."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            if not _file_belongs_to_tenant(file_name, str(active_tenant.public_id)):
+                return Response(
+                    {"detail": "Archivo no disponible para tu tenant activo."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+        try:
+            file_handle = exercise.attachment.open("rb")
+        except Exception:
+            return Response(
+                {"detail": "No se pudo abrir el archivo adjunto."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        return FileResponse(
+            file_handle,
+            as_attachment=True,
+            filename=os.path.basename(file_name),
+        )
 
 
 class EnrollmentResultsView(viewsets.ViewSet):
@@ -546,7 +624,9 @@ class EnrollmentResultsView(viewsets.ViewSet):
     )
     @decorators.action(detail=True, methods=["get"], url_path="results")
     def list_results(self, request, pk=None):
-        enrollment = get_object_or_404(Enrollment, pk=pk)
+        enrollment_qs = Enrollment.objects.select_related("subject", "student")
+        enrollment_qs = _tenant_scope_or_none(enrollment_qs, "tenant", request)
+        enrollment = get_object_or_404(enrollment_qs, pk=pk)
         user = request.user
         # permissions: student owner, subject teacher, or admin
         allowed = (
@@ -601,6 +681,7 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
             "enrollment__subject__teacher",
             "exercise",
         )
+        qs = _tenant_scope_or_none(qs, "tenant", self.request)
 
         # Filter by subject if provided
         subject_id = self.request.query_params.get("subject")
@@ -608,7 +689,7 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
             qs = qs.filter(enrollment__subject_id=subject_id)
 
         # Permission filtering
-        if getattr(user, "role", None) == "ADMIN":
+        if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
             return qs
         if getattr(user, "role", None) == "TEACHER":
             return qs.filter(enrollment__subject__teacher=user)
@@ -660,10 +741,14 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
             )
 
         try:
-            enrollment = Enrollment.objects.select_related("subject").get(
-                id=enrollment_id
+            enrollment_qs = Enrollment.objects.select_related("subject")
+            enrollment_qs = _tenant_scope_or_none(enrollment_qs, "tenant", request)
+            exercise_qs = _tenant_scope_or_none(
+                Exercise.objects.all(), "tenant", request
             )
-            exercise = Exercise.objects.get(id=exercise_id)
+
+            enrollment = enrollment_qs.get(id=enrollment_id)
+            exercise = exercise_qs.get(id=exercise_id)
         except Enrollment.DoesNotExist:
             return Response(
                 {"detail": "Inscripción no encontrada."},
@@ -706,6 +791,7 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
 
         # Create the result
         result = StudentExerciseResult.objects.create(
+            tenant=enrollment.tenant,
             enrollment=enrollment,
             exercise=exercise,
             score=round(parsed_score, 2),
@@ -852,6 +938,49 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
             if submission_file:
                 submission_file.close()
 
+    @extend_schema(
+        summary="Download submission file",
+        responses={(200, "application/octet-stream"): OpenApiTypes.BINARY},
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="download-submission")
+    def download_submission(self, request, pk=None):
+        result = self.get_object()
+
+        if not result.submission_file:
+            return Response(
+                {"detail": "Este resultado no tiene archivo de entrega."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        active_tenant = resolve_active_tenant(request, request.user)
+        file_name = result.submission_file.name
+
+        if file_name.startswith("tenants/"):
+            if not active_tenant:
+                return Response(
+                    {"detail": "No tienes un tenant activo válido."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            if not _file_belongs_to_tenant(file_name, str(active_tenant.public_id)):
+                return Response(
+                    {"detail": "Archivo no disponible para tu tenant activo."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+        try:
+            file_handle = result.submission_file.open("rb")
+        except Exception:
+            return Response(
+                {"detail": "No se pudo abrir el archivo de entrega."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        return FileResponse(
+            file_handle,
+            as_attachment=True,
+            filename=os.path.basename(file_name),
+        )
+
 
 class MyEnrollmentsView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
@@ -860,14 +989,23 @@ class MyEnrollmentsView(views.APIView):
         user = request.user
         if getattr(user, "role", None) not in ["STUDENT", "TUTOR"]:
             return Response({"detail": "No autorizado."}, status=403)
+        active_tenant = _active_tenant_for_request(request)
+        tenant_filter = (
+            {"tenant": active_tenant}
+            if active_tenant
+            else {"tenant__isnull": True}
+        )
+
         if getattr(user, "role", None) == "TUTOR":
-            enrollments = Enrollment.objects.filter(student__tutor=user).select_related(
-                "subject", "student"
-            )
+            enrollments = Enrollment.objects.filter(
+                student__tutor=user,
+                **tenant_filter,
+            ).select_related("subject", "student")
         else:
-            enrollments = Enrollment.objects.filter(student=user).select_related(
-                "subject", "student"
-            )
+            enrollments = Enrollment.objects.filter(
+                student=user,
+                **tenant_filter,
+            ).select_related("subject", "student")
         items = []
         for e in enrollments:
             items.append(
@@ -968,11 +1106,29 @@ class StudentDashboardView(views.APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        active_tenant = _active_tenant_for_request(request)
+        tenant_filter = (
+            {"tenant": active_tenant}
+            if active_tenant
+            else {"tenant__isnull": True}
+        )
+        results_tenant_filter = (
+            {"tenant": active_tenant}
+            if active_tenant
+            else {"tenant__isnull": True}
+        )
+
         # Obtener todas las inscripciones del estudiante
-        enrollments = Enrollment.objects.filter(student=user).select_related("subject")
+        enrollments = Enrollment.objects.filter(
+            student=user,
+            **tenant_filter,
+        ).select_related("subject")
 
         # Resumen general
-        all_results = StudentExerciseResult.objects.filter(enrollment__student=user)
+        all_results = StudentExerciseResult.objects.filter(
+            enrollment__student=user,
+            **results_tenant_filter,
+        )
         total_results = all_results.count()
         graded_count = all_results.filter(score__isnull=False).count()
         submitted_count = all_results.filter(
@@ -1117,18 +1273,17 @@ class CalendarViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        if getattr(user, "role", None) == "ADMIN":
-            return CalendarEvent.objects.all()
+        qs = CalendarEvent.objects.all()
+        qs = _tenant_scope_or_none(qs, "tenant", self.request)
+
+        if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
+            return qs
         if getattr(user, "role", None) == "TEACHER":
-            return CalendarEvent.objects.filter(subject__teacher=user)
+            return qs.filter(subject__teacher=user)
         if _is_tutor(user):
-            return CalendarEvent.objects.filter(
-                subject__enrollments__student__tutor=user
-            ).distinct()
+            return qs.filter(subject__enrollments__student__tutor=user).distinct()
         # Students: events for enrolled subjects
-        return CalendarEvent.objects.filter(
-            subject__enrollments__student=user
-        ).distinct()
+        return qs.filter(subject__enrollments__student=user).distinct()
 
     def get_permissions(self):
         if self.action in ["create", "update", "partial_update", "destroy"]:
@@ -1173,6 +1328,7 @@ class CalendarViewSet(viewsets.ModelViewSet):
         exercises_qs = Exercise.objects.filter(deadline__isnull=False).select_related(
             "subject"
         )
+        exercises_qs = _tenant_scope_or_none(exercises_qs, "tenant", request)
         if getattr(user, "role", None) == "TEACHER":
             exercises_qs = exercises_qs.filter(subject__teacher=user)
         elif _is_tutor(user):
@@ -1242,9 +1398,10 @@ class ObservationViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         qs = Observation.objects.select_related("teacher", "student", "subject")
+        qs = _tenant_scope_or_none(qs, "tenant", self.request)
 
         role = getattr(user, "role", None)
-        if role == "ADMIN" or role == "TEACHER":
+        if role == "ADMIN" or role == "TEACHER" or _is_global_support_user(user):
             # Teachers and admins see all observations
             pass
         elif role == "TUTOR":
@@ -1318,9 +1475,10 @@ class AbsenceViewSet(viewsets.ModelViewSet):
             "enrollment__subject",
             "recorded_by",
         )
+        qs = _tenant_scope_or_none(qs, "enrollment__tenant", self.request)
 
         role = getattr(user, "role", None)
-        if role == "ADMIN":
+        if role == "ADMIN" or _is_global_support_user(user):
             pass  # admins see all
         elif role == "TEACHER":
             qs = qs.filter(enrollment__subject__teacher=user)
@@ -1464,6 +1622,7 @@ class AcademicPeriodViewSet(viewsets.ModelViewSet):
     def close(self, request, pk=None):
         """Close an academic period and generate bulletins for all students."""
         period = self.get_object()
+        active_tenant = _active_tenant_for_request(request)
 
         if period.is_closed:
             return Response(
@@ -1479,11 +1638,15 @@ class AcademicPeriodViewSet(viewsets.ModelViewSet):
         period.save(update_fields=["is_closed", "closed_at"])
 
         # Gather all enrollments that have exercises in this period
-        enrollment_ids = (
-            StudentExerciseResult.objects.filter(exercise__academic_period=period)
-            .values_list("enrollment_id", flat=True)
-            .distinct()
+        results_qs = StudentExerciseResult.objects.filter(
+            exercise__academic_period=period
         )
+        if active_tenant:
+            results_qs = results_qs.filter(tenant=active_tenant)
+        elif not _is_global_support_user(request.user):
+            results_qs = results_qs.filter(tenant__isnull=True)
+
+        enrollment_ids = results_qs.values_list("enrollment_id", flat=True).distinct()
         enrollments = Enrollment.objects.filter(id__in=enrollment_ids).select_related(
             "student", "subject"
         )
@@ -1494,7 +1657,9 @@ class AcademicPeriodViewSet(viewsets.ModelViewSet):
             student = enrollment.student
             # Create or get bulletin for this student + period
             bulletin, created = Bulletin.objects.get_or_create(
-                student=student, academic_period=period
+                student=student,
+                academic_period=period,
+                defaults={"tenant": enrollment.tenant},
             )
 
             if not created:
@@ -1520,6 +1685,7 @@ class AcademicPeriodViewSet(viewsets.ModelViewSet):
             observations_summary = "\n".join(obs_lines)
 
             BulletinEntry.objects.create(
+                tenant=enrollment.tenant,
                 bulletin=bulletin,
                 enrollment=enrollment,
                 grade=period_stats["grade"],
@@ -1535,11 +1701,13 @@ class AcademicPeriodViewSet(viewsets.ModelViewSet):
             bulletins_created += 1
 
         # Send REPORT_READY notifications to all students who got a bulletin
-        student_ids = (
-            Bulletin.objects.filter(academic_period=period)
-            .values_list("student_id", flat=True)
-            .distinct()
-        )
+        bulletin_qs = Bulletin.objects.filter(academic_period=period)
+        if active_tenant:
+            bulletin_qs = bulletin_qs.filter(tenant=active_tenant)
+        elif not _is_global_support_user(request.user):
+            bulletin_qs = bulletin_qs.filter(tenant__isnull=True)
+
+        student_ids = bulletin_qs.values_list("student_id", flat=True).distinct()
         notifs = [
             NotifModel(
                 recipient_id=sid,
@@ -1570,16 +1738,25 @@ class MyBulletinsView(views.APIView):
     def get(self, request):
         user = request.user
         role = getattr(user, "role", None)
+        active_tenant = _active_tenant_for_request(request)
+
+        tenant_filter = {}
+        if active_tenant:
+            tenant_filter = {"tenant": active_tenant}
+        elif not _is_global_support_user(user):
+            tenant_filter = {"tenant__isnull": True}
 
         if role == "STUDENT":
-            qs = Bulletin.objects.filter(student=user)
+            qs = Bulletin.objects.filter(student=user, **tenant_filter)
         elif role == "TUTOR":
             student_ids = _get_tutor_student_ids(user)
-            qs = Bulletin.objects.filter(student_id__in=student_ids)
-        elif role in ("ADMIN", "TEACHER"):
-            qs = Bulletin.objects.all()
+            qs = Bulletin.objects.filter(student_id__in=student_ids, **tenant_filter)
+        elif role in ("ADMIN", "TEACHER") or _is_global_support_user(user):
+            qs = Bulletin.objects.filter(**tenant_filter)
         else:
             qs = Bulletin.objects.none()
+
+        qs = qs.distinct()
 
         qs = qs.select_related("student", "academic_period").prefetch_related(
             "entries__enrollment__subject"
@@ -1600,12 +1777,20 @@ class BulletinDetailView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, pk):
+        active_tenant = _active_tenant_for_request(request)
+        tenant_filter = {}
+        if active_tenant:
+            tenant_filter = {"tenant": active_tenant}
+        elif not _is_global_support_user(request.user):
+            tenant_filter = {"tenant__isnull": True}
+
         bulletin = get_object_or_404(
             Bulletin.objects.select_related(
                 "student", "academic_period"
             ).prefetch_related(
                 "entries__enrollment__subject", "entries__enrollment__student"
             ),
+            **tenant_filter,
             pk=pk,
         )
 

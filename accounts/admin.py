@@ -10,6 +10,10 @@ from .models import (
     TeacherInvitationCode,
     TutorInvitationCode,
     ContactMessage,
+    Tenant,
+    Membership,
+    TenantAccessAudit,
+    GlobalSupportAccessAudit,
 )
 from .utils import send_teacher_invitation_email, send_tutor_invitation_email
 
@@ -32,7 +36,17 @@ class UserAdmin(DjangoUserAdmin):
         (_("Información Personal"), {"fields": ("first_name", "last_name", "email")}),
         (_("Permisos y Acceso"), {"fields": ("is_active", "is_staff", "is_superuser")}),
         (_("Fechas Importantes"), {"fields": ("last_login", "date_joined")}),
-        (_("DevTrack - Configuración"), {"fields": ("role", "is_email_verified")}),
+        (
+            _("DevTrack - Configuración"),
+            {
+                "fields": (
+                    "role",
+                    "is_email_verified",
+                    "is_global_admin",
+                    "support_access_expires_at",
+                )
+            },
+        ),
         (_("Vínculo Académico"), {"fields": ("tutor",)}),
     )
 
@@ -50,6 +64,7 @@ class UserAdmin(DjangoUserAdmin):
                     "role",
                     "tutor",
                     "is_email_verified",
+                    "is_global_admin",
                 ),
             },
         ),
@@ -62,10 +77,18 @@ class UserAdmin(DjangoUserAdmin):
         "role",
         "tutor",
         "is_email_verified",
+        "is_global_admin",
         "is_staff",
         "is_active",
     )
-    list_filter = ("role", "is_email_verified", "is_staff", "is_active", "tutor")
+    list_filter = (
+        "role",
+        "is_email_verified",
+        "is_global_admin",
+        "is_staff",
+        "is_active",
+        "tutor",
+    )
     search_fields = ("username", "email", "first_name", "last_name")
     ordering = ("id",)
 
@@ -286,3 +309,80 @@ class ContactMessageAdmin(admin.ModelAdmin):
         self.message_user(request, f"{updated} mensaje(s) marcado(s) como no leído(s).")
 
     mark_as_unread.short_description = "Marcar como no leído"
+
+
+@admin.register(Tenant)
+class TenantAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "name",
+        "public_id",
+        "slug",
+        "status",
+        "owner",
+        "trial_ends_at",
+    )
+    list_filter = ("status", "created_at")
+    search_fields = ("name", "slug", "owner__email")
+    readonly_fields = ("public_id", "created_at", "updated_at")
+
+
+@admin.register(Membership)
+class MembershipAdmin(admin.ModelAdmin):
+    list_display = ("id", "tenant", "user", "role", "is_active", "created_at")
+    list_filter = ("role", "is_active", "tenant")
+    search_fields = ("tenant__name", "user__email", "user__username")
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(TenantAccessAudit)
+class TenantAccessAuditAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "created_at",
+        "user",
+        "tenant",
+        "action",
+        "ip_address",
+    )
+    list_filter = ("action", "tenant", "created_at")
+    search_fields = ("user__email", "tenant__name", "tenant__slug", "ip_address")
+    readonly_fields = (
+        "created_at",
+        "user",
+        "tenant",
+        "action",
+        "ip_address",
+        "user_agent",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(GlobalSupportAccessAudit)
+class GlobalSupportAccessAuditAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "created_at",
+        "user",
+        "action",
+        "previous_expires_at",
+        "new_expires_at",
+        "ip_address",
+    )
+    list_filter = ("action", "created_at")
+    search_fields = ("user__email", "reason", "ip_address")
+    readonly_fields = (
+        "created_at",
+        "user",
+        "action",
+        "reason",
+        "previous_expires_at",
+        "new_expires_at",
+        "ip_address",
+        "user_agent",
+    )
+
+    def has_add_permission(self, request):
+        return False

@@ -1,13 +1,14 @@
 from django.utils import timezone
-from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
+from django.utils.text import slugify
+from datetime import timedelta
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status, permissions, serializers
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 from django.conf import settings
-from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenRefreshView
 from drf_spectacular.utils import (
     extend_schema,
     OpenApiParameter,
@@ -22,6 +23,10 @@ from .models import (
     ContactMessage,
     TeacherInvitationCode,
     TutorInvitationCode,
+    Tenant,
+    Membership,
+    TenantAccessAudit,
+    GlobalSupportAccessAudit,
 )
 from .serializers import (
     RegisterSerializer,
@@ -34,11 +39,31 @@ from .serializers import (
     ContactMessageSerializer,
     GoogleLoginSerializer,
     CompleteGoogleRegistrationSerializer,
+    CreateTenantSerializer,
+    TenantMembershipSerializer,
+    SelectTenantSerializer,
+    TenantTokenRefreshSerializer,
+    SupportAccessSessionSerializer,
 )
 from .utils import send_verification_code_email
-from .ratelimit import ratelimit_auth, ratelimit_strict_auth, ratelimit_email
+from .ratelimit import (
+    ratelimit_auth,
+    ratelimit_strict_auth,
+    ratelimit_email,
+    apply_ratelimit,
+)
+from .permissions import IsGlobalAdmin
+from .tenant_context import resolve_active_tenant
+from .jwt_utils import issue_tenant_scoped_tokens
 
 User = get_user_model()
+
+
+def _request_ip_address(request):
+    ip_address = request.META.get("HTTP_X_FORWARDED_FOR")
+    if ip_address:
+        return ip_address.split(",")[0].strip()
+    return request.META.get("REMOTE_ADDR")
 
 
 @method_decorator(ratelimit_auth, name="post")
@@ -128,13 +153,15 @@ class ResendCodeView(APIView):
         serializer.is_valid(raise_exception=True)
 
         email = serializer.validated_data["email"]
-        user = User.objects.get(email=email)
+        user = User.objects.filter(email=email).first()
 
-        # Enviar nuevo código
-        send_verification_code_email(user)
+        if user and not user.is_email_verified:
+            send_verification_code_email(user)
 
         return Response(
-            {"message": "Nuevo código de verificación enviado a tu correo."},
+            {
+                "message": "Si el email existe y no está verificado, recibirás un nuevo código de verificación."
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -193,7 +220,109 @@ class MeView(APIView):
         responses={200: UserSerializer},
     )
     def get(self, request):
-        return Response(UserSerializer(request.user).data)
+        data = UserSerializer(request.user).data
+        active_tenant = resolve_active_tenant(request, request.user)
+        data["active_tenant_id"] = (
+            str(active_tenant.public_id) if active_tenant else None
+        )
+        return Response(data)
+
+
+class MyTenantsView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        summary="List my active tenants",
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def get(self, request):
+        memberships = (
+            Membership.objects.filter(user=request.user, is_active=True)
+            .select_related("tenant")
+            .order_by("tenant__name")
+        )
+        active_tenant = resolve_active_tenant(request, request.user)
+
+        return Response(
+            {
+                "active_tenant_id": str(active_tenant.public_id)
+                if active_tenant
+                else None,
+                "tenants": TenantMembershipSerializer(memberships, many=True).data,
+            }
+        )
+
+
+class SelectTenantView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        summary="Select active tenant",
+        request=SelectTenantSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        serializer = SelectTenantSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        tenant_public_id = serializer.validated_data["tenant_id"]
+
+        membership = (
+            Membership.objects.select_related("tenant")
+            .filter(
+                user=request.user,
+                tenant__public_id=tenant_public_id,
+                is_active=True,
+            )
+            .first()
+        )
+
+        if not membership:
+            if (
+                request.user.is_global_admin
+                and request.user.has_active_support_access()
+            ):
+                tenant = Tenant.objects.filter(public_id=tenant_public_id).first()
+                if not tenant:
+                    return Response(
+                        {"detail": "Tenant no encontrado."},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
+            else:
+                return Response(
+                    {"detail": "No tienes acceso a ese tenant."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        else:
+            tenant = membership.tenant
+
+        request.user.active_tenant = tenant
+        request.user.save(update_fields=["active_tenant"])
+
+        ip_address = request.META.get("HTTP_X_FORWARDED_FOR")
+        if ip_address:
+            ip_address = ip_address.split(",")[0].strip()
+        else:
+            ip_address = request.META.get("REMOTE_ADDR")
+
+        TenantAccessAudit.objects.create(
+            user=request.user,
+            tenant=tenant,
+            action=TenantAccessAudit.Action.TENANT_SWITCH,
+            ip_address=ip_address,
+            user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000],
+        )
+
+        token_data = issue_tenant_scoped_tokens(request.user, tenant)
+
+        return Response(
+            {
+                "refresh": token_data["refresh"],
+                "access": token_data["access"],
+                "active_tenant_id": str(tenant.public_id),
+                "tenant_name": tenant.name,
+                "message": "Tenant activo actualizado correctamente.",
+            }
+        )
 
 
 class ProfileView(APIView):
@@ -247,7 +376,10 @@ class ProfileView(APIView):
         return Response(serializer.data)
 
 
-@method_decorator(ratelimit_strict_auth, name="post")
+@method_decorator(
+    apply_ratelimit(key="user_or_ip", rate="3/m", method="POST", block=True),
+    name="post",
+)
 class ChangePasswordView(APIView):
     """View para cambiar la contraseña del usuario autenticado"""
 
@@ -609,13 +741,15 @@ class GoogleLoginView(APIView):
             user.last_login_ip = client_ip
             user.save(update_fields=["last_login", "last_login_ip"])
 
-            refresh = RefreshToken.for_user(user)
+            active_tenant = resolve_active_tenant(request, user)
+            token_data = issue_tenant_scoped_tokens(user, active_tenant)
 
             return Response(
                 {
-                    "refresh": str(refresh),
-                    "access": str(refresh.access_token),
+                    "refresh": token_data["refresh"],
+                    "access": token_data["access"],
                     "user": UserSerializer(user).data,
+                    "active_tenant_id": token_data["active_tenant_id"],
                     "is_new_user": is_new_user,
                     "last_login_at": prev_last_login.isoformat()
                     if prev_last_login
@@ -641,6 +775,10 @@ class GoogleLoginView(APIView):
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+
+class TenantTokenRefreshView(TokenRefreshView):
+    serializer_class = TenantTokenRefreshSerializer
 
 
 class CompleteGoogleRegistrationView(APIView):
@@ -699,4 +837,171 @@ class CompleteGoogleRegistrationView(APIView):
                 "user": UserSerializer(user).data,
             },
             status=status.HTTP_200_OK,
+        )
+
+
+class TenantProvisionView(APIView):
+    """Creación manual de tenants para operación SaaS por super admin global."""
+
+    permission_classes = [permissions.IsAuthenticated, IsGlobalAdmin]
+
+    @extend_schema(
+        summary="Create tenant manually (global admin)",
+        request=CreateTenantSerializer,
+        responses={201: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        if not request.user.has_active_support_access():
+            return Response(
+                {"detail": "Tu acceso global de soporte no está activo o expiró."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = CreateTenantSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        name = serializer.validated_data["name"]
+        requested_slug = serializer.validated_data.get("slug")
+        owner_email = serializer.validated_data.get("owner_email")
+        trial_days = serializer.validated_data.get("trial_days", 14)
+
+        base_slug = requested_slug or slugify(name)
+        if not base_slug:
+            return Response(
+                {"detail": "No se pudo generar un slug válido para el tenant."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        slug = base_slug
+        suffix = 1
+        while Tenant.objects.filter(slug=slug).exists():
+            suffix += 1
+            slug = f"{base_slug}-{suffix}"
+
+        owner = None
+        if owner_email:
+            owner = User.objects.filter(email=owner_email).first()
+            if not owner:
+                return Response(
+                    {"detail": "No existe un usuario con owner_email."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        tenant = Tenant.objects.create(
+            name=name,
+            slug=slug,
+            owner=owner,
+            status=Tenant.Status.TRIAL,
+            trial_ends_at=timezone.now() + timedelta(days=trial_days),
+        )
+
+        if owner:
+            Membership.objects.get_or_create(
+                user=owner,
+                tenant=tenant,
+                defaults={"role": Membership.Roles.OWNER, "is_active": True},
+            )
+
+        return Response(
+            {
+                "id": tenant.id,
+                "public_id": str(tenant.public_id),
+                "name": tenant.name,
+                "slug": tenant.slug,
+                "status": tenant.status,
+                "owner_email": owner.email if owner else None,
+                "trial_ends_at": tenant.trial_ends_at,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+@method_decorator(
+    apply_ratelimit(key="user_or_ip", rate="10/m", method="POST", block=True),
+    name="post",
+)
+class SupportAccessSessionView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsGlobalAdmin]
+
+    @extend_schema(
+        summary="Manage global support access session (break-glass)",
+        request=SupportAccessSessionSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        serializer = SupportAccessSessionSerializer(
+            data=request.data,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+
+        action = serializer.validated_data["action"]
+        reason = serializer.validated_data["reason"]
+        duration_minutes = serializer.validated_data.get("duration_minutes")
+        previous_expires_at = request.user.support_access_expires_at
+
+        if action == "REVOKE":
+            request.user.support_access_expires_at = None
+            request.user.save(update_fields=["support_access_expires_at"])
+
+            GlobalSupportAccessAudit.objects.create(
+                user=request.user,
+                action=GlobalSupportAccessAudit.Action.REVOKE,
+                reason=reason,
+                previous_expires_at=previous_expires_at,
+                new_expires_at=None,
+                ip_address=_request_ip_address(request),
+                user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000],
+            )
+
+            return Response(
+                {
+                    "message": "Acceso global revocado correctamente.",
+                    "support_access_expires_at": None,
+                    "is_support_access_active": False,
+                }
+            )
+
+        new_expires_at = timezone.now() + timedelta(minutes=duration_minutes)
+        request.user.support_access_expires_at = new_expires_at
+        request.user.save(update_fields=["support_access_expires_at"])
+
+        is_extend = previous_expires_at and previous_expires_at > timezone.now()
+        audit_action = (
+            GlobalSupportAccessAudit.Action.EXTEND
+            if is_extend
+            else GlobalSupportAccessAudit.Action.ACTIVATE
+        )
+
+        GlobalSupportAccessAudit.objects.create(
+            user=request.user,
+            action=audit_action,
+            reason=reason,
+            previous_expires_at=previous_expires_at,
+            new_expires_at=new_expires_at,
+            ip_address=_request_ip_address(request),
+            user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000],
+        )
+
+        return Response(
+            {
+                "message": "Acceso global activado correctamente.",
+                "support_access_expires_at": new_expires_at,
+                "is_support_access_active": True,
+            }
+        )
+
+    @extend_schema(
+        summary="Get global support access status",
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def get(self, request):
+        expires_at = request.user.support_access_expires_at
+        is_active = request.user.has_active_support_access()
+        return Response(
+            {
+                "is_support_access_active": is_active,
+                "support_access_expires_at": expires_at,
+                "is_global_admin": request.user.is_global_admin,
+            }
         )

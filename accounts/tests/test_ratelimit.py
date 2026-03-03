@@ -20,6 +20,11 @@ def clear_cache():
     cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def enable_ratelimit(settings):
+    settings.RATELIMIT_ENABLE = True
+
+
 @pytest.mark.django_db
 class TestRateLimitLogin:
     """Test rate limiting on login endpoint"""

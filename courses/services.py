@@ -140,7 +140,10 @@ def process_results_csv(subject: Subject, file_obj) -> Dict[str, Any]:
         exercise = exercise_cache.get(ex_name.lower())
         if not exercise:
             exercise = Exercise.objects.create(
-                subject=subject, name=ex_name, order=subject.exercises.count()
+                tenant=subject.tenant,
+                subject=subject,
+                name=ex_name,
+                order=subject.exercises.count(),
             )
             exercise_cache[ex_name.lower()] = exercise
 
@@ -148,7 +151,12 @@ def process_results_csv(subject: Subject, file_obj) -> Dict[str, Any]:
         _, was_created = StudentExerciseResult.objects.update_or_create(
             enrollment=enrollment,
             exercise=exercise,
-            defaults={"score": score_val, "status": None, "comment": comment},
+            defaults={
+                "tenant": enrollment.tenant,
+                "score": score_val,
+                "status": None,
+                "comment": comment,
+            },
         )
 
         if was_created:

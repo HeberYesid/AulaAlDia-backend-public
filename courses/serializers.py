@@ -1,5 +1,7 @@
 from django.contrib.auth import get_user_model
+from django.urls import reverse
 from rest_framework import serializers
+from accounts.tenant_context import resolve_active_tenant
 
 from .models import (
     Subject,
@@ -44,7 +46,9 @@ class SubjectSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         request = self.context["request"]
+        active_tenant = resolve_active_tenant(request, request.user)
         validated_data["teacher"] = request.user
+        validated_data["tenant"] = active_tenant
         return super().create(validated_data)
 
 
@@ -123,7 +127,9 @@ class EnrollmentSerializer(serializers.ModelSerializer):
 
         # Create enrollment (or get if already exists)
         enrollment, was_created = Enrollment.objects.get_or_create(
-            subject=subject, student=student
+            subject=subject,
+            student=student,
+            defaults={"tenant": subject.tenant},
         )
 
         if not was_created:
@@ -138,6 +144,8 @@ class ExerciseSerializer(serializers.ModelSerializer):
     deadline_status = serializers.SerializerMethodField()
     days_until_deadline = serializers.SerializerMethodField()
     is_overdue = serializers.SerializerMethodField()
+    has_attachment = serializers.SerializerMethodField()
+    attachment_download_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Exercise
@@ -150,10 +158,15 @@ class ExerciseSerializer(serializers.ModelSerializer):
             "deadline",
             "description",
             "attachment",
+            "has_attachment",
+            "attachment_download_url",
             "deadline_status",
             "days_until_deadline",
             "is_overdue",
         ]
+        extra_kwargs = {
+            "attachment": {"write_only": True},
+        }
 
     def get_deadline_status(self, obj):
         return obj.deadline_status()
@@ -163,6 +176,39 @@ class ExerciseSerializer(serializers.ModelSerializer):
 
     def get_is_overdue(self, obj):
         return obj.is_overdue()
+
+    def get_has_attachment(self, obj):
+        return bool(obj.attachment)
+
+    def get_attachment_download_url(self, obj):
+        if not obj.attachment:
+            return None
+
+        request = self.context.get("request")
+        relative_url = reverse("exercise-download-attachment", args=[obj.id])
+        if request:
+            return request.build_absolute_uri(relative_url)
+        return relative_url
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+        subject = validated_data.get("subject")
+        if subject is not None:
+            validated_data.setdefault("tenant", subject.tenant)
+        exercise = Exercise(**validated_data)
+        if request and request.user and request.user.is_authenticated:
+            exercise._tenant_for_storage = resolve_active_tenant(request, request.user)
+        exercise.save()
+        return exercise
+
+    def update(self, instance, validated_data):
+        request = self.context.get("request")
+        subject = validated_data.get("subject", instance.subject)
+        if instance.tenant_id is None and subject is not None:
+            validated_data.setdefault("tenant", subject.tenant)
+        if request and request.user and request.user.is_authenticated:
+            instance._tenant_for_storage = resolve_active_tenant(request, request.user)
+        return super().update(instance, validated_data)
 
 
 class StudentExerciseResultSerializer(serializers.ModelSerializer):
@@ -174,6 +220,8 @@ class StudentExerciseResultSerializer(serializers.ModelSerializer):
     subject_id = serializers.IntegerField(
         source="enrollment.subject.id", read_only=True
     )
+    has_submission_file = serializers.SerializerMethodField()
+    submission_download_url = serializers.SerializerMethodField()
 
     class Meta:
         model = StudentExerciseResult
@@ -184,6 +232,8 @@ class StudentExerciseResultSerializer(serializers.ModelSerializer):
             "status",
             "score",
             "submission_file",
+            "has_submission_file",
+            "submission_download_url",
             "submission_text",
             "comment",
             "student_email",
@@ -194,9 +244,25 @@ class StudentExerciseResultSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["created_at", "updated_at", "enrollment", "exercise"]
+        extra_kwargs = {
+            "submission_file": {"write_only": True},
+        }
 
     def get_student_name(self, obj):
         return f"{obj.enrollment.student.first_name} {obj.enrollment.student.last_name}".strip()
+
+    def get_has_submission_file(self, obj):
+        return bool(obj.submission_file)
+
+    def get_submission_download_url(self, obj):
+        if not obj.submission_file:
+            return None
+
+        request = self.context.get("request")
+        relative_url = reverse("result-download-submission", args=[obj.id])
+        if request:
+            return request.build_absolute_uri(relative_url)
+        return relative_url
 
     def validate_submission_file(self, value):
         if value:
@@ -259,8 +325,8 @@ class SubjectDashboardSerializer(serializers.Serializer):
 
 class NotificationSerializer(serializers.ModelSerializer):
     time_ago = serializers.SerializerMethodField()
-    notification_type = serializers.CharField(source="type", read_only=True)
-    link = serializers.CharField(source="link_url", read_only=True)
+    notification_type = serializers.SerializerMethodField()
+    link = serializers.SerializerMethodField()
 
     class Meta:
         model = Notification
@@ -297,6 +363,18 @@ class NotificationSerializer(serializers.ModelSerializer):
             return f"Hace {days} día{'s' if days > 1 else ''}"
         else:
             return obj.created_at.strftime("%d/%m/%Y %H:%M")
+
+    def get_notification_type(self, obj):
+        value = getattr(obj, "type", None)
+        if value is None:
+            value = getattr(obj, "notification_type", None)
+        return str(value) if value is not None else None
+
+    def get_link(self, obj):
+        value = getattr(obj, "link_url", None)
+        if value is None:
+            value = getattr(obj, "link", None)
+        return value
 
 
 class CalendarEventSerializer(serializers.ModelSerializer):
@@ -387,8 +465,11 @@ class ObservationSerializer(serializers.ModelSerializer):
         email = validated_data.pop("student_email")
         student = User.objects.get(email=email)
         request = self.context["request"]
+        subject = validated_data.get("subject")
         validated_data["teacher"] = request.user
         validated_data["student"] = student
+        if subject is not None:
+            validated_data["tenant"] = subject.tenant
         return super().create(validated_data)
 
 
@@ -504,6 +585,7 @@ class AbsenceSerializer(serializers.ModelSerializer):
         enrollment = validated_data.pop("_enrollment")
         request = self.context["request"]
         validated_data["enrollment"] = enrollment
+        validated_data["tenant"] = enrollment.tenant
         validated_data["recorded_by"] = request.user
         return super().create(validated_data)
 

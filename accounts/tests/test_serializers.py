@@ -293,7 +293,7 @@ class TestVerifyCodeSerializer:
         with pytest.raises(ValidationError) as exc_info:
             serializer.is_valid(raise_exception=True)
 
-        assert "Usuario no encontrado" in str(exc_info.value)
+        assert "Código inválido o expirado" in str(exc_info.value)
 
     def test_verify_code_invalid_code(self, create_user):
         """Test verification fails with invalid code"""
@@ -310,7 +310,7 @@ class TestVerifyCodeSerializer:
         with pytest.raises(ValidationError) as exc_info:
             serializer.is_valid(raise_exception=True)
 
-        assert "Código inválido" in str(exc_info.value)
+        assert "Código inválido o expirado" in str(exc_info.value)
 
     def test_verify_code_already_used(self, create_user):
         """Test verification fails when code is already used"""
@@ -329,7 +329,7 @@ class TestVerifyCodeSerializer:
         with pytest.raises(ValidationError) as exc_info:
             serializer.is_valid(raise_exception=True)
 
-        assert "Código inválido" in str(exc_info.value)
+        assert "Código inválido o expirado" in str(exc_info.value)
 
     def test_verify_code_expired(self, create_user):
         """Test verification fails when code is expired"""
@@ -343,7 +343,7 @@ class TestVerifyCodeSerializer:
         with pytest.raises(ValidationError) as exc_info:
             serializer.is_valid(raise_exception=True)
 
-        assert "Código expirado" in str(exc_info.value)
+        assert "Código inválido o expirado" in str(exc_info.value)
 
 
 @pytest.mark.django_db
@@ -363,7 +363,7 @@ class TestResendCodeSerializer:
         assert serializer.validated_data["email"] == "user@test.com"
 
     def test_resend_code_already_verified(self, create_user):
-        """Test resending fails when user is already verified"""
+        """Test resending accepts verified user email without leaking state"""
         user = create_user(email="user@test.com", username="user@test.com")
         user.is_email_verified = True
         user.save()
@@ -371,22 +371,16 @@ class TestResendCodeSerializer:
         data = {"email": "user@test.com"}
 
         serializer = ResendCodeSerializer(data=data)
-
-        with pytest.raises(ValidationError) as exc_info:
-            serializer.is_valid(raise_exception=True)
-
-        assert "ya está verificada" in str(exc_info.value)
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["email"] == "user@test.com"
 
     def test_resend_code_user_not_found(self):
-        """Test resending fails when user doesn't exist"""
+        """Test resending accepts unknown email without leaking state"""
         data = {"email": "nonexistent@test.com"}
 
         serializer = ResendCodeSerializer(data=data)
-
-        with pytest.raises(ValidationError) as exc_info:
-            serializer.is_valid(raise_exception=True)
-
-        assert "Usuario no encontrado" in str(exc_info.value)
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["email"] == "nonexistent@test.com"
 
 
 @pytest.mark.django_db

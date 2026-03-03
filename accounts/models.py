@@ -4,6 +4,7 @@ from django.utils import timezone
 from datetime import timedelta
 import secrets
 import random
+import uuid
 
 
 class User(AbstractUser):
@@ -34,6 +35,30 @@ class User(AbstractUser):
         limit_choices_to={"role": "TUTOR"},
         help_text="Padre/Tutor asignado al estudiante",
     )
+    active_tenant = models.ForeignKey(
+        "Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="active_users",
+        help_text="Tenant activo seleccionado por el usuario",
+    )
+    is_global_admin = models.BooleanField(
+        default=False,
+        help_text="Administrador global con capacidad de soporte cross-tenant",
+    )
+    support_access_expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Fin de la sesión temporal de soporte global",
+    )
+
+    def has_active_support_access(self) -> bool:
+        if not self.is_global_admin:
+            return False
+        if self.support_access_expires_at is None:
+            return False
+        return timezone.now() < self.support_access_expires_at
 
     def create_email_verification_code(
         self, minutes_valid: int = 15, code_type: str = "EMAIL_VERIFICATION"
@@ -90,6 +115,126 @@ class EmailVerificationCode(models.Model):
 
     def __str__(self):
         return f"Código {self.code} ({self.get_code_type_display()}) para {self.user.email}"
+
+
+class Tenant(models.Model):
+    """Institución/organización dentro del modelo SaaS."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "ACTIVE", "Activo"
+        TRIAL = "TRIAL", "En prueba"
+        SUSPENDED = "SUSPENDED", "Suspendido"
+
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    name = models.CharField(max_length=180)
+    slug = models.SlugField(max_length=120, unique=True)
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.TRIAL,
+    )
+    owner = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="owned_tenants",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    trial_ends_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Membership(models.Model):
+    """Relación entre usuario y tenant con rol de acceso."""
+
+    class Roles(models.TextChoices):
+        OWNER = "OWNER", "Propietario"
+        ADMIN = "ADMIN", "Administrador"
+        TEACHER = "TEACHER", "Profesor"
+        TUTOR = "TUTOR", "Padre/Tutor"
+        STUDENT = "STUDENT", "Estudiante"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
+    tenant = models.ForeignKey(
+        Tenant,
+        on_delete=models.CASCADE,
+        related_name="memberships",
+    )
+    role = models.CharField(max_length=20, choices=Roles.choices)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["tenant__name", "user__email"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "tenant"],
+                name="accounts_membership_unique_user_tenant",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user.email} en {self.tenant.name} ({self.get_role_display()})"
+
+
+class TenantAccessAudit(models.Model):
+    class Action(models.TextChoices):
+        TENANT_SWITCH = "TENANT_SWITCH", "Cambio de tenant"
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="tenant_access_audits",
+    )
+    tenant = models.ForeignKey(
+        Tenant,
+        on_delete=models.CASCADE,
+        related_name="access_audits",
+    )
+    action = models.CharField(max_length=30, choices=Action.choices)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.user.email} -> {self.tenant.slug} ({self.action})"
+
+
+class GlobalSupportAccessAudit(models.Model):
+    class Action(models.TextChoices):
+        ACTIVATE = "ACTIVATE", "Activar acceso global"
+        EXTEND = "EXTEND", "Extender acceso global"
+        REVOKE = "REVOKE", "Revocar acceso global"
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="global_support_access_audits",
+    )
+    action = models.CharField(max_length=20, choices=Action.choices)
+    reason = models.CharField(max_length=500)
+    previous_expires_at = models.DateTimeField(null=True, blank=True)
+    new_expires_at = models.DateTimeField(null=True, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.user.email} ({self.action})"
 
 
 class TeacherInvitationCode(models.Model):

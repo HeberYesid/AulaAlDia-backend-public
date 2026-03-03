@@ -3,8 +3,67 @@ from django.db import models
 from django.contrib.auth import get_user_model
 from django.core.validators import FileExtensionValidator
 from django.core.validators import MinValueValidator, MaxValueValidator
+from django.utils import timezone
+import os
+import uuid
 
 User = get_user_model()
+
+
+def _tenant_scoped_path(base_folder: str, tenant_public_id: str, filename: str) -> str:
+    extension = os.path.splitext(filename)[1].lower()
+    date_path = timezone.now().strftime("%Y/%m/%d")
+    unique_name = f"{uuid.uuid4().hex}{extension}"
+    return f"tenants/{tenant_public_id}/{base_folder}/{date_path}/{unique_name}"
+
+
+def _resolve_tenant_from_instance(instance):
+    tenant = getattr(instance, "_tenant_for_storage", None)
+    if tenant:
+        return tenant
+
+    if hasattr(instance, "tenant_id") and instance.tenant_id:
+        return instance.tenant
+
+    if (
+        hasattr(instance, "subject")
+        and instance.subject
+        and instance.subject.teacher_id
+    ):
+        membership = (
+            instance.subject.teacher.memberships.filter(is_active=True)
+            .select_related("tenant")
+            .first()
+        )
+        if membership:
+            return membership.tenant
+
+    if (
+        hasattr(instance, "enrollment")
+        and instance.enrollment
+        and instance.enrollment.student_id
+    ):
+        membership = (
+            instance.enrollment.student.memberships.filter(is_active=True)
+            .select_related("tenant")
+            .first()
+        )
+        if membership:
+            return membership.tenant
+
+    return None
+
+
+def exercise_attachment_upload_path(instance, filename):
+    tenant = _resolve_tenant_from_instance(instance)
+    tenant_public_id = str(tenant.public_id) if tenant else "unassigned"
+    return _tenant_scoped_path("exercises", tenant_public_id, filename)
+
+
+def submission_upload_path(instance, filename):
+    tenant = _resolve_tenant_from_instance(instance)
+    tenant_public_id = str(tenant.public_id) if tenant else "unassigned"
+    return _tenant_scoped_path("submissions", tenant_public_id, filename)
 
 
 class AcademicPeriod(models.Model):
@@ -51,19 +110,39 @@ class AcademicPeriod(models.Model):
 
 
 class Subject(models.Model):
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="subjects",
+    )
     name = models.CharField(max_length=200)
-    code = models.CharField(max_length=50, unique=True)
+    code = models.CharField(max_length=50)
     teacher = models.ForeignKey(User, on_delete=models.CASCADE, related_name="subjects")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "code"],
+                name="courses_subject_unique_tenant_code",
+            )
+        ]
 
     def __str__(self) -> str:
         return f"{self.code} - {self.name}"
 
 
 class Enrollment(models.Model):
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="enrollments",
+    )
     subject = models.ForeignKey(
         Subject, on_delete=models.CASCADE, related_name="enrollments"
     )
@@ -81,14 +160,30 @@ class Enrollment(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ("subject", "student")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "subject", "student"],
+                name="courses_enrollment_unique_tenant_subject_student",
+            ),
+            models.UniqueConstraint(
+                fields=["subject", "student"],
+                condition=models.Q(tenant__isnull=True),
+                name="courses_enrollment_unique_subject_student_when_tenant_null",
+            ),
+        ]
         indexes = [
+            models.Index(fields=["tenant", "subject", "student"]),
             models.Index(fields=["subject", "student"]),
         ]
         ordering = ["student__first_name", "student__last_name", "student__email"]
 
     def __str__(self) -> str:
         return f"{self.student.email} in {self.subject.code}"
+
+    def save(self, *args, **kwargs):
+        if self.tenant_id is None and self.subject_id and self.subject.tenant_id:
+            self.tenant = self.subject.tenant
+        super().save(*args, **kwargs)
 
     # Statistics and grade calculation
     def results_qs(self):
@@ -105,12 +200,20 @@ class Enrollment(models.Model):
         average_score = 0.0
         if total > 0:
             average_score = round(
-                sum(float(result.score) for result in graded_qs if result.score is not None)
+                sum(
+                    float(result.score)
+                    for result in graded_qs
+                    if result.score is not None
+                )
                 / total,
                 2,
             )
 
-        grade = float(self.manual_final_grade) if self.manual_final_grade is not None else 0.0
+        grade = (
+            float(self.manual_final_grade)
+            if self.manual_final_grade is not None
+            else 0.0
+        )
 
         # Absence stats
         absence_qs = self.absences.all()
@@ -140,6 +243,13 @@ class Enrollment(models.Model):
 
 
 class Exercise(models.Model):
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="exercises",
+    )
     subject = models.ForeignKey(
         Subject, on_delete=models.CASCADE, related_name="exercises"
     )
@@ -160,7 +270,7 @@ class Exercise(models.Model):
         blank=True, null=True, help_text="Descripción del ejercicio"
     )
     attachment = models.FileField(
-        upload_to="exercises/%Y/%m/%d/",
+        upload_to=exercise_attachment_upload_path,
         null=True,
         blank=True,
         validators=[
@@ -173,9 +283,17 @@ class Exercise(models.Model):
 
     class Meta:
         ordering = ["order", "id"]
+        indexes = [
+            models.Index(fields=["tenant", "subject"]),
+        ]
 
     def __str__(self) -> str:
         return f"{self.subject.code} - {self.name}"
+
+    def save(self, *args, **kwargs):
+        if self.tenant_id is None and self.subject_id and self.subject.tenant_id:
+            self.tenant = self.subject.tenant
+        super().save(*args, **kwargs)
 
     def is_overdue(self):
         """Check if exercise deadline has passed"""
@@ -211,13 +329,22 @@ class StudentExerciseResult(models.Model):
     class Status(models.TextChoices):
         SUBMITTED = "SUBMITTED", "Entregado"
 
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="student_exercise_results",
+    )
     enrollment = models.ForeignKey(
         Enrollment, on_delete=models.CASCADE, related_name="results"
     )
     exercise = models.ForeignKey(
         Exercise, on_delete=models.CASCADE, related_name="results"
     )
-    status = models.CharField(max_length=10, choices=Status.choices, null=True, blank=True)
+    status = models.CharField(
+        max_length=10, choices=Status.choices, null=True, blank=True
+    )
     score = models.DecimalField(
         max_digits=3,
         decimal_places=2,
@@ -227,7 +354,7 @@ class StudentExerciseResult(models.Model):
         help_text="Calificación del ejercicio (1.00 - 5.00)",
     )
     submission_file = models.FileField(
-        upload_to="submissions/%Y/%m/%d/",
+        upload_to=submission_upload_path,
         null=True,
         blank=True,
         validators=[FileExtensionValidator(allowed_extensions=["pdf", "docx", "xlsx"])],
@@ -243,8 +370,19 @@ class StudentExerciseResult(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        unique_together = ("enrollment", "exercise")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "enrollment", "exercise"],
+                name="courses_result_unique_tenant_enrollment_exercise",
+            ),
+            models.UniqueConstraint(
+                fields=["enrollment", "exercise"],
+                condition=models.Q(tenant__isnull=True),
+                name="courses_result_unique_enrollment_exercise_when_tenant_null",
+            ),
+        ]
         indexes = [
+            models.Index(fields=["tenant", "enrollment", "exercise"]),
             models.Index(fields=["enrollment", "exercise"]),
         ]
 
@@ -257,6 +395,14 @@ class StudentExerciseResult(models.Model):
             result_value = "SIN_CALIFICAR"
         return f"{self.enrollment.student.email} - {self.exercise.name}: {result_value}"
 
+    def save(self, *args, **kwargs):
+        if self.tenant_id is None:
+            if self.enrollment_id and self.enrollment.tenant_id:
+                self.tenant = self.enrollment.tenant
+            elif self.exercise_id and self.exercise.tenant_id:
+                self.tenant = self.exercise.tenant
+        super().save(*args, **kwargs)
+
 
 class CalendarEvent(models.Model):
     class EventType(models.TextChoices):
@@ -264,6 +410,13 @@ class CalendarEvent(models.Model):
         CLASS = "CLASS", "Clase"
         OTHER = "OTHER", "Otro"
 
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="calendar_events",
+    )
     subject = models.ForeignKey(
         Subject, on_delete=models.CASCADE, related_name="events"
     )
@@ -278,9 +431,17 @@ class CalendarEvent(models.Model):
 
     class Meta:
         ordering = ["start_time"]
+        indexes = [
+            models.Index(fields=["tenant", "subject", "start_time"]),
+        ]
 
     def __str__(self) -> str:
         return f"{self.subject.code} - {self.title}"
+
+    def save(self, *args, **kwargs):
+        if self.tenant_id is None and self.subject_id and self.subject.tenant_id:
+            self.tenant = self.subject.tenant
+        super().save(*args, **kwargs)
 
 
 class Observation(models.Model):
@@ -296,6 +457,13 @@ class Observation(models.Model):
         POSITIVE = "POSITIVE", "Positivo"
         OTHER = "OTHER", "Otro"
 
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="observations",
+    )
     teacher = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
@@ -330,12 +498,18 @@ class Observation(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
+            models.Index(fields=["tenant", "-created_at"]),
             models.Index(fields=["student", "-created_at"]),
             models.Index(fields=["teacher", "-created_at"]),
         ]
 
     def __str__(self) -> str:
         return f"{self.student.email} - {self.get_category_display()} - {self.title}"
+
+    def save(self, *args, **kwargs):
+        if self.tenant_id is None and self.subject_id and self.subject.tenant_id:
+            self.tenant = self.subject.tenant
+        super().save(*args, **kwargs)
 
 
 class Absence(models.Model):
@@ -344,6 +518,13 @@ class Absence(models.Model):
     Teachers record absences; students and tutors can view them.
     """
 
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="absences",
+    )
     enrollment = models.ForeignKey(
         Enrollment,
         on_delete=models.CASCADE,
@@ -369,9 +550,20 @@ class Absence(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ("enrollment", "date")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "enrollment", "date"],
+                name="courses_absence_unique_tenant_enrollment_date",
+            ),
+            models.UniqueConstraint(
+                fields=["enrollment", "date"],
+                condition=models.Q(tenant__isnull=True),
+                name="courses_absence_unique_enrollment_date_when_tenant_null",
+            ),
+        ]
         ordering = ["-date"]
         indexes = [
+            models.Index(fields=["tenant", "enrollment", "-date"]),
             models.Index(fields=["enrollment", "-date"]),
         ]
 
@@ -381,6 +573,11 @@ class Absence(models.Model):
             f"{self.enrollment.student.email} - "
             f"{self.enrollment.subject.code} - {self.date} ({status})"
         )
+
+    def save(self, *args, **kwargs):
+        if self.tenant_id is None and self.enrollment_id and self.enrollment.tenant_id:
+            self.tenant = self.enrollment.tenant
+        super().save(*args, **kwargs)
 
 
 class Notification(models.Model):
@@ -399,6 +596,13 @@ class Notification(models.Model):
         ABSENCE_RECORDED = "ABSENCE_RECORDED", "Falta Registrada"
         GENERAL = "GENERAL", "General"
 
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="course_notifications",
+    )
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="course_notifications"
     )
@@ -414,6 +618,7 @@ class Notification(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
+            models.Index(fields=["tenant", "user", "-created_at"]),
             models.Index(fields=["user", "-created_at"]),
             models.Index(fields=["user", "is_read"]),
         ]
@@ -428,6 +633,13 @@ class Bulletin(models.Model):
     Created automatically when an admin closes a period.
     """
 
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bulletins",
+    )
     student = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="bulletins"
     )
@@ -437,9 +649,20 @@ class Bulletin(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ("student", "academic_period")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "student", "academic_period"],
+                name="courses_bulletin_unique_tenant_student_period",
+            ),
+            models.UniqueConstraint(
+                fields=["student", "academic_period"],
+                condition=models.Q(tenant__isnull=True),
+                name="courses_bulletin_unique_student_period_when_tenant_null",
+            ),
+        ]
         ordering = ["-academic_period__year", "-academic_period__period_number"]
         indexes = [
+            models.Index(fields=["tenant", "student", "-created_at"]),
             models.Index(fields=["student", "-created_at"]),
         ]
 
@@ -461,6 +684,13 @@ class BulletinEntry(models.Model):
     Stores the frozen snapshot of the student's grade in a subject for the period.
     """
 
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bulletin_entries",
+    )
     bulletin = models.ForeignKey(
         Bulletin, on_delete=models.CASCADE, related_name="entries"
     )
@@ -492,11 +722,32 @@ class BulletinEntry(models.Model):
     )
 
     class Meta:
-        unique_together = ("bulletin", "enrollment")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "bulletin", "enrollment"],
+                name="courses_bulletin_entry_unique_tenant_bulletin_enrollment",
+            ),
+            models.UniqueConstraint(
+                fields=["bulletin", "enrollment"],
+                condition=models.Q(tenant__isnull=True),
+                name="courses_bulletin_entry_unique_bulletin_enrollment_when_tenant_null",
+            ),
+        ]
         ordering = ["enrollment__subject__name"]
+        indexes = [
+            models.Index(fields=["tenant", "bulletin", "enrollment"]),
+        ]
 
     def __str__(self) -> str:
         return (
             f"{self.bulletin.student.email} - "
             f"{self.enrollment.subject.code}: {self.grade}"
         )
+
+    def save(self, *args, **kwargs):
+        if self.tenant_id is None:
+            if self.bulletin_id and self.bulletin.tenant_id:
+                self.tenant = self.bulletin.tenant
+            elif self.enrollment_id and self.enrollment.tenant_id:
+                self.tenant = self.enrollment.tenant
+        super().save(*args, **kwargs)

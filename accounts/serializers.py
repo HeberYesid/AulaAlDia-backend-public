@@ -1,11 +1,17 @@
 from typing import Any
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.exceptions import InvalidToken
 
 from .utils import send_verification_code_email, verify_turnstile_token
+from .models import Membership
+from .tenant_context import resolve_active_tenant
+from .jwt_utils import issue_tenant_scoped_tokens, tenant_claim_value, NULL_TENANT_CLAIM
 
 User = get_user_model()
 
@@ -13,6 +19,11 @@ User = get_user_model()
 class UserSerializer(serializers.ModelSerializer):
     is_verified = serializers.BooleanField(source="is_email_verified", read_only=True)
     is_active = serializers.BooleanField(read_only=True)
+    is_global_admin = serializers.BooleanField(read_only=True)
+    support_access_expires_at = serializers.DateTimeField(read_only=True)
+    active_tenant_id = serializers.UUIDField(
+        source="active_tenant.public_id", read_only=True
+    )
 
     class Meta:
         model = User
@@ -27,6 +38,9 @@ class UserSerializer(serializers.ModelSerializer):
             "is_verified",
             "is_active",
             "session_timeout",
+            "is_global_admin",
+            "support_access_expires_at",
+            "active_tenant_id",
         ]
 
 
@@ -151,14 +165,52 @@ class LoginSerializer(serializers.Serializer):
         user.last_login_ip = client_ip
         user.save(update_fields=["last_login", "last_login_ip"])
 
-        refresh = RefreshToken.for_user(user)
+        active_tenant = resolve_active_tenant(request, user) if request else None
+        token_data = issue_tenant_scoped_tokens(user, active_tenant)
         data: dict[str, Any] = {
-            "refresh": str(refresh),
-            "access": str(refresh.access_token),
+            "refresh": token_data["refresh"],
+            "access": token_data["access"],
             "user": UserSerializer(user).data,
+            "active_tenant_id": token_data["active_tenant_id"],
             "last_login_at": prev_last_login.isoformat() if prev_last_login else None,
             "last_login_ip": prev_last_login_ip,
         }
+        return data
+
+
+class TenantTokenRefreshSerializer(TokenRefreshSerializer):
+    def validate(self, attrs):
+        data = super().validate(attrs)
+
+        raw_refresh = attrs.get("refresh")
+        if not raw_refresh:
+            return data
+
+        refresh = RefreshToken(raw_refresh)
+        user_id = refresh.get("user_id")
+        user = User.objects.filter(id=user_id).first()
+        if not user:
+            raise InvalidToken("Token inválido para el usuario.")
+
+        request = self.context.get("request")
+        active_tenant = resolve_active_tenant(request, user) if request else None
+        current_claim = tenant_claim_value(active_tenant)
+        token_claim = refresh.get("tenant_id")
+
+        if token_claim is not None and token_claim != current_claim:
+            raise InvalidToken(
+                "El token de refresh pertenece a un tenant distinto al tenant activo."
+            )
+
+        effective_claim = token_claim if token_claim is not None else current_claim
+
+        access_token = refresh.access_token
+        access_token["tenant_id"] = effective_claim
+        data["access"] = str(access_token)
+        data["active_tenant_id"] = (
+            None if effective_claim == NULL_TENANT_CLAIM else effective_claim
+        )
+
         return data
 
 
@@ -173,7 +225,7 @@ class VerifyCodeSerializer(serializers.Serializer):
         try:
             user = User.objects.get(email=email)
         except User.DoesNotExist:
-            raise serializers.ValidationError("Usuario no encontrado.")
+            raise serializers.ValidationError("Código inválido o expirado.")
 
         # Buscar el código más reciente no usado
         from .models import EmailVerificationCode
@@ -183,10 +235,10 @@ class VerifyCodeSerializer(serializers.Serializer):
         ).first()
 
         if not verification_code:
-            raise serializers.ValidationError("Código inválido.")
+            raise serializers.ValidationError("Código inválido o expirado.")
 
         if not verification_code.is_valid():
-            raise serializers.ValidationError("Código expirado.")
+            raise serializers.ValidationError("Código inválido o expirado.")
 
         attrs["user"] = user
         attrs["verification_code"] = verification_code
@@ -197,14 +249,7 @@ class ResendCodeSerializer(serializers.Serializer):
     email = serializers.EmailField()
 
     def validate_email(self, value):
-        email = value.lower().strip()
-        try:
-            user = User.objects.get(email=email)
-            if user.is_email_verified:
-                raise serializers.ValidationError("Esta cuenta ya está verificada.")
-            return email
-        except User.DoesNotExist:
-            raise serializers.ValidationError("Usuario no encontrado.")
+        return value.lower().strip()
 
 
 class RegisterTeacherSerializer(serializers.ModelSerializer):
@@ -486,3 +531,82 @@ class GoogleLoginSerializer(serializers.Serializer):
 class CompleteGoogleRegistrationSerializer(serializers.Serializer):
     role = serializers.ChoiceField(choices=["TEACHER", "TUTOR"], required=True)
     invitation_code = serializers.CharField(required=True)
+
+
+class CreateTenantSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=180)
+    slug = serializers.SlugField(max_length=120, required=False, allow_blank=True)
+    owner_email = serializers.EmailField(required=False, allow_blank=True)
+    trial_days = serializers.IntegerField(min_value=1, max_value=90, required=False)
+
+    def validate_name(self, value):
+        return value.strip()
+
+    def validate_owner_email(self, value):
+        if not value:
+            return ""
+        return value.strip().lower()
+
+
+class TenantMembershipSerializer(serializers.ModelSerializer):
+    tenant_id = serializers.UUIDField(source="tenant.public_id", read_only=True)
+    tenant_name = serializers.CharField(source="tenant.name", read_only=True)
+    tenant_slug = serializers.CharField(source="tenant.slug", read_only=True)
+    tenant_status = serializers.CharField(source="tenant.status", read_only=True)
+
+    class Meta:
+        model = Membership
+        fields = [
+            "tenant_id",
+            "tenant_name",
+            "tenant_slug",
+            "tenant_status",
+            "role",
+            "is_active",
+        ]
+
+
+class SupportAccessSessionSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["ACTIVATE", "REVOKE"])
+    reason = serializers.CharField(min_length=10, max_length=500)
+    duration_minutes = serializers.IntegerField(
+        required=False, min_value=1, max_value=240
+    )
+
+    def validate_reason(self, value):
+        return value.strip()
+
+    def validate(self, attrs):
+        action = attrs.get("action")
+        duration_minutes = attrs.get("duration_minutes")
+
+        if action == "ACTIVATE" and duration_minutes is None:
+            raise serializers.ValidationError(
+                {
+                    "duration_minutes": [
+                        "Debes indicar la duración en minutos para activar el acceso."
+                    ]
+                }
+            )
+
+        if action == "REVOKE" and duration_minutes is not None:
+            raise serializers.ValidationError(
+                {"duration_minutes": ["No envíes duración cuando revocas el acceso."]}
+            )
+
+        max_minutes = int(getattr(settings, "SUPPORT_ACCESS_MAX_MINUTES", 120))
+
+        if action == "ACTIVATE" and duration_minutes and duration_minutes > max_minutes:
+            raise serializers.ValidationError(
+                {
+                    "duration_minutes": [
+                        f"La duración máxima permitida es {max_minutes} minutos."
+                    ]
+                }
+            )
+
+        return attrs
+
+
+class SelectTenantSerializer(serializers.Serializer):
+    tenant_id = serializers.UUIDField(required=True)

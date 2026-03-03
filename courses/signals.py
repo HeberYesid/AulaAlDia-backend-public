@@ -167,6 +167,7 @@ def notify_observation_created(sender, instance: Observation, created: bool, **k
 
         # Notify student
         CourseNotification.objects.create(
+            tenant=instance.tenant,
             user=instance.student,
             notification_type=CourseNotification.NotificationType.OBSERVATION_CREATED,
             title=f"\U0001f4cb Nueva observaci\u00f3n: {category_label}",
@@ -182,6 +183,7 @@ def notify_observation_created(sender, instance: Observation, created: bool, **k
                 or instance.student.email
             )
             CourseNotification.objects.create(
+                tenant=instance.tenant,
                 user=tutor,
                 notification_type=CourseNotification.NotificationType.OBSERVATION_CREATED,
                 title=f"\U0001f4cb Observaci\u00f3n sobre {student_name}",
@@ -205,6 +207,7 @@ def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
 
         # Notify student
         CourseNotification.objects.create(
+            tenant=instance.tenant,
             user=student,
             notification_type=CourseNotification.NotificationType.ABSENCE_RECORDED,
             title=f"\U0001f4cb Falta registrada en {subject.code}",
@@ -222,6 +225,7 @@ def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
                 f"{student.first_name} {student.last_name}".strip() or student.email
             )
             CourseNotification.objects.create(
+                tenant=instance.tenant,
                 user=tutor,
                 notification_type=CourseNotification.NotificationType.ABSENCE_RECORDED,
                 title=f"\U0001f4cb Falta de {student_name} en {subject.code}",

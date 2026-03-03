@@ -5,6 +5,7 @@ Do not use this file directly — import via local.py or production.py.
 
 from pathlib import Path
 import os
+import sys
 from datetime import timedelta
 from dotenv import load_dotenv
 
@@ -155,7 +156,9 @@ CACHES = {
 }
 
 # --- Rate Limiting ---
-RATELIMIT_ENABLE = os.getenv("RATELIMIT_ENABLE", "True") == "True"
+IS_PYTEST_RUN = "pytest" in Path(sys.argv[0]).name.lower() or "PYTEST_CURRENT_TEST" in os.environ
+ratelimit_default = "False" if IS_PYTEST_RUN else "True"
+RATELIMIT_ENABLE = os.getenv("RATELIMIT_ENABLE", ratelimit_default) == "True"
 RATELIMIT_USE_CACHE = "default"
 
 # --- Cookie & Session Security ---
