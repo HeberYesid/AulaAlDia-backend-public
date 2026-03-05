@@ -18,7 +18,6 @@ from .models import (
 from .utils import send_teacher_invitation_email, send_tutor_invitation_email
 
 # Ocultar el modelo Group del admin ya que no se usa en este proyecto
-admin.site.unregister(Group)
 
 # Personalizar títulos del admin
 admin.site.site_header = "DevTrack - Panel de Administración"
@@ -144,7 +143,7 @@ class TeacherInvitationCodeAdmin(admin.ModelAdmin):
     list_filter = ("used", "created_at")
     search_fields = ("email", "code")
     readonly_fields = ("created_at", "used_at", "used_by", "code")
-    exclude = ("created_by",)
+    exclude = ("created_by", "expires_at")
     actions = ["send_invitation_emails"]
 
     def is_valid(self, obj):
@@ -158,8 +157,7 @@ class TeacherInvitationCodeAdmin(admin.ModelAdmin):
             obj.created_by = request.user
             if not obj.code:
                 obj.code = TeacherInvitationCode.generate_code()
-            if not obj.expires_at:
-                obj.expires_at = timezone.now() + timedelta(days=7)
+            obj.expires_at = timezone.now() + timedelta(days=30)
         super().save_model(request, obj, form, change)
 
         # Enviar email con el código si es nuevo
@@ -203,7 +201,7 @@ class TutorInvitationCodeAdmin(admin.ModelAdmin):
     list_filter = ("used", "created_at")
     search_fields = ("email", "code")
     readonly_fields = ("created_at", "used_at", "used_by", "code")
-    exclude = ("created_by",)
+    exclude = ("created_by", "expires_at")
     actions = ["send_invitation_emails"]
 
     def is_valid(self, obj):
@@ -217,8 +215,7 @@ class TutorInvitationCodeAdmin(admin.ModelAdmin):
             obj.created_by = request.user
             if not obj.code:
                 obj.code = TutorInvitationCode.generate_code()
-            if not obj.expires_at:
-                obj.expires_at = timezone.now() + timedelta(days=7)
+            obj.expires_at = timezone.now() + timedelta(days=30)
         super().save_model(request, obj, form, change)
 
         if not change:
