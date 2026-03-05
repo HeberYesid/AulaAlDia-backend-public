@@ -23,6 +23,7 @@ from courses.models import (
     StudentExerciseResult,
     Notification,
 )
+from accounts.models import Tenant, Membership
 
 User = get_user_model()
 
@@ -86,6 +87,39 @@ class TestSubjectSerializer:
         assert (
             "teacher" not in serializer.fields or serializer.fields["teacher"].read_only
         )
+
+    def test_create_subject_respects_tenant_subject_quota(self, teacher_user):
+        tenant = Tenant.objects.create(
+            name="Tenant Plan Subject",
+            slug="tenant-plan-subject",
+            max_subjects=1,
+        )
+        Membership.objects.create(
+            user=teacher_user,
+            tenant=tenant,
+            role=Membership.Roles.TEACHER,
+            is_active=True,
+        )
+        Subject.objects.create(
+            tenant=tenant,
+            name="Materia existente",
+            code="SUB-001",
+            teacher=teacher_user,
+        )
+
+        request = MagicMock()
+        request.user = teacher_user
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
+
+        data = {"name": "Nueva materia", "code": "SUB-002"}
+        serializer = SubjectSerializer(data=data, context={"request": request})
+        assert serializer.is_valid(), serializer.errors
+
+        with pytest.raises(ValidationError) as exc_info:
+            serializer.save()
+
+        assert "límite de materias" in str(exc_info.value)
 
 
 @pytest.mark.django_db
@@ -293,6 +327,51 @@ class TestEnrollmentSerializer:
             serializer.save()
 
         assert "ya está inscrito" in str(exc_info.value)
+
+    def test_create_enrollment_respects_tenant_student_quota(self, teacher_user):
+        tenant = Tenant.objects.create(
+            name="Tenant Plan Student",
+            slug="tenant-plan-student",
+            max_students=1,
+        )
+        Membership.objects.create(
+            user=teacher_user,
+            tenant=tenant,
+            role=Membership.Roles.TEACHER,
+            is_active=True,
+        )
+
+        existing_student = User.objects.create_user(
+            username="existing@student.test",
+            email="existing@student.test",
+            role=User.Roles.STUDENT,
+        )
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH-Q1",
+            teacher=teacher_user,
+        )
+        Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=existing_student,
+        )
+
+        request = MagicMock()
+        request.user = teacher_user
+
+        data = {"student_email": "new.student@test.com"}
+        serializer = EnrollmentSerializer(
+            data=data,
+            context={"request": request, "subject": subject},
+        )
+        assert serializer.is_valid(), serializer.errors
+
+        with pytest.raises(ValidationError) as exc_info:
+            serializer.save()
+
+        assert "límite de estudiantes" in str(exc_info.value)
 
 
 @pytest.mark.django_db

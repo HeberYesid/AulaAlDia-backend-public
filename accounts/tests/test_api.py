@@ -10,6 +10,7 @@ from accounts.models import (
     Tenant,
     Membership,
     GlobalSupportAccessAudit,
+    TenantCommercialAudit,
 )
 from unittest.mock import patch
 
@@ -512,3 +513,480 @@ class TestSupportAccessSessionAPI:
 
         audit = GlobalSupportAccessAudit.objects.filter(user=admin_user).latest("id")
         assert audit.action == GlobalSupportAccessAudit.Action.REVOKE
+
+
+@pytest.mark.django_db
+class TestTenantCommercialConfigAPI:
+    def test_global_admin_with_active_support_can_update_plan_and_quotas(
+        self, api_client, admin_user
+    ):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=30)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(
+            name="Tenant Commercial API",
+            slug="tenant-commercial-api",
+            plan=Tenant.Plan.FREE,
+            max_subjects=10,
+            max_students=200,
+            max_teachers=5,
+            max_members=250,
+        )
+
+        response = api_client.patch(
+            reverse("tenant-commercial-config", kwargs={"tenant_id": tenant.public_id}),
+            {
+                "plan": Tenant.Plan.SCHOOL,
+                "reset_to_plan_defaults": True,
+                "max_teachers": 150,
+                "reason": "Upgrade comercial para crecimiento del colegio en Q2.",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200
+        tenant.refresh_from_db()
+        assert tenant.plan == Tenant.Plan.SCHOOL
+        assert tenant.max_subjects == 80
+        assert tenant.max_students == 2000
+        assert tenant.max_teachers == 150
+        assert tenant.max_members == 2300
+
+        audit = TenantCommercialAudit.objects.filter(tenant=tenant).latest("id")
+        assert audit.actor == admin_user
+        assert audit.action == TenantCommercialAudit.Action.UPDATE
+        assert audit.previous_data["plan"] == Tenant.Plan.FREE
+        assert audit.new_data["plan"] == Tenant.Plan.SCHOOL
+
+    def test_requires_active_support_session(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() - timedelta(minutes=1)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(name="Tenant Blocked", slug="tenant-blocked")
+        response = api_client.patch(
+            reverse("tenant-commercial-config", kwargs={"tenant_id": tenant.public_id}),
+            {
+                "plan": Tenant.Plan.SCHOOL,
+                "reason": "Intento sin sesión activa de soporte global.",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 403
+
+    def test_non_global_admin_cannot_update(self, authenticated_client):
+        tenant = Tenant.objects.create(name="Tenant Denied", slug="tenant-denied")
+        response = authenticated_client.patch(
+            reverse("tenant-commercial-config", kwargs={"tenant_id": tenant.public_id}),
+            {
+                "plan": Tenant.Plan.SCHOOL,
+                "reason": "Intento sin privilegios globales.",
+            },
+            format="json",
+        )
+        assert response.status_code == 403
+
+    def test_get_commercial_config(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=20)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(
+            name="Tenant Commercial GET",
+            slug="tenant-commercial-get",
+            plan=Tenant.Plan.SCHOOL,
+            max_subjects=90,
+            max_students=2100,
+            max_teachers=130,
+            max_members=2400,
+        )
+
+        response = api_client.get(
+            reverse("tenant-commercial-config", kwargs={"tenant_id": tenant.public_id})
+        )
+        assert response.status_code == 200
+        assert response.data["plan"] == Tenant.Plan.SCHOOL
+        assert response.data["max_teachers"] == 130
+        assert response.data["max_members"] == 2400
+
+    def test_rejects_max_teachers_below_current_usage(
+        self, api_client, admin_user, create_user
+    ):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=25)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(
+            name="Tenant Teacher Usage",
+            slug="tenant-teacher-usage",
+            max_teachers=5,
+            max_members=20,
+        )
+        teacher = create_user(
+            email="teacher-usage@test.com",
+            username="teacher-usage@test.com",
+            role=User.Roles.TEACHER,
+        )
+        teacher_2 = create_user(
+            email="teacher-usage-2@test.com",
+            username="teacher-usage-2@test.com",
+            role=User.Roles.TEACHER,
+        )
+        Membership.objects.create(
+            user=teacher,
+            tenant=tenant,
+            role=Membership.Roles.TEACHER,
+            is_active=True,
+        )
+        Membership.objects.create(
+            user=teacher_2,
+            tenant=tenant,
+            role=Membership.Roles.TEACHER,
+            is_active=True,
+        )
+
+        response = api_client.patch(
+            reverse("tenant-commercial-config", kwargs={"tenant_id": tenant.public_id}),
+            {
+                "max_teachers": 1,
+                "reason": "Intento de reducir cupo por debajo del uso real de docentes.",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert "max_teachers" in response.data
+
+    def test_rejects_max_members_below_current_usage(
+        self, api_client, admin_user, create_user
+    ):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=25)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(
+            name="Tenant Member Usage",
+            slug="tenant-member-usage",
+            max_members=10,
+        )
+        owner = create_user(
+            email="owner-usage@test.com",
+            username="owner-usage@test.com",
+            role=User.Roles.ADMIN,
+        )
+        student = create_user(
+            email="student-usage@test.com",
+            username="student-usage@test.com",
+            role=User.Roles.STUDENT,
+        )
+        Membership.objects.create(
+            user=owner,
+            tenant=tenant,
+            role=Membership.Roles.OWNER,
+            is_active=True,
+        )
+        Membership.objects.create(
+            user=student,
+            tenant=tenant,
+            role=Membership.Roles.STUDENT,
+            is_active=True,
+        )
+
+        response = api_client.patch(
+            reverse("tenant-commercial-config", kwargs={"tenant_id": tenant.public_id}),
+            {
+                "max_members": 1,
+                "reason": "Intento de reducir miembros por debajo del uso actual.",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert "max_members" in response.data
+
+    def test_lists_recent_commercial_audits(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=25)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(
+            name="Tenant Audits",
+            slug="tenant-audits",
+        )
+
+        TenantCommercialAudit.objects.create(
+            actor=admin_user,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio A",
+            previous_data={"plan": "FREE"},
+            new_data={"plan": "SCHOOL"},
+        )
+        TenantCommercialAudit.objects.create(
+            actor=admin_user,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio B",
+            previous_data={"plan": "SCHOOL"},
+            new_data={"plan": "ENTERPRISE"},
+        )
+
+        response = api_client.get(
+            reverse("tenant-commercial-audits", kwargs={"tenant_id": tenant.public_id}),
+            {"limit": 1},
+        )
+
+        assert response.status_code == 200
+        assert response.data["count"] == 1
+        assert len(response.data["results"]) == 1
+        assert response.data["results"][0]["reason"] == "Cambio B"
+
+    def test_commercial_audits_requires_active_support(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() - timedelta(minutes=1)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(
+            name="Tenant No Support", slug="tenant-no-support"
+        )
+        response = api_client.get(
+            reverse("tenant-commercial-audits", kwargs={"tenant_id": tenant.public_id})
+        )
+
+        assert response.status_code == 403
+
+    def test_commercial_audits_rejects_invalid_limit(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=10)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(name="Tenant Limit", slug="tenant-limit")
+        response = api_client.get(
+            reverse("tenant-commercial-audits", kwargs={"tenant_id": tenant.public_id}),
+            {"limit": 999},
+        )
+
+        assert response.status_code == 400
+        assert "limit" in response.data
+
+    def test_commercial_audits_filter_by_actor_email(
+        self, api_client, admin_user, create_user
+    ):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=10)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(name="Tenant Actor", slug="tenant-actor")
+        other_actor = create_user(
+            email="ops-audit@test.com",
+            username="ops-audit@test.com",
+            role=User.Roles.ADMIN,
+        )
+
+        TenantCommercialAudit.objects.create(
+            actor=admin_user,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio admin principal",
+            previous_data={"plan": "FREE"},
+            new_data={"plan": "SCHOOL"},
+        )
+        TenantCommercialAudit.objects.create(
+            actor=other_actor,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio equipo ops",
+            previous_data={"plan": "SCHOOL"},
+            new_data={"plan": "ENTERPRISE"},
+        )
+
+        response = api_client.get(
+            reverse("tenant-commercial-audits", kwargs={"tenant_id": tenant.public_id}),
+            {"actor_email": "ops-audit"},
+        )
+
+        assert response.status_code == 200
+        assert response.data["count"] == 1
+        assert response.data["results"][0]["actor_email"] == "ops-audit@test.com"
+
+    def test_commercial_audits_filter_by_date_range(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=10)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(name="Tenant Dates", slug="tenant-dates")
+        old_audit = TenantCommercialAudit.objects.create(
+            actor=admin_user,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio histórico",
+            previous_data={"plan": "FREE"},
+            new_data={"plan": "SCHOOL"},
+        )
+        recent_audit = TenantCommercialAudit.objects.create(
+            actor=admin_user,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio reciente",
+            previous_data={"plan": "SCHOOL"},
+            new_data={"plan": "ENTERPRISE"},
+        )
+
+        today = timezone.localdate()
+        two_days_ago = today - timedelta(days=2)
+        TenantCommercialAudit.objects.filter(pk=old_audit.pk).update(
+            created_at=timezone.now() - timedelta(days=5)
+        )
+
+        response = api_client.get(
+            reverse("tenant-commercial-audits", kwargs={"tenant_id": tenant.public_id}),
+            {"date_from": two_days_ago.isoformat(), "date_to": today.isoformat()},
+        )
+
+        assert response.status_code == 200
+        assert response.data["count"] == 1
+        assert response.data["results"][0]["id"] == recent_audit.id
+
+    def test_commercial_audits_rejects_invalid_date(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=10)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(name="Tenant Bad Date", slug="tenant-bad-date")
+        response = api_client.get(
+            reverse("tenant-commercial-audits", kwargs={"tenant_id": tenant.public_id}),
+            {"date_from": "2026-99-99"},
+        )
+
+        assert response.status_code == 400
+        assert "date_from" in response.data
+
+    def test_commercial_audits_supports_offset_pagination(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=10)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(
+            name="Tenant Pagination", slug="tenant-pagination"
+        )
+        first = TenantCommercialAudit.objects.create(
+            actor=admin_user,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio 1",
+            previous_data={"plan": "FREE"},
+            new_data={"plan": "SCHOOL"},
+        )
+        second = TenantCommercialAudit.objects.create(
+            actor=admin_user,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio 2",
+            previous_data={"plan": "SCHOOL"},
+            new_data={"plan": "ENTERPRISE"},
+        )
+        third = TenantCommercialAudit.objects.create(
+            actor=admin_user,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio 3",
+            previous_data={"plan": "ENTERPRISE"},
+            new_data={"plan": "SCHOOL"},
+        )
+
+        response = api_client.get(
+            reverse("tenant-commercial-audits", kwargs={"tenant_id": tenant.public_id}),
+            {"limit": 1, "offset": 1},
+        )
+
+        assert response.status_code == 200
+        assert response.data["count"] == 1
+        assert response.data["total_count"] == 3
+        assert response.data["offset"] == 1
+        assert response.data["previous_offset"] == 0
+        assert response.data["next_offset"] == 2
+        assert response.data["results"][0]["id"] == second.id
+        assert response.data["results"][0]["id"] != first.id
+        assert response.data["results"][0]["id"] != third.id
+
+    def test_commercial_audits_rejects_invalid_offset(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=10)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(name="Tenant Offset", slug="tenant-offset")
+        response = api_client.get(
+            reverse("tenant-commercial-audits", kwargs={"tenant_id": tenant.public_id}),
+            {"offset": -1},
+        )
+
+        assert response.status_code == 400
+        assert "offset" in response.data
+
+    def test_commercial_audits_supports_ascending_order(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=10)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(name="Tenant Order", slug="tenant-order")
+        older = TenantCommercialAudit.objects.create(
+            actor=admin_user,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio antiguo",
+            previous_data={"plan": "FREE"},
+            new_data={"plan": "SCHOOL"},
+        )
+        newer = TenantCommercialAudit.objects.create(
+            actor=admin_user,
+            tenant=tenant,
+            action=TenantCommercialAudit.Action.UPDATE,
+            reason="Cambio nuevo",
+            previous_data={"plan": "SCHOOL"},
+            new_data={"plan": "ENTERPRISE"},
+        )
+        TenantCommercialAudit.objects.filter(pk=older.pk).update(
+            created_at=timezone.now() - timedelta(days=2)
+        )
+
+        response = api_client.get(
+            reverse("tenant-commercial-audits", kwargs={"tenant_id": tenant.public_id}),
+            {"order": "asc"},
+        )
+
+        assert response.status_code == 200
+        assert response.data["results"][0]["id"] == older.id
+        assert response.data["results"][1]["id"] == newer.id
+
+    def test_commercial_audits_rejects_invalid_order(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=10)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+        api_client.force_authenticate(user=admin_user)
+
+        tenant = Tenant.objects.create(
+            name="Tenant Invalid Order", slug="tenant-invalid-order"
+        )
+        response = api_client.get(
+            reverse("tenant-commercial-audits", kwargs={"tenant_id": tenant.public_id}),
+            {"order": "latest"},
+        )
+
+        assert response.status_code == 400
+        assert "order" in response.data

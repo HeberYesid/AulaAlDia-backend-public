@@ -15,8 +15,9 @@ from accounts.serializers import (
     VerifyCodeSerializer,
     ResendCodeSerializer,
     RegisterTeacherSerializer,
+    UpdateTenantCommercialSerializer,
 )
-from accounts.models import EmailVerificationCode, TeacherInvitationCode
+from accounts.models import EmailVerificationCode, TeacherInvitationCode, Tenant
 
 User = get_user_model()
 
@@ -555,3 +556,31 @@ class TestRegisterTeacherSerializer:
             serializer.is_valid(raise_exception=True)
 
         assert "no corresponde" in str(exc_info.value)
+
+
+@pytest.mark.django_db
+class TestUpdateTenantCommercialSerializer:
+    def test_requires_change_or_reset(self):
+        serializer = UpdateTenantCommercialSerializer(
+            data={"reason": "Ajuste comercial sin cambios reales."}
+        )
+        assert not serializer.is_valid()
+        assert "detail" in serializer.errors
+
+    def test_accepts_plan_change(self):
+        serializer = UpdateTenantCommercialSerializer(
+            data={
+                "plan": Tenant.Plan.SCHOOL,
+                "reason": "Upgrade comercial para inicio de ciclo académico.",
+            }
+        )
+        assert serializer.is_valid(), serializer.errors
+
+    def test_accepts_reset_without_quota_fields(self):
+        serializer = UpdateTenantCommercialSerializer(
+            data={
+                "reset_to_plan_defaults": True,
+                "reason": "Reaplicar defaults del plan por consistencia operativa.",
+            }
+        )
+        assert serializer.is_valid(), serializer.errors

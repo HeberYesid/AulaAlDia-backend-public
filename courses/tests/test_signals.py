@@ -1,5 +1,6 @@
 import pytest
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 
 from courses.models import Subject, Enrollment, Exercise, StudentExerciseResult
 from notifications.models import Notification
@@ -118,3 +119,62 @@ class TestSubjectSignals:
         # Enrollment and result should be deleted
         assert not Enrollment.objects.filter(id=enrollment_id).exists()
         assert not StudentExerciseResult.objects.filter(id=result_id).exists()
+
+
+@pytest.mark.django_db
+class TestFileLifecycleSignals:
+    def test_replacing_exercise_attachment_deletes_previous_file(
+        self, settings, tmp_path, teacher_user
+    ):
+        settings.MEDIA_ROOT = str(tmp_path)
+
+        subject = Subject.objects.create(
+            name="Storage Math", code="STR101", teacher=teacher_user
+        )
+        exercise = Exercise.objects.create(
+            subject=subject,
+            name="Guide",
+            order=1,
+            attachment=SimpleUploadedFile(
+                "guide-v1.pdf", b"old-content", content_type="application/pdf"
+            ),
+        )
+
+        old_name = exercise.attachment.name
+        assert exercise.attachment.storage.exists(old_name)
+
+        exercise.attachment = SimpleUploadedFile(
+            "guide-v2.pdf", b"new-content", content_type="application/pdf"
+        )
+        exercise.save()
+
+        assert not exercise.attachment.storage.exists(old_name)
+        assert exercise.attachment.storage.exists(exercise.attachment.name)
+
+    def test_deleting_submission_result_removes_submission_file(
+        self, settings, tmp_path, teacher_user, student_user
+    ):
+        settings.MEDIA_ROOT = str(tmp_path)
+
+        subject = Subject.objects.create(
+            name="Storage Physics", code="STR201", teacher=teacher_user
+        )
+        enrollment = Enrollment.objects.create(subject=subject, student=student_user)
+        exercise = Exercise.objects.create(subject=subject, name="Lab", order=1)
+
+        result = StudentExerciseResult.objects.create(
+            enrollment=enrollment,
+            exercise=exercise,
+            status="SUBMITTED",
+            submission_file=SimpleUploadedFile(
+                "lab.pdf", b"submission-content", content_type="application/pdf"
+            ),
+        )
+
+        file_name = result.submission_file.name
+        storage = result.submission_file.storage
+        assert storage.exists(file_name)
+
+        result.delete()
+
+        assert not storage.exists(file_name)

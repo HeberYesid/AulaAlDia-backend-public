@@ -5,6 +5,7 @@ from datetime import timedelta
 from rest_framework import status
 
 from accounts.models import EmailVerificationCode
+from accounts.models import GlobalSupportAccessAudit
 
 
 @pytest.mark.django_db
@@ -119,6 +120,39 @@ class TestResetPasswordAPI:
 
         assert response.status_code == 400
 
+    def test_reset_password_auto_revokes_support_access(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=45)
+        admin_user.save(update_fields=["is_global_admin", "support_access_expires_at"])
+
+        code = EmailVerificationCode.objects.create(
+            user=admin_user,
+            code="123456",
+            code_type="PASSWORD_RESET",
+            expires_at=timezone.now() + timedelta(minutes=15),
+        )
+
+        url = reverse("reset-password")
+        data = {
+            "email": admin_user.email,
+            "code": "123456",
+            "new_password": "NewSecurePassword123!",
+        }
+        response = api_client.post(url, data, format="json")
+
+        assert response.status_code == 200
+
+        admin_user.refresh_from_db()
+        assert admin_user.support_access_expires_at is None
+        assert admin_user.has_active_support_access() is False
+
+        code.refresh_from_db()
+        assert code.is_used
+
+        audit = GlobalSupportAccessAudit.objects.filter(user=admin_user).latest("id")
+        assert audit.action == GlobalSupportAccessAudit.Action.REVOKE
+        assert "restablecimiento" in audit.reason.lower()
+
 
 @pytest.mark.django_db
 class TestChangePasswordAPI:
@@ -166,6 +200,37 @@ class TestChangePasswordAPI:
         response = authenticated_client.post(url, data, format="json")
 
         assert response.status_code == 400
+
+    def test_change_password_auto_revokes_support_access(self, api_client, admin_user):
+        admin_user.is_global_admin = True
+        admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=30)
+        admin_user.set_password("testpass123")
+        admin_user.save(
+            update_fields=[
+                "is_global_admin",
+                "support_access_expires_at",
+                "password",
+            ]
+        )
+
+        api_client.force_authenticate(user=admin_user)
+
+        url = reverse("change-password")
+        data = {
+            "current_password": "testpass123",
+            "new_password": "NewSecurePassword123!",
+        }
+        response = api_client.post(url, data, format="json")
+
+        assert response.status_code == 200
+
+        admin_user.refresh_from_db()
+        assert admin_user.support_access_expires_at is None
+        assert admin_user.has_active_support_access() is False
+
+        audit = GlobalSupportAccessAudit.objects.filter(user=admin_user).latest("id")
+        assert audit.action == GlobalSupportAccessAudit.Action.REVOKE
+        assert "cambio de contraseña" in audit.reason.lower()
 
 
 @pytest.mark.django_db

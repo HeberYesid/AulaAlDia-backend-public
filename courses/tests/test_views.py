@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from courses.models import Subject, Enrollment, Exercise, StudentExerciseResult
+from accounts.models import Tenant, Membership
 
 User = get_user_model()
 
@@ -630,3 +631,111 @@ class TestStudentExerciseResultViewSet:
 
         assert response.status_code == 200
         assert len(response.data) == 2
+
+
+@pytest.mark.django_db
+class TestTenantFileDownloads:
+    def test_attachment_download_uses_signed_redirect_when_available(
+        self, settings, tmp_path, teacher_client, teacher_user
+    ):
+        settings.MEDIA_ROOT = str(tmp_path)
+
+        tenant = Tenant.objects.create(
+            name="Tenant A", slug="tenant-a", owner=teacher_user
+        )
+        Membership.objects.create(
+            user=teacher_user,
+            tenant=tenant,
+            role=Membership.Roles.TEACHER,
+            is_active=True,
+        )
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH-R2",
+            teacher=teacher_user,
+        )
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            subject=subject,
+            name="Guide",
+            order=1,
+            attachment=SimpleUploadedFile(
+                "guide.pdf", b"pdf-content", content_type="application/pdf"
+            ),
+        )
+
+        signed_url = "https://cdn.example.com/private/file.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=300&X-Amz-Signature=abc"
+        exercise.attachment.storage.url = lambda name: signed_url
+
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+        response = teacher_client.get(
+            reverse("exercise-download-attachment", kwargs={"pk": exercise.pk})
+        )
+
+        assert response.status_code == 302
+        assert response["Location"] == signed_url
+
+    def test_submission_download_uses_signed_redirect_when_available(
+        self, settings, tmp_path, teacher_client, teacher_user, create_user
+    ):
+        settings.MEDIA_ROOT = str(tmp_path)
+
+        tenant = Tenant.objects.create(
+            name="Tenant B", slug="tenant-b", owner=teacher_user
+        )
+        Membership.objects.create(
+            user=teacher_user,
+            tenant=tenant,
+            role=Membership.Roles.TEACHER,
+            is_active=True,
+        )
+
+        student = create_user(
+            email="download-student@test.com",
+            username="download-student@test.com",
+            role=User.Roles.STUDENT,
+        )
+        Membership.objects.create(
+            user=student,
+            tenant=tenant,
+            role=Membership.Roles.STUDENT,
+            is_active=True,
+        )
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Physics",
+            code="PHY-R2",
+            teacher=teacher_user,
+        )
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            subject=subject,
+            name="Lab",
+            order=1,
+        )
+        enrollment = Enrollment.objects.create(
+            tenant=tenant, subject=subject, student=student
+        )
+        result = StudentExerciseResult.objects.create(
+            tenant=tenant,
+            enrollment=enrollment,
+            exercise=exercise,
+            status="SUBMITTED",
+            submission_file=SimpleUploadedFile(
+                "lab.pdf", b"submission-content", content_type="application/pdf"
+            ),
+        )
+
+        signed_url = "https://cdn.example.com/private/submission.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=300&X-Amz-Signature=xyz"
+        result.submission_file.storage.url = lambda name: signed_url
+
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+        response = teacher_client.get(
+            reverse("result-download-submission", kwargs={"pk": result.pk})
+        )
+
+        assert response.status_code == 302
+        assert response["Location"] == signed_url
