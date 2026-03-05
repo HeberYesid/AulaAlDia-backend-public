@@ -5,8 +5,19 @@ This module provides reusable rate limiting configurations to protect
 against brute force attacks, abuse, and excessive API usage.
 """
 
+import logging
 from functools import wraps
 from django.http import JsonResponse
+
+
+audit_logger = logging.getLogger("devtrack.audit")
+
+
+def _request_ip(request):
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.META.get("REMOTE_ADDR")
 
 
 def ratelimit_handler(request, exception):
@@ -14,6 +25,20 @@ def ratelimit_handler(request, exception):
     Custom handler for rate limit exceeded responses.
     Returns a JSON response with appropriate status code.
     """
+    user = getattr(request, "user", None)
+    audit_logger.warning(
+        "ratelimit_blocked",
+        extra={
+            "event": "ratelimit_blocked",
+            "path": getattr(request, "path", ""),
+            "method": getattr(request, "method", ""),
+            "ip": _request_ip(request),
+            "user_id": getattr(user, "id", None)
+            if getattr(user, "is_authenticated", False)
+            else None,
+        },
+    )
+
     return JsonResponse(
         {
             "detail": "Demasiados intentos. Por favor, espera un momento antes de intentar nuevamente.",
@@ -69,6 +94,18 @@ def apply_ratelimit(key="ip", rate="5/m", method="POST", block=True):
                 )
 
                 if is_limited and block:
+                    audit_logger.warning(
+                        "ratelimit_threshold_reached",
+                        extra={
+                            "event": "ratelimit_threshold_reached",
+                            "group": group_name,
+                            "key": key,
+                            "rate": rate,
+                            "method": request.method,
+                            "path": request.path,
+                            "ip": _request_ip(request),
+                        },
+                    )
                     return ratelimit_handler(request, None)
 
             return view_func(*args, **kwargs)
