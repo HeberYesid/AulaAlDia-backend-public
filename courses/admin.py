@@ -10,6 +10,7 @@ from .models import (
     AcademicPeriod,
     Bulletin,
     BulletinEntry,
+    CalendarEvent,
 )
 
 
@@ -134,4 +135,21 @@ class BulletinEntryAdmin(admin.ModelAdmin):
     )
     search_fields = ("bulletin__student__email", "enrollment__subject__code")
     list_filter = ("bulletin__academic_period__year",)
+    list_per_page = 50
+
+
+@admin.register(CalendarEvent)
+class CalendarEventAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "subject",
+        "title",
+        "event_type",
+        "start_time",
+        "end_time",
+        "created_at",
+    )
+    search_fields = ("subject__code", "title")
+    list_filter = ("event_type", "start_time", "subject")
+    readonly_fields = ("created_at",)
     list_per_page = 50

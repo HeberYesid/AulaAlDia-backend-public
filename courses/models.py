@@ -104,6 +104,8 @@ class AcademicPeriod(models.Model):
     class Meta:
         unique_together = ("year", "period_number")
         ordering = ["-year", "-period_number"]
+        verbose_name = "Período Académico"
+        verbose_name_plural = "Períodos Académicos"
 
     def __str__(self) -> str:
         status = " (Cerrado)" if self.is_closed else ""
@@ -125,6 +127,8 @@ class Subject(models.Model):
 
     class Meta:
         ordering = ["name"]
+        verbose_name = "Materia"
+        verbose_name_plural = "Materias"
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "code"],
@@ -164,6 +168,8 @@ class Enrollment(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        verbose_name = "Inscripción"
+        verbose_name_plural = "Inscripciones"
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "subject", "student"],
@@ -287,6 +293,8 @@ class Exercise(models.Model):
 
     class Meta:
         ordering = ["order", "id"]
+        verbose_name = "Ejercicio"
+        verbose_name_plural = "Ejercicios"
         indexes = [
             models.Index(fields=["tenant", "subject"]),
         ]
@@ -377,6 +385,8 @@ class StudentExerciseResult(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        verbose_name = "Resultado de Ejercicio"
+        verbose_name_plural = "Resultados de Ejercicios"
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "enrollment", "exercise"],
@@ -438,6 +448,8 @@ class CalendarEvent(models.Model):
 
     class Meta:
         ordering = ["start_time"]
+        verbose_name = "Evento de Calendario"
+        verbose_name_plural = "Eventos de Calendario"
         indexes = [
             models.Index(fields=["tenant", "subject", "start_time"]),
         ]
@@ -504,6 +516,8 @@ class Observation(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        verbose_name = "Observación"
+        verbose_name_plural = "Observaciones"
         indexes = [
             models.Index(fields=["tenant", "-created_at"]),
             models.Index(fields=["student", "-created_at"]),
@@ -557,6 +571,8 @@ class Absence(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        verbose_name = "Falta"
+        verbose_name_plural = "Faltas"
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "enrollment", "date"],
@@ -624,6 +640,8 @@ class Notification(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        verbose_name = "Notificación (Curso)"
+        verbose_name_plural = "Notificaciones (Curso)"
         indexes = [
             models.Index(fields=["tenant", "user", "-created_at"]),
             models.Index(fields=["user", "-created_at"]),
@@ -656,6 +674,8 @@ class Bulletin(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        verbose_name = "Boletín"
+        verbose_name_plural = "Boletines"
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "student", "academic_period"],
@@ -729,6 +749,8 @@ class BulletinEntry(models.Model):
     )
 
     class Meta:
+        verbose_name = "Entrada de Boletín"
+        verbose_name_plural = "Entradas de Boletín"
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "bulletin", "enrollment"],

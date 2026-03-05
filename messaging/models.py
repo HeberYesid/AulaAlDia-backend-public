@@ -18,6 +18,8 @@ class Conversation(models.Model):
 
     class Meta:
         ordering = ["-updated_at"]
+        verbose_name = "Conversación"
+        verbose_name_plural = "Conversaciones"
 
     def __str__(self):
         return f"Conversation {self.id}"
@@ -36,6 +38,8 @@ class Message(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+        verbose_name = "Mensaje"
+        verbose_name_plural = "Mensajes"
 
     def __str__(self):
         return f"Message from {self.sender} at {self.created_at}"

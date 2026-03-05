@@ -105,6 +105,8 @@ class EmailVerificationCode(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        verbose_name = "Código de Verificación"
+        verbose_name_plural = "Códigos de Verificación"
 
     def is_valid(self) -> bool:
         return (not self.is_used) and timezone.now() < self.expires_at
@@ -180,6 +182,8 @@ class Tenant(models.Model):
 
     class Meta:
         ordering = ["name"]
+        verbose_name = "Institución"
+        verbose_name_plural = "Instituciones"
 
     def __str__(self):
         return self.name
@@ -287,6 +291,8 @@ class Membership(models.Model):
 
     class Meta:
         ordering = ["tenant__name", "user__email"]
+        verbose_name = "Membresía"
+        verbose_name_plural = "Membresías"
         constraints = [
             models.UniqueConstraint(
                 fields=["user", "tenant"],
@@ -319,6 +325,8 @@ class TenantAccessAudit(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        verbose_name = "Auditoría de Acceso a Institución"
+        verbose_name_plural = "Auditorías de Acceso a Instituciones"
 
     def __str__(self):
         return f"{self.user.email} -> {self.tenant.slug} ({self.action})"
@@ -345,6 +353,8 @@ class GlobalSupportAccessAudit(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        verbose_name = "Auditoría de Soporte Global"
+        verbose_name_plural = "Auditorías de Soporte Global"
 
     def __str__(self):
         return f"{self.user.email} ({self.action})"
@@ -374,6 +384,8 @@ class TenantCommercialAudit(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        verbose_name = "Auditoría Comercial"
+        verbose_name_plural = "Auditorías Comerciales"
 
     def __str__(self):
         return f"{self.actor.email} -> {self.tenant.slug} ({self.action})"
