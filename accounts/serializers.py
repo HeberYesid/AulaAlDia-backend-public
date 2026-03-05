@@ -1,4 +1,5 @@
 from typing import Any
+import logging
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
@@ -9,11 +10,12 @@ from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.exceptions import InvalidToken
 
 from .utils import send_verification_code_email, verify_turnstile_token
-from .models import Membership
+from .models import Membership, Tenant, TenantCommercialAudit
 from .tenant_context import resolve_active_tenant
 from .jwt_utils import issue_tenant_scoped_tokens, tenant_claim_value, NULL_TENANT_CLAIM
 
 User = get_user_model()
+audit_logger = logging.getLogger("devtrack.audit")
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -132,26 +134,8 @@ class LoginSerializer(serializers.Serializer):
     def validate(self, attrs: dict) -> dict:
         email = attrs.get("email", "").lower().strip()
         password = attrs.get("password")
-
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
-            raise AuthenticationFailed("Credenciales inválidas.")
-
-        if not user.check_password(password):
-            raise AuthenticationFailed("Credenciales inválidas.")
-
-        if not user.is_email_verified:
-            raise AuthenticationFailed(
-                "Debes verificar tu correo con el código de 6 dígitos para iniciar sesión."
-            )
-
-        # Capture previous login info before updating
-        prev_last_login = user.last_login
-        prev_last_login_ip = user.last_login_ip
-
-        # Extract client IP
         request = self.context.get("request")
+
         client_ip = None
         if request:
             forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
@@ -160,12 +144,67 @@ class LoginSerializer(serializers.Serializer):
             else:
                 client_ip = request.META.get("REMOTE_ADDR")
 
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            audit_logger.warning(
+                "login_failed",
+                extra={
+                    "event": "login_failed",
+                    "reason": "user_not_found",
+                    "email": email,
+                    "ip": client_ip,
+                },
+            )
+            raise AuthenticationFailed("Credenciales inválidas.")
+
+        if not user.check_password(password):
+            audit_logger.warning(
+                "login_failed",
+                extra={
+                    "event": "login_failed",
+                    "reason": "invalid_password",
+                    "user_id": user.id,
+                    "email": email,
+                    "ip": client_ip,
+                },
+            )
+            raise AuthenticationFailed("Credenciales inválidas.")
+
+        if not user.is_email_verified:
+            audit_logger.warning(
+                "login_failed",
+                extra={
+                    "event": "login_failed",
+                    "reason": "email_not_verified",
+                    "user_id": user.id,
+                    "email": email,
+                    "ip": client_ip,
+                },
+            )
+            raise AuthenticationFailed(
+                "Debes verificar tu correo con el código de 6 dígitos para iniciar sesión."
+            )
+
+        # Capture previous login info before updating
+        prev_last_login = user.last_login
+        prev_last_login_ip = user.last_login_ip
+
         # Update last login fields
         user.last_login = timezone.now()
         user.last_login_ip = client_ip
         user.save(update_fields=["last_login", "last_login_ip"])
 
         active_tenant = resolve_active_tenant(request, user) if request else None
+        audit_logger.info(
+            "login_success",
+            extra={
+                "event": "login_success",
+                "user_id": user.id,
+                "tenant_id": str(active_tenant.public_id) if active_tenant else None,
+                "ip": client_ip,
+            },
+        )
         token_data = issue_tenant_scoped_tokens(user, active_tenant)
         data: dict[str, Any] = {
             "refresh": token_data["refresh"],
@@ -198,6 +237,16 @@ class TenantTokenRefreshSerializer(TokenRefreshSerializer):
         token_claim = refresh.get("tenant_id")
 
         if token_claim is not None and token_claim != current_claim:
+            audit_logger.warning(
+                "token_refresh_rejected",
+                extra={
+                    "event": "token_refresh_rejected",
+                    "reason": "tenant_mismatch",
+                    "user_id": user.id,
+                    "token_tenant": token_claim,
+                    "active_tenant": current_claim,
+                },
+            )
             raise InvalidToken(
                 "El token de refresh pertenece a un tenant distinto al tenant activo."
             )
@@ -553,6 +602,17 @@ class TenantMembershipSerializer(serializers.ModelSerializer):
     tenant_name = serializers.CharField(source="tenant.name", read_only=True)
     tenant_slug = serializers.CharField(source="tenant.slug", read_only=True)
     tenant_status = serializers.CharField(source="tenant.status", read_only=True)
+    tenant_plan = serializers.CharField(source="tenant.plan", read_only=True)
+    max_subjects = serializers.IntegerField(
+        source="tenant.max_subjects", read_only=True
+    )
+    max_students = serializers.IntegerField(
+        source="tenant.max_students", read_only=True
+    )
+    max_teachers = serializers.IntegerField(
+        source="tenant.max_teachers", read_only=True
+    )
+    max_members = serializers.IntegerField(source="tenant.max_members", read_only=True)
 
     class Meta:
         model = Membership
@@ -561,8 +621,80 @@ class TenantMembershipSerializer(serializers.ModelSerializer):
             "tenant_name",
             "tenant_slug",
             "tenant_status",
+            "tenant_plan",
+            "max_subjects",
+            "max_students",
+            "max_teachers",
+            "max_members",
             "role",
             "is_active",
+        ]
+
+
+class TenantCommercialConfigSerializer(serializers.ModelSerializer):
+    tenant_id = serializers.UUIDField(source="public_id", read_only=True)
+
+    class Meta:
+        model = Tenant
+        fields = [
+            "tenant_id",
+            "name",
+            "slug",
+            "status",
+            "plan",
+            "max_subjects",
+            "max_students",
+            "max_teachers",
+            "max_members",
+        ]
+
+
+class UpdateTenantCommercialSerializer(serializers.Serializer):
+    plan = serializers.ChoiceField(choices=Tenant.Plan.choices, required=False)
+    max_subjects = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    max_students = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    max_teachers = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    max_members = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    reset_to_plan_defaults = serializers.BooleanField(required=False, default=False)
+    reason = serializers.CharField(min_length=10, max_length=500)
+
+    def validate_reason(self, value):
+        return value.strip()
+
+    def validate(self, attrs):
+        editable_fields = {
+            "plan",
+            "max_subjects",
+            "max_students",
+            "max_teachers",
+            "max_members",
+        }
+        touched_fields = editable_fields.intersection(set(attrs.keys()))
+
+        if not touched_fields and not attrs.get("reset_to_plan_defaults", False):
+            raise serializers.ValidationError(
+                {
+                    "detail": "Debes enviar al menos plan, una cuota o reset_to_plan_defaults=true."
+                }
+            )
+
+        return attrs
+
+
+class TenantCommercialAuditSerializer(serializers.ModelSerializer):
+    actor_email = serializers.EmailField(source="actor.email", read_only=True)
+
+    class Meta:
+        model = TenantCommercialAudit
+        fields = [
+            "id",
+            "action",
+            "reason",
+            "actor_email",
+            "previous_data",
+            "new_data",
+            "ip_address",
+            "created_at",
         ]
 
 
