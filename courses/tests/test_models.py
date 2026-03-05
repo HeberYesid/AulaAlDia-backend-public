@@ -112,7 +112,7 @@ class TestEnrollmentModel:
         # Create 10 exercises: 3 with 3.0 and 7 with 2.0
         for i in range(3):
             exercise = Exercise.objects.create(
-                subject=subject, name=f"Yellow Exercise {i}", order=i
+                subject=subject, name=f"Medium Score Exercise {i}", order=i
             )
             StudentExerciseResult.objects.create(
                 enrollment=enrollment,
@@ -123,7 +123,7 @@ class TestEnrollmentModel:
 
         for i in range(7):
             exercise = Exercise.objects.create(
-                subject=subject, name=f"Red Exercise {i}", order=i + 3
+                subject=subject, name=f"Low Score Exercise {i}", order=i + 3
             )
             StudentExerciseResult.objects.create(
                 enrollment=enrollment,
@@ -149,7 +149,7 @@ class TestEnrollmentModel:
         # Create 10 exercises: 7 high, 2 medium, 1 low
         for i in range(7):
             exercise = Exercise.objects.create(
-                subject=subject, name=f"Green Exercise {i}", order=i
+                subject=subject, name=f"High Score Exercise {i}", order=i
             )
             StudentExerciseResult.objects.create(
                 enrollment=enrollment,
@@ -160,7 +160,7 @@ class TestEnrollmentModel:
 
         for i in range(2):
             exercise = Exercise.objects.create(
-                subject=subject, name=f"Yellow Exercise {i}", order=i + 7
+                subject=subject, name=f"Medium Score Exercise {i}", order=i + 7
             )
             StudentExerciseResult.objects.create(
                 enrollment=enrollment,
@@ -170,7 +170,7 @@ class TestEnrollmentModel:
             )
 
         exercise = Exercise.objects.create(
-            subject=subject, name="Red Exercise", order=9
+            subject=subject, name="Low Score Exercise", order=9
         )
         StudentExerciseResult.objects.create(
             enrollment=enrollment,
