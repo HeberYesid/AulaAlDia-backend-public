@@ -1,4 +1,4 @@
-DevTrack — Verificación de cuenta
+AulaAlDía — Verificación de cuenta
 ==================================
 
 Hola{% if user.first_name %} {{ user.first_name }}{% endif %},
@@ -9,6 +9,6 @@ Tu código de verificación es:
 
 Este código es válido por 15 minutos.
 
-Si no creaste una cuenta en DevTrack, ignora este mensaje.
+Si no creaste una cuenta en AulaAlDía, ignora este mensaje.
 
-— Equipo DevTrack
+— Equipo AulaAlDía

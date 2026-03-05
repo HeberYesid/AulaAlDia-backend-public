@@ -1,1 +1,1 @@
-# DevTrack Django project package
+# AulaAlDía Django project package

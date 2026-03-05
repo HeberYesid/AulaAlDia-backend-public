@@ -126,7 +126,7 @@ SIMPLE_JWT = {
 
 # --- API Schema ---
 SPECTACULAR_SETTINGS = {
-    "TITLE": "DevTrack API",
+    "TITLE": "AulaAlDía API",
     "DESCRIPTION": "API para gestión académica, notas y reportes",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
@@ -142,7 +142,7 @@ EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True") == "True"
 DEFAULT_FROM_EMAIL = os.getenv(
-    "DEFAULT_FROM_EMAIL", "DevTrack <no-reply@devtrack.local>"
+    "DEFAULT_FROM_EMAIL", "AulaAlDía <no-reply@aulaaldia.local>"
 )
 
 # Frontend/API base urls (for email links)
@@ -160,7 +160,7 @@ if REDIS_URL:
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
                 "IGNORE_EXCEPTIONS": True,
             },
-            "KEY_PREFIX": "devtrack-default",
+            "KEY_PREFIX": "aulaaldia-default",
         },
         "ratelimit": {
             "BACKEND": "django_redis.cache.RedisCache",
@@ -169,18 +169,18 @@ if REDIS_URL:
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
                 "IGNORE_EXCEPTIONS": True,
             },
-            "KEY_PREFIX": "devtrack-ratelimit",
+            "KEY_PREFIX": "aulaaldia-ratelimit",
         },
     }
 else:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-            "LOCATION": "devtrack-default",
+            "LOCATION": "aulaaldia-default",
         },
         "ratelimit": {
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-            "LOCATION": "devtrack-ratelimit",
+            "LOCATION": "aulaaldia-ratelimit",
         },
     }
 
@@ -212,7 +212,7 @@ _SCRIPT_SRC = (
     "'unsafe-eval'",
     "https://accounts.google.com",
     "https://cdn.jsdelivr.net",
-    "https://devtrack-production-2b1d.up.railway.app",
+    "https://aulaaldia-production-2b1d.up.railway.app",
 )
 _STYLE_SRC = (
     "'self'",
@@ -225,7 +225,7 @@ _FONT_SRC = ("'self'", "https://fonts.gstatic.com", "data:")
 _CONNECT_SRC = (
     "'self'",
     "https://accounts.google.com",
-    "https://devtrack-production-2b1d.up.railway.app",
+    "https://aulaaldia-production-2b1d.up.railway.app",
 )
 _FRAME_SRC = ("'self'", "https://accounts.google.com")
 _WORKER_SRC = ("'self'", "blob:")
@@ -272,7 +272,7 @@ LOGGING = {
             "level": LOG_LEVEL,
             "propagate": True,
         },
-        "devtrack.audit": {
+        "aulaaldia.audit": {
             "handlers": ["audit_console"],
             "level": AUDIT_LOG_LEVEL,
             "propagate": False,

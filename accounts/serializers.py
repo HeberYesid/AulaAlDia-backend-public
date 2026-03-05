@@ -15,7 +15,7 @@ from .tenant_context import resolve_active_tenant
 from .jwt_utils import issue_tenant_scoped_tokens, tenant_claim_value, NULL_TENANT_CLAIM
 
 User = get_user_model()
-audit_logger = logging.getLogger("devtrack.audit")
+audit_logger = logging.getLogger("aulaaldia.audit")
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -651,9 +651,15 @@ class TenantCommercialConfigSerializer(serializers.ModelSerializer):
 
 class UpdateTenantCommercialSerializer(serializers.Serializer):
     plan = serializers.ChoiceField(choices=Tenant.Plan.choices, required=False)
-    max_subjects = serializers.IntegerField(required=False, allow_null=True, min_value=0)
-    max_students = serializers.IntegerField(required=False, allow_null=True, min_value=0)
-    max_teachers = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    max_subjects = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0
+    )
+    max_students = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0
+    )
+    max_teachers = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0
+    )
     max_members = serializers.IntegerField(required=False, allow_null=True, min_value=0)
     reset_to_plan_defaults = serializers.BooleanField(required=False, default=False)
     reason = serializers.CharField(min_length=10, max_length=500)

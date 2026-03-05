@@ -1,5 +1,5 @@
 """
-Configuración de Gunicorn para DevTrack Backend
+Configuración de Gunicorn para AulaAlDía Backend
 Servidor WSGI para producción
 """
 import multiprocessing
@@ -37,7 +37,7 @@ access_log_format = '%(h)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"
 # ==============================================
 # Process Naming
 # ==============================================
-proc_name = "devtrack-backend"
+proc_name = "aulaaldia-backend"
 
 # ==============================================
 # Server Mechanics

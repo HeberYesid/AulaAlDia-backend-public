@@ -15,7 +15,7 @@ django.setup()
 
 from accounts.models import User
 
-email = os.environ.get('DJANGO_SUPERUSER_EMAIL', 'admin@devtrack.com')
+email = os.environ.get('DJANGO_SUPERUSER_EMAIL', 'admin@aulaaldia.com')
 password = os.environ.get('DJANGO_SUPERUSER_PASSWORD', 'admin123')
 
 if not User.objects.filter(email=email).exists():
@@ -23,7 +23,7 @@ if not User.objects.filter(email=email).exists():
         username=email,
         email=email,
         first_name='Admin',
-        last_name='DevTrack',
+        last_name='AulaAlDía',
         role='ADMIN',
         is_staff=True,
         is_superuser=True,

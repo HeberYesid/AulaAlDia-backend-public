@@ -20,8 +20,8 @@ from .utils import send_teacher_invitation_email, send_tutor_invitation_email
 # Ocultar el modelo Group del admin ya que no se usa en este proyecto
 
 # Personalizar títulos del admin
-admin.site.site_header = "DevTrack - Panel de Administración"
-admin.site.site_title = "DevTrack Admin"
+admin.site.site_header = "AulaAlDía - Panel de Administración"
+admin.site.site_title = "AulaAlDía Admin"
 admin.site.index_title = "Gestión del Sistema"
 
 
@@ -36,7 +36,7 @@ class UserAdmin(DjangoUserAdmin):
         (_("Permisos y Acceso"), {"fields": ("is_active", "is_staff", "is_superuser")}),
         (_("Fechas Importantes"), {"fields": ("last_login", "date_joined")}),
         (
-            _("DevTrack - Configuración"),
+            _("AulaAlDía - Configuración"),
             {
                 "fields": (
                     "role",

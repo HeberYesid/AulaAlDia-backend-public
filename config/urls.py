@@ -15,7 +15,7 @@ def home_view(request):
     """Vista de bienvenida para la API"""
     return JsonResponse(
         {
-            "message": "🎓 Bienvenido a DevTrack API",
+            "message": "🎓 Bienvenido a AulaAlDía API",
             "version": "1.0.0",
             "status": "active",
             "endpoints": {
@@ -28,7 +28,7 @@ def home_view(request):
                 "api_documentation": "/api/docs/",
                 "api_schema": "/api/schema/",
             },
-            "documentation": "https://devtrack-ntjm.onrender.com/api/docs/",
+            "documentation": "https://aulaaldia-ntjm.onrender.com/api/docs/",
             "description": "Sistema de gestión educativa para rastrear el progreso académico de estudiantes",
         }
     )

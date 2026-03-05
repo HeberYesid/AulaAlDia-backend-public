@@ -63,7 +63,7 @@ from .tenant_context import resolve_active_tenant
 from .jwt_utils import issue_tenant_scoped_tokens
 
 User = get_user_model()
-audit_logger = logging.getLogger("devtrack.audit")
+audit_logger = logging.getLogger("aulaaldia.audit")
 
 
 def _request_ip_address(request):
@@ -1312,7 +1312,9 @@ class TenantCommercialAuditListView(APIView):
                 "offset": offset,
                 "next_offset": next_offset,
                 "previous_offset": previous_offset,
-                "results": TenantCommercialAuditSerializer(page_queryset, many=True).data,
+                "results": TenantCommercialAuditSerializer(
+                    page_queryset, many=True
+                ).data,
             }
         )
 

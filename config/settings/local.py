@@ -16,7 +16,7 @@ if os.getenv("USE_MYSQL") == "True":
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.mysql",
-            "NAME": os.getenv("DB_NAME", "devtrack"),
+            "NAME": os.getenv("DB_NAME", "aulaaldia"),
             "USER": os.getenv("DB_USER", "root"),
             "PASSWORD": os.getenv("DB_PASSWORD", ""),
             "HOST": os.getenv("DB_HOST", "127.0.0.1"),

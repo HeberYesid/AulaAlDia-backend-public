@@ -10,7 +10,7 @@ from functools import wraps
 from django.http import JsonResponse
 
 
-audit_logger = logging.getLogger("devtrack.audit")
+audit_logger = logging.getLogger("aulaaldia.audit")
 
 
 def _request_ip(request):

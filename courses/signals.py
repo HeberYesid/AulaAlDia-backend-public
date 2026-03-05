@@ -35,7 +35,7 @@ def enroll_new_student_in_demo(sender, instance, created, **kwargs):
                     subject=demo_subject,
                     name="Ejercicio 1: Bienvenida",
                     order=1,
-                    description="¡Bienvenido a DevTrack! Este es un ejercicio de ejemplo para que conozcas la plataforma.",
+                    description="¡Bienvenido a AulaAlDía! Este es un ejercicio de ejemplo para que conozcas la plataforma.",
                 )
                 Exercise.objects.create(
                     subject=demo_subject,

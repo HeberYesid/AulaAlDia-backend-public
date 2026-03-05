@@ -1,9 +1,9 @@
-DevTrack — Invitación de Profesor
+AulaAlDía — Invitación de Profesor
 ==================================
 
 ¡Hola!
 
-Has sido invitado a unirte a DevTrack como profesor.
+Has sido invitado a unirte a AulaAlDía como profesor.
 
 Tu código de invitación es:
 
@@ -16,4 +16,4 @@ Código válido hasta: {{ invitation.expires_at|date:"d/m/Y H:i" }}
 
 Si no esperabas esta invitación, puedes ignorar este mensaje.
 
-— Equipo DevTrack
+— Equipo AulaAlDía

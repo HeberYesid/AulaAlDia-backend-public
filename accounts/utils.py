@@ -37,7 +37,7 @@ def send_email_with_sendgrid(
     try:
         from_email = os.getenv(
             "SENDGRID_FROM_EMAIL",
-            getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@devtrack.com"),
+            getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@aulaaldia.com"),
         )
 
         mail = Mail(from_email=from_email, to_emails=to_email, subject=subject)
@@ -96,7 +96,9 @@ def send_verification_code_email(user: User, is_password_reset: bool = False) ->
 
     if settings.DEBUG:
         label = (
-            "RECUPERACIÓN DE CONTRASEÑA" if is_password_reset else "VERIFICACIÓN DE CUENTA"
+            "RECUPERACIÓN DE CONTRASEÑA"
+            if is_password_reset
+            else "VERIFICACIÓN DE CUENTA"
         )
         logger.debug(
             "\n%s\n🔐 CÓDIGO DE %s\n%s\nEmail: %s\nCódigo: %s\nVálido por: 15 minutos\n%s",
@@ -109,10 +111,10 @@ def send_verification_code_email(user: User, is_password_reset: bool = False) ->
         )
 
     if is_password_reset:
-        subject = "Recuperación de contraseña - DevTrack"
+        subject = "Recuperación de contraseña - AulaAlDía"
         template = "emails/password_reset"
     else:
-        subject = "Código de verificación - DevTrack"
+        subject = "Código de verificación - AulaAlDía"
         template = "emails/verification_code"
 
     context = {"user": user, "code": code}
@@ -144,7 +146,7 @@ def send_teacher_invitation_email(invitation) -> None:
         "invitation": invitation,
         "register_url": f"{frontend_url}/register-teacher",
     }
-    subject = "Invitación para registrarse como Profesor - DevTrack"
+    subject = "Invitación para registrarse como Profesor - AulaAlDía"
     plain_text = render_to_string("emails/teacher_invitation.txt", context)
     html_content = render_to_string("emails/teacher_invitation.html", context)
 
@@ -172,7 +174,7 @@ def send_tutor_invitation_email(invitation) -> None:
         "invitation": invitation,
         "register_url": f"{frontend_url}/register-tutor",
     }
-    subject = "Invitación para registrarse como Padre/Tutor - DevTrack"
+    subject = "Invitación para registrarse como Padre/Tutor - AulaAlDía"
     plain_text = render_to_string("emails/tutor_invitation.txt", context)
     html_content = render_to_string("emails/tutor_invitation.html", context)
 

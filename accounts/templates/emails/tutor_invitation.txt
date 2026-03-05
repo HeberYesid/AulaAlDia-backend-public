@@ -1,9 +1,9 @@
-DevTrack — Invitación de Padre/Tutor
+AulaAlDía — Invitación de Padre/Tutor
 =====================================
 
 ¡Hola!
 
-Has sido invitado a unirte a DevTrack como padre/tutor observador.
+Has sido invitado a unirte a AulaAlDía como padre/tutor observador.
 Podrás hacer seguimiento del progreso académico de tu hijo/a.
 
 Tu código de invitación es:
@@ -17,4 +17,4 @@ Código válido hasta: {{ invitation.expires_at|date:"d/m/Y H:i" }}
 
 Si no esperabas esta invitación, puedes ignorar este mensaje.
 
-— Equipo DevTrack
+— Equipo AulaAlDía
