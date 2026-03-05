@@ -125,6 +125,11 @@ class Tenant(models.Model):
         TRIAL = "TRIAL", "En prueba"
         SUSPENDED = "SUSPENDED", "Suspendido"
 
+    class Plan(models.TextChoices):
+        FREE = "FREE", "Free"
+        SCHOOL = "SCHOOL", "School"
+        ENTERPRISE = "ENTERPRISE", "Enterprise"
+
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     name = models.CharField(max_length=180)
     slug = models.SlugField(max_length=120, unique=True)
@@ -132,6 +137,35 @@ class Tenant(models.Model):
         max_length=20,
         choices=Status.choices,
         default=Status.TRIAL,
+    )
+    plan = models.CharField(
+        max_length=20,
+        choices=Plan.choices,
+        default=Plan.FREE,
+    )
+    max_subjects = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        default=10,
+        help_text="Límite de materias por tenant (None o <=0 = sin límite)",
+    )
+    max_students = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        default=200,
+        help_text="Límite de estudiantes activos por tenant (None o <=0 = sin límite)",
+    )
+    max_teachers = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        default=5,
+        help_text="Límite de docentes activos por tenant (None o <=0 = sin límite)",
+    )
+    max_members = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        default=250,
+        help_text="Límite total de miembros activos por tenant (None o <=0 = sin límite)",
     )
     owner = models.ForeignKey(
         User,
@@ -149,6 +183,85 @@ class Tenant(models.Model):
 
     def __str__(self):
         return self.name
+
+    @classmethod
+    def plan_quota_defaults(cls, plan: str) -> dict[str, int | None]:
+        defaults = {
+            cls.Plan.FREE: {
+                "max_subjects": 10,
+                "max_students": 200,
+                "max_teachers": 5,
+                "max_members": 250,
+            },
+            cls.Plan.SCHOOL: {
+                "max_subjects": 80,
+                "max_students": 2000,
+                "max_teachers": 120,
+                "max_members": 2300,
+            },
+            cls.Plan.ENTERPRISE: {
+                "max_subjects": None,
+                "max_students": None,
+                "max_teachers": None,
+                "max_members": None,
+            },
+        }
+        return defaults.get(plan, defaults[cls.Plan.FREE]).copy()
+
+    def apply_plan_defaults(self, plan: str | None = None):
+        effective_plan = plan or self.plan
+        defaults = self.plan_quota_defaults(effective_plan)
+        self.max_subjects = defaults["max_subjects"]
+        self.max_students = defaults["max_students"]
+        self.max_teachers = defaults["max_teachers"]
+        self.max_members = defaults["max_members"]
+
+    @staticmethod
+    def _limit_reached(current: int, limit: int | None) -> bool:
+        if limit is None or limit <= 0:
+            return False
+        return current >= limit
+
+    def is_subject_limit_reached(self) -> bool:
+        current = self.current_subjects_count()
+        return self._limit_reached(current, self.max_subjects)
+
+    def current_subjects_count(self) -> int:
+        from courses.models import Subject
+
+        return Subject.objects.filter(tenant=self).count()
+
+    def is_student_limit_reached(self) -> bool:
+        current = self.current_students_count()
+        return self._limit_reached(current, self.max_students)
+
+    def current_students_count(self) -> int:
+        from courses.models import Enrollment
+
+        return (
+            Enrollment.objects.filter(tenant=self)
+            .values("student_id")
+            .distinct()
+            .count()
+        )
+
+    def is_teacher_limit_reached(self) -> bool:
+        current = self.current_teachers_count()
+        return self._limit_reached(current, self.max_teachers)
+
+    def current_teachers_count(self) -> int:
+        return Membership.objects.filter(
+            tenant=self,
+            is_active=True,
+            role=Membership.Roles.TEACHER,
+        ).count()
+
+    def is_member_limit_reached(self) -> bool:
+        current = self.current_members_count()
+        return self._limit_reached(current, self.max_members)
+
+    def current_members_count(self) -> int:
+        return Membership.objects.filter(tenant=self, is_active=True).count()
 
 
 class Membership(models.Model):
@@ -235,6 +348,35 @@ class GlobalSupportAccessAudit(models.Model):
 
     def __str__(self):
         return f"{self.user.email} ({self.action})"
+
+
+class TenantCommercialAudit(models.Model):
+    class Action(models.TextChoices):
+        UPDATE = "UPDATE", "Actualizar plan/cuotas"
+
+    actor = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="tenant_commercial_audits",
+    )
+    tenant = models.ForeignKey(
+        Tenant,
+        on_delete=models.CASCADE,
+        related_name="commercial_audits",
+    )
+    action = models.CharField(max_length=20, choices=Action.choices)
+    reason = models.CharField(max_length=500)
+    previous_data = models.JSONField(default=dict)
+    new_data = models.JSONField(default=dict)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.actor.email} -> {self.tenant.slug} ({self.action})"
 
 
 class TeacherInvitationCode(models.Model):
