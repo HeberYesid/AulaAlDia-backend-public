@@ -47,6 +47,10 @@ class SubjectSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         request = self.context["request"]
         active_tenant = resolve_active_tenant(request, request.user)
+        if active_tenant and active_tenant.is_subject_limit_reached():
+            raise serializers.ValidationError(
+                {"detail": "Este tenant alcanzó el límite de materias de su plan."}
+            )
         validated_data["teacher"] = request.user
         validated_data["tenant"] = active_tenant
         return super().create(validated_data)
@@ -109,6 +113,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         email = validated_data.pop("student_email")
         subject = validated_data["subject"]
+        tenant = subject.tenant
 
         # Get or create student user
         student, created = User.objects.get_or_create(
@@ -125,11 +130,22 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             student.set_unusable_password()
             student.save(update_fields=["password"])
 
+        if (
+            tenant
+            and not Enrollment.objects.filter(tenant=tenant, student=student).exists()
+        ):
+            if tenant.is_student_limit_reached():
+                raise serializers.ValidationError(
+                    {
+                        "detail": "Este tenant alcanzó el límite de estudiantes activos de su plan."
+                    }
+                )
+
         # Create enrollment (or get if already exists)
         enrollment, was_created = Enrollment.objects.get_or_create(
             subject=subject,
             student=student,
-            defaults={"tenant": subject.tenant},
+            defaults={"tenant": tenant},
         )
 
         if not was_created:

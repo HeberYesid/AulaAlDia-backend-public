@@ -1,4 +1,5 @@
 from __future__ import annotations
+from decimal import Decimal
 from django.db import models
 from django.contrib.auth import get_user_model
 from django.core.validators import FileExtensionValidator
@@ -154,7 +155,10 @@ class Enrollment(models.Model):
         decimal_places=2,
         null=True,
         blank=True,
-        validators=[MinValueValidator(1.0), MaxValueValidator(5.0)],
+        validators=[
+            MinValueValidator(Decimal("1.00")),
+            MaxValueValidator(Decimal("5.00")),
+        ],
         help_text="Nota final manual definida por el profesor (1.00 - 5.00)",
     )
     created_at = models.DateTimeField(auto_now_add=True)
@@ -350,7 +354,10 @@ class StudentExerciseResult(models.Model):
         decimal_places=2,
         null=True,
         blank=True,
-        validators=[MinValueValidator(1.0), MaxValueValidator(5.0)],
+        validators=[
+            MinValueValidator(Decimal("1.00")),
+            MaxValueValidator(Decimal("5.00")),
+        ],
         help_text="Calificación del ejercicio (1.00 - 5.00)",
     )
     submission_file = models.FileField(
