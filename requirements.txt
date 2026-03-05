@@ -73,6 +73,8 @@ django-cors-headers==4.3.1
     # via backend
 django-csp==3.8
     # via backend
+django-redis==5.4.0
+    # via backend
 django-ratelimit==4.1.0
     # via backend
 django-storages==1.14.6
@@ -241,6 +243,10 @@ requests-toolbelt==1.0.0
     # via
     #   backend
     #   httpie
+redis==5.2.1
+    # via
+    #   backend
+    #   django-redis
 rich==14.1.0
     # via
     #   backend

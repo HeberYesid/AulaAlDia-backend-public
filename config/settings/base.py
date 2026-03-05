@@ -147,13 +147,40 @@ DEFAULT_FROM_EMAIL = os.getenv(
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
 API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
 
-# --- Cache (LocMemCache; upgrade to Redis in production if needed) ---
-CACHES = {
-    "default": {
-        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": "devtrack-ratelimit",
+# --- Cache (Redis in distributed envs, LocMem fallback for local/dev) ---
+REDIS_URL = os.getenv("REDIS_URL", "").strip()
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": REDIS_URL,
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "IGNORE_EXCEPTIONS": True,
+            },
+            "KEY_PREFIX": "devtrack-default",
+        },
+        "ratelimit": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": REDIS_URL,
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "IGNORE_EXCEPTIONS": True,
+            },
+            "KEY_PREFIX": "devtrack-ratelimit",
+        },
     }
-}
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "devtrack-default",
+        },
+        "ratelimit": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "devtrack-ratelimit",
+        },
+    }
 
 # --- Rate Limiting ---
 IS_PYTEST_RUN = (
@@ -161,7 +188,8 @@ IS_PYTEST_RUN = (
 )
 ratelimit_default = "False" if IS_PYTEST_RUN else "True"
 RATELIMIT_ENABLE = os.getenv("RATELIMIT_ENABLE", ratelimit_default) == "True"
-RATELIMIT_USE_CACHE = "default"
+RATELIMIT_USE_CACHE = os.getenv("RATELIMIT_USE_CACHE", "ratelimit")
+SUPPORT_ACCESS_MAX_MINUTES = int(os.getenv("SUPPORT_ACCESS_MAX_MINUTES", "120"))
 
 # --- Cookie & Session Security ---
 SESSION_COOKIE_HTTPONLY = True
@@ -211,4 +239,41 @@ CONTENT_SECURITY_POLICY = {
         "frame-src": _FRAME_SRC,
         "worker-src": _WORKER_SRC,
     }
+}
+
+# --- Logging / Observability ---
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+AUDIT_LOG_LEVEL = os.getenv("AUDIT_LOG_LEVEL", "INFO")
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "verbose": {
+            "format": "%(asctime)s %(levelname)s %(name)s event=%(event)s %(message)s"
+        },
+        "standard": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"},
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+        },
+        "audit_console": {
+            "class": "logging.StreamHandler",
+            "formatter": "verbose",
+        },
+    },
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": True,
+        },
+        "devtrack.audit": {
+            "handlers": ["audit_console"],
+            "level": AUDIT_LOG_LEVEL,
+            "propagate": False,
+        },
+    },
 }
