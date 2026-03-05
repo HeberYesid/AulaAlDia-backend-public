@@ -1,4 +1,4 @@
-from django.db.models.signals import post_save
+from django.db.models.signals import post_save, pre_save, post_delete
 from django.dispatch import receiver
 from django.contrib.auth import get_user_model
 
@@ -237,3 +237,55 @@ def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
             )
     except Exception as e:
         print(f"Error creating absence notification: {e}")
+
+
+@receiver(pre_save, sender=Exercise)
+def cleanup_replaced_exercise_attachment(sender, instance: Exercise, **kwargs):
+    """Delete previous attachment file when a new one replaces it."""
+    if not instance.pk:
+        return
+
+    previous = Exercise.objects.filter(pk=instance.pk).only("attachment").first()
+    if not previous or not previous.attachment:
+        return
+
+    previous_name = previous.attachment.name
+    current_name = instance.attachment.name if instance.attachment else None
+
+    if previous_name and previous_name != current_name:
+        previous.attachment.delete(save=False)
+
+
+@receiver(pre_save, sender=StudentExerciseResult)
+def cleanup_replaced_submission_file(sender, instance: StudentExerciseResult, **kwargs):
+    """Delete previous submission file when a new one replaces it."""
+    if not instance.pk:
+        return
+
+    previous = (
+        StudentExerciseResult.objects.filter(pk=instance.pk)
+        .only("submission_file")
+        .first()
+    )
+    if not previous or not previous.submission_file:
+        return
+
+    previous_name = previous.submission_file.name
+    current_name = instance.submission_file.name if instance.submission_file else None
+
+    if previous_name and previous_name != current_name:
+        previous.submission_file.delete(save=False)
+
+
+@receiver(post_delete, sender=Exercise)
+def cleanup_deleted_exercise_attachment(sender, instance: Exercise, **kwargs):
+    """Delete attachment file when exercise is deleted."""
+    if instance.attachment:
+        instance.attachment.delete(save=False)
+
+
+@receiver(post_delete, sender=StudentExerciseResult)
+def cleanup_deleted_submission_file(sender, instance: StudentExerciseResult, **kwargs):
+    """Delete submission file when result is deleted."""
+    if instance.submission_file:
+        instance.submission_file.delete(save=False)

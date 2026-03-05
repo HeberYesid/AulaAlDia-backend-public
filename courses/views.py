@@ -1,8 +1,9 @@
 from __future__ import annotations
 import csv
 import os
+from urllib.parse import parse_qs, urlparse
 
-from django.http import HttpResponse, FileResponse
+from django.http import HttpResponse, FileResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.contrib.auth import get_user_model
 
@@ -57,6 +58,37 @@ User = get_user_model()
 def _file_belongs_to_tenant(file_name: str, tenant_public_id: str) -> bool:
     prefix = f"tenants/{tenant_public_id}/"
     return file_name.startswith(prefix)
+
+
+def _build_signed_download_redirect(field_file):
+    """Return a redirect response only for externally signed URLs."""
+    if not field_file or not getattr(field_file, "name", None):
+        return None
+
+    try:
+        direct_url = field_file.storage.url(field_file.name)
+    except Exception:
+        return None
+
+    if not direct_url:
+        return None
+
+    parsed = urlparse(direct_url)
+    if not parsed.scheme or not parsed.netloc:
+        return None
+
+    query = parse_qs(parsed.query)
+    query_keys = {key.lower() for key in query.keys()}
+    has_short_lived_signature = (
+        "x-amz-signature" in query_keys
+        or "x-amz-expires" in query_keys
+        or "signature" in query_keys
+        or "expires" in query_keys
+    )
+    if not has_short_lived_signature:
+        return None
+
+    return HttpResponseRedirect(direct_url)
 
 
 def _is_tutor(user):
@@ -589,6 +621,10 @@ class ExerciseViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
+        signed_redirect = _build_signed_download_redirect(exercise.attachment)
+        if signed_redirect:
+            return signed_redirect
+
         try:
             file_handle = exercise.attachment.open("rb")
         except Exception:
@@ -966,6 +1002,10 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
                     {"detail": "Archivo no disponible para tu tenant activo."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
+
+        signed_redirect = _build_signed_download_redirect(result.submission_file)
+        if signed_redirect:
+            return signed_redirect
 
         try:
             file_handle = result.submission_file.open("rb")
