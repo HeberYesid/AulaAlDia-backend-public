@@ -55,6 +55,9 @@ def noop_reverse(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    atomic = False  # Required: mixing AlterUniqueTogether, RunPython, and AddIndex in one migration
+    # causes PostgreSQL "pending trigger events" errors when run in a single transaction.
+
     dependencies = [
         ("accounts", "0011_user_active_tenant_tenantaccessaudit"),
         ("courses", "0016_alter_enrollment_unique_together_and_more"),
