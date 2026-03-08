@@ -1,5 +1,6 @@
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.core.validators import RegexValidator
 from django.utils import timezone
 from datetime import timedelta
 import secrets
@@ -132,9 +133,42 @@ class Tenant(models.Model):
         SCHOOL = "SCHOOL", "School"
         ENTERPRISE = "ENTERPRISE", "Enterprise"
 
+    HEX_COLOR_VALIDATOR = RegexValidator(
+        regex=r"^#[0-9A-Fa-f]{6}$",
+        message="Usa un color HEX válido en formato #RRGGBB.",
+    )
+
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     name = models.CharField(max_length=180)
+    display_name = models.CharField(
+        max_length=180,
+        blank=True,
+        default="",
+        help_text="Nombre de marca visible en la interfaz.",
+    )
     slug = models.SlugField(max_length=120, unique=True)
+    sidebar_logo_url = models.URLField(
+        blank=True,
+        default="",
+        help_text="Logo principal mostrado en sidebar y navegación pública.",
+    )
+    favicon_url = models.URLField(
+        blank=True,
+        default="",
+        help_text="Favicon pequeño para pestañas del navegador.",
+    )
+    primary_color = models.CharField(
+        max_length=7,
+        default="#3b82f6",
+        validators=[HEX_COLOR_VALIDATOR],
+        help_text="Color primario de marca en formato HEX (#RRGGBB).",
+    )
+    accent_color = models.CharField(
+        max_length=7,
+        default="#8b5cf6",
+        validators=[HEX_COLOR_VALIDATOR],
+        help_text="Color acento de marca en formato HEX (#RRGGBB).",
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -187,6 +221,11 @@ class Tenant(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def effective_display_name(self) -> str:
+        value = (self.display_name or "").strip()
+        return value or self.name
 
     @classmethod
     def plan_quota_defaults(cls, plan: str) -> dict[str, int | None]:

@@ -48,6 +48,7 @@ from .serializers import (
     TenantTokenRefreshSerializer,
     SupportAccessSessionSerializer,
     TenantCommercialConfigSerializer,
+    UpdateTenantBrandingSerializer,
     UpdateTenantCommercialSerializer,
     TenantCommercialAuditSerializer,
 )
@@ -118,6 +119,31 @@ def _tenant_commercial_snapshot(tenant: Tenant) -> dict:
         "max_teachers": tenant.max_teachers,
         "max_members": tenant.max_members,
     }
+
+
+def _tenant_branding_snapshot(tenant: Tenant) -> dict:
+    return {
+        "display_name": tenant.display_name,
+        "sidebar_logo_url": tenant.sidebar_logo_url,
+        "favicon_url": tenant.favicon_url,
+        "primary_color": tenant.primary_color,
+        "accent_color": tenant.accent_color,
+    }
+
+
+def _can_manage_tenant_branding(user, tenant: Tenant) -> bool:
+    if not user or not user.is_authenticated:
+        return False
+
+    if user.is_global_admin and user.has_active_support_access():
+        return True
+
+    return Membership.objects.filter(
+        user=user,
+        tenant=tenant,
+        is_active=True,
+        role__in=[Membership.Roles.OWNER, Membership.Roles.ADMIN],
+    ).exists()
 
 
 @method_decorator(ratelimit_auth, name="post")
@@ -1316,6 +1342,125 @@ class TenantCommercialAuditListView(APIView):
                     page_queryset, many=True
                 ).data,
             }
+        )
+
+
+@method_decorator(
+    apply_ratelimit(key="user_or_ip", rate="20/m", method="PATCH", block=True),
+    name="patch",
+)
+class TenantBrandingConfigView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        summary="Get tenant branding config",
+        parameters=[
+            OpenApiParameter(
+                name="tenant_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.PATH,
+                required=True,
+            )
+        ],
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def get(self, request, tenant_id):
+        tenant = Tenant.objects.filter(public_id=tenant_id).first()
+        if not tenant:
+            return Response(
+                {"detail": "Tenant no encontrado."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if not _can_manage_tenant_branding(request.user, tenant):
+            return Response(
+                {"detail": "No tienes permisos para ver el branding de este tenant."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        return Response(
+            {
+                "tenant_id": str(tenant.public_id),
+                "tenant_name": tenant.name,
+                "branding": _tenant_branding_snapshot(tenant),
+            }
+        )
+
+    @extend_schema(
+        summary="Update tenant branding config",
+        parameters=[
+            OpenApiParameter(
+                name="tenant_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.PATH,
+                required=True,
+            )
+        ],
+        request=UpdateTenantBrandingSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def patch(self, request, tenant_id):
+        tenant = Tenant.objects.filter(public_id=tenant_id).first()
+        if not tenant:
+            return Response(
+                {"detail": "Tenant no encontrado."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if not _can_manage_tenant_branding(request.user, tenant):
+            return Response(
+                {
+                    "detail": "No tienes permisos para actualizar el branding de este tenant."
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = UpdateTenantBrandingSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        validated = serializer.validated_data
+
+        previous_data = _tenant_branding_snapshot(tenant)
+        for field in [
+            "display_name",
+            "sidebar_logo_url",
+            "favicon_url",
+            "primary_color",
+            "accent_color",
+        ]:
+            if field in validated:
+                setattr(tenant, field, validated[field])
+
+        tenant.save(
+            update_fields=[
+                "display_name",
+                "sidebar_logo_url",
+                "favicon_url",
+                "primary_color",
+                "accent_color",
+                "updated_at",
+            ]
+        )
+
+        new_data = _tenant_branding_snapshot(tenant)
+        audit_logger.info(
+            "tenant_branding_updated",
+            extra={
+                "event": "tenant_branding_updated",
+                "actor_user_id": request.user.id,
+                "tenant_id": str(tenant.public_id),
+                "previous_data": previous_data,
+                "new_data": new_data,
+                "ip": _request_ip_address(request),
+            },
+        )
+
+        return Response(
+            {
+                "message": "Branding actualizado correctamente.",
+                "tenant_id": str(tenant.public_id),
+                "branding": new_data,
+            },
+            status=status.HTTP_200_OK,
         )
 
 

@@ -600,9 +600,24 @@ class CreateTenantSerializer(serializers.Serializer):
 class TenantMembershipSerializer(serializers.ModelSerializer):
     tenant_id = serializers.UUIDField(source="tenant.public_id", read_only=True)
     tenant_name = serializers.CharField(source="tenant.name", read_only=True)
+    tenant_display_name = serializers.CharField(
+        source="tenant.effective_display_name", read_only=True
+    )
     tenant_slug = serializers.CharField(source="tenant.slug", read_only=True)
     tenant_status = serializers.CharField(source="tenant.status", read_only=True)
     tenant_plan = serializers.CharField(source="tenant.plan", read_only=True)
+    tenant_sidebar_logo_url = serializers.CharField(
+        source="tenant.sidebar_logo_url", read_only=True
+    )
+    tenant_favicon_url = serializers.CharField(
+        source="tenant.favicon_url", read_only=True
+    )
+    tenant_primary_color = serializers.CharField(
+        source="tenant.primary_color", read_only=True
+    )
+    tenant_accent_color = serializers.CharField(
+        source="tenant.accent_color", read_only=True
+    )
     max_subjects = serializers.IntegerField(
         source="tenant.max_subjects", read_only=True
     )
@@ -619,9 +634,14 @@ class TenantMembershipSerializer(serializers.ModelSerializer):
         fields = [
             "tenant_id",
             "tenant_name",
+            "tenant_display_name",
             "tenant_slug",
             "tenant_status",
             "tenant_plan",
+            "tenant_sidebar_logo_url",
+            "tenant_favicon_url",
+            "tenant_primary_color",
+            "tenant_accent_color",
             "max_subjects",
             "max_students",
             "max_teachers",
@@ -639,7 +659,12 @@ class TenantCommercialConfigSerializer(serializers.ModelSerializer):
         fields = [
             "tenant_id",
             "name",
+            "display_name",
             "slug",
+            "sidebar_logo_url",
+            "favicon_url",
+            "primary_color",
+            "accent_color",
             "status",
             "plan",
             "max_subjects",
@@ -647,6 +672,36 @@ class TenantCommercialConfigSerializer(serializers.ModelSerializer):
             "max_teachers",
             "max_members",
         ]
+
+
+class UpdateTenantBrandingSerializer(serializers.Serializer):
+    display_name = serializers.CharField(
+        max_length=180, required=False, allow_blank=True
+    )
+    sidebar_logo_url = serializers.URLField(required=False, allow_blank=True)
+    favicon_url = serializers.URLField(required=False, allow_blank=True)
+    primary_color = serializers.RegexField(
+        regex=r"^#[0-9A-Fa-f]{6}$",
+        required=False,
+        error_messages={"invalid": "Usa un color HEX válido en formato #RRGGBB."},
+    )
+    accent_color = serializers.RegexField(
+        regex=r"^#[0-9A-Fa-f]{6}$",
+        required=False,
+        error_messages={"invalid": "Usa un color HEX válido en formato #RRGGBB."},
+    )
+
+    def validate_display_name(self, value):
+        return value.strip()
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError(
+                {
+                    "detail": "Debes enviar al menos un campo de branding para actualizar."
+                }
+            )
+        return attrs
 
 
 class UpdateTenantCommercialSerializer(serializers.Serializer):
