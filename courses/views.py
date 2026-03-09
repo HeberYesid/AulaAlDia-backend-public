@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlparse
 from django.http import HttpResponse, FileResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 
 from rest_framework import viewsets, permissions, status, decorators, parsers, views
 from rest_framework.response import Response
@@ -26,6 +27,9 @@ from .models import (
     AcademicPeriod,
     Bulletin,
     BulletinEntry,
+    GradingScale,
+    get_academic_settings_for_tenant,
+    validate_grade_value_for_tenant,
 )
 from notifications.models import Notification
 from .serializers import (
@@ -39,8 +43,10 @@ from .serializers import (
     ObservationSerializer,
     AbsenceSerializer,
     AcademicPeriodSerializer,
+    AcademicSettingsDetailSerializer,
     BulletinSerializer,
     BulletinListSerializer,
+    GradingScaleSerializer,
 )
 from .permissions import (
     IsOwnerTeacherOrAdmin,
@@ -118,6 +124,18 @@ def _tenant_scope_or_none(queryset, tenant_lookup, request):
     if _is_global_support_user(request.user):
         return queryset
     return queryset.filter(**{f"{tenant_lookup}__isnull": True})
+
+
+def _ensure_grade_period_is_editable(period: AcademicPeriod | None):
+    if period and period.is_grade_locked():
+        raise serializers.ValidationError(
+            {
+                "detail": (
+                    "Este periodo ya no permite edición de notas porque está cerrado "
+                    "o superó la fecha límite configurada."
+                )
+            }
+        )
 
 
 class SubjectViewSet(viewsets.ModelViewSet):
@@ -230,11 +248,30 @@ class SubjectViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if parsed_grade < 1.0 or parsed_grade > 5.0:
+            active_tenant = _active_tenant_for_request(request)
+            try:
+                validate_grade_value_for_tenant(parsed_grade, active_tenant)
+            except Exception as exc:
                 return Response(
-                    {"detail": "manual_final_grade debe estar entre 1.0 y 5.0."},
+                    {"detail": str(exc)},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+
+            academic_period_id = request.data.get("academic_period_id")
+            if academic_period_id:
+                period = get_object_or_404(
+                    _tenant_scope_or_none(
+                        AcademicPeriod.objects.all(), "tenant", request
+                    ),
+                    id=academic_period_id,
+                )
+                if period.is_grade_locked():
+                    return Response(
+                        {
+                            "detail": "El periodo académico seleccionado tiene bloqueo de notas."
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
 
             enrollment = get_object_or_404(subject.enrollments, id=enrollment_id)
             if (
@@ -309,6 +346,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
     def dashboard(self, request, pk=None):
         subject = self.get_object()
         exercises_count = subject.exercises.count()
+        settings = get_academic_settings_for_tenant(subject.tenant)
         enrollments = subject.enrollments.select_related("student").all()
         if _is_tutor(request.user):
             enrollments = enrollments.filter(student__tutor=request.user)
@@ -329,6 +367,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
                     "submitted_count": s["submitted_count"],
                     "average_score": s["average_score"],
                     "grade": s["grade"],
+                    "grade_label": s.get("grade_label"),
                     "has_manual_grade": s["has_manual_grade"],
                 }
             )
@@ -354,6 +393,37 @@ class SubjectViewSet(viewsets.ModelViewSet):
                 "subject_code": subject.code,
                 "subject_name": subject.name,
                 "total_exercises": exercises_count,
+                "academic_settings": (
+                    {
+                        "period_scheme": settings.period_scheme,
+                        "min_grade": str(settings.min_grade),
+                        "max_grade": str(settings.max_grade),
+                        "passing_grade": str(settings.passing_grade),
+                        "lock_grades_after_deadline": settings.lock_grades_after_deadline,
+                        "active_grading_scale": (
+                            {
+                                "id": settings.active_grading_scale.id,
+                                "name": settings.active_grading_scale.name,
+                                "ranges": [
+                                    {
+                                        "id": item.id,
+                                        "label": item.label,
+                                        "min_value": str(item.min_value),
+                                        "max_value": str(item.max_value),
+                                        "order": item.order,
+                                    }
+                                    for item in settings.active_grading_scale.ranges.all().order_by(
+                                        "order", "min_value"
+                                    )
+                                ],
+                            }
+                            if settings.active_grading_scale_id
+                            else None
+                        ),
+                    }
+                    if settings
+                    else None
+                ),
                 "enrollments": items,
                 "aggregates": aggregates,
             }
@@ -766,13 +836,18 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
             parsed_score = float(result_score)
         except (TypeError, ValueError):
             return Response(
-                {"detail": "La nota debe ser un número entre 1.0 y 5.0."},
+                {
+                    "detail": "La nota debe ser un número válido dentro de la escala activa."
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if parsed_score < 1.0 or parsed_score > 5.0:
+        active_tenant = _active_tenant_for_request(request)
+        try:
+            validate_grade_value_for_tenant(parsed_score, active_tenant)
+        except Exception as exc:
             return Response(
-                {"detail": "La nota debe estar entre 1.0 y 5.0."},
+                {"detail": str(exc)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -825,6 +900,11 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        try:
+            _ensure_grade_period_is_editable(exercise.academic_period)
+        except serializers.ValidationError as exc:
+            return Response(exc.detail, status=status.HTTP_400_BAD_REQUEST)
+
         # Create the result
         result = StudentExerciseResult.objects.create(
             tenant=enrollment.tenant,
@@ -865,6 +945,11 @@ class StudentExerciseResultViewSet(viewsets.ModelViewSet):
                     },
                     status=status.HTTP_403_FORBIDDEN,
                 )
+
+        try:
+            _ensure_grade_period_is_editable(instance.exercise.academic_period)
+        except serializers.ValidationError as exc:
+            return Response(exc.detail, status=status.HTTP_400_BAD_REQUEST)
 
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
@@ -1643,13 +1728,17 @@ class AcademicPeriodViewSet(viewsets.ModelViewSet):
         return super().get_permissions()
 
     def get_queryset(self):
-        qs = AcademicPeriod.objects.all()
+        qs = _tenant_scope_or_none(AcademicPeriod.objects.all(), "tenant", self.request)
         is_closed = self.request.query_params.get("is_closed")
         if is_closed is not None:
             qs = qs.filter(is_closed=is_closed.lower() == "true")
         year = self.request.query_params.get("year")
         if year is not None:
             qs = qs.filter(year=year)
+        active_only = self.request.query_params.get("active")
+        if active_only is not None and active_only.lower() == "true":
+            today = timezone.localdate()
+            qs = qs.filter(start_date__lte=today, end_date__gte=today)
         return qs
 
     @decorators.action(detail=True, methods=["post"], url_path="close")
@@ -1761,6 +1850,59 @@ class AcademicPeriodViewSet(viewsets.ModelViewSet):
                 "bulletins_created": bulletins_created,
             },
             status=status.HTTP_200_OK,
+        )
+
+
+class AcademicSettingsView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get(self, request):
+        tenant = _active_tenant_for_request(request)
+        if tenant is None:
+            return Response(
+                {
+                    "detail": "No hay un tenant activo para cargar configuración académica."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        settings = get_academic_settings_for_tenant(tenant)
+        serializer = AcademicSettingsDetailSerializer(
+            settings, context={"request": request}
+        )
+        return Response(serializer.data)
+
+    def patch(self, request):
+        tenant = _active_tenant_for_request(request)
+        if tenant is None:
+            return Response(
+                {
+                    "detail": "No hay un tenant activo para actualizar configuración académica."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        settings = get_academic_settings_for_tenant(tenant)
+        serializer = AcademicSettingsDetailSerializer(
+            settings,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class GradingScaleViewSet(viewsets.ModelViewSet):
+    serializer_class = GradingScaleSerializer
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get_queryset(self):
+        return _tenant_scope_or_none(
+            GradingScale.objects.prefetch_related("ranges"),
+            "tenant",
+            self.request,
         )
 
 

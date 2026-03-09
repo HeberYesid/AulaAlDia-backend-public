@@ -14,6 +14,10 @@ from .models import (
     AcademicPeriod,
     Bulletin,
     BulletinEntry,
+    AcademicSettings,
+    GradingScale,
+    GradingScaleRange,
+    validate_grade_value_for_tenant,
 )
 from notifications.models import Notification
 from .validators import validate_file_content
@@ -108,6 +112,10 @@ class EnrollmentSerializer(serializers.ModelSerializer):
 
         # Store subject in attrs for create method
         attrs["subject"] = subject
+
+        manual_grade = attrs.get("manual_final_grade")
+        if manual_grade is not None:
+            validate_grade_value_for_tenant(manual_grade, subject.tenant)
         return attrs
 
     def create(self, validated_data):
@@ -205,6 +213,37 @@ class ExerciseSerializer(serializers.ModelSerializer):
         if request:
             return request.build_absolute_uri(relative_url)
         return relative_url
+
+    def validate(self, attrs):
+        subject = attrs.get("subject", getattr(self.instance, "subject", None))
+        academic_period = attrs.get(
+            "academic_period", getattr(self.instance, "academic_period", None)
+        )
+
+        if academic_period is None:
+            return attrs
+
+        subject_tenant_id = getattr(subject, "tenant_id", None)
+        period_tenant_id = getattr(academic_period, "tenant_id", None)
+        if subject is not None and subject_tenant_id != period_tenant_id:
+            raise serializers.ValidationError(
+                {
+                    "academic_period": (
+                        "El periodo académico debe pertenecer a la misma institución de la materia."
+                    )
+                }
+            )
+
+        if academic_period.is_grade_locked():
+            raise serializers.ValidationError(
+                {
+                    "academic_period": (
+                        "No puedes asociar ejercicios a un periodo académico bloqueado."
+                    )
+                }
+            )
+
+        return attrs
 
     def create(self, validated_data):
         request = self.context.get("request")
@@ -310,6 +349,16 @@ class StudentExerciseResultSerializer(serializers.ModelSerializer):
             validate_file_content(value, allowed_types=allowed)
         return value
 
+    def validate(self, attrs):
+        score = attrs.get("score")
+        enrollment = attrs.get("enrollment") or getattr(
+            self.instance, "enrollment", None
+        )
+        tenant = getattr(enrollment, "tenant", None)
+        if score is not None:
+            validate_grade_value_for_tenant(score, tenant)
+        return attrs
+
 
 class CSVUploadSerializer(serializers.Serializer):
     file = serializers.FileField()
@@ -327,6 +376,7 @@ class EnrollmentStatsSerializer(serializers.Serializer):
     submitted_count = serializers.IntegerField()
     average_score = serializers.FloatField()
     grade = serializers.FloatField()
+    grade_label = serializers.CharField(allow_null=True, required=False)
     has_manual_grade = serializers.BooleanField()
 
 
@@ -620,29 +670,192 @@ class AbsenceSerializer(serializers.ModelSerializer):
 
 class AcademicPeriodSerializer(serializers.ModelSerializer):
     label = serializers.SerializerMethodField()
+    is_grade_locked = serializers.SerializerMethodField()
 
     class Meta:
         model = AcademicPeriod
         fields = [
             "id",
+            "tenant",
             "year",
             "period_number",
+            "sequence",
+            "name",
+            "start_date",
+            "end_date",
+            "grading_deadline",
+            "lock_after_deadline",
             "is_closed",
             "closed_at",
             "created_by",
             "created_at",
             "label",
+            "is_grade_locked",
         ]
-        read_only_fields = ["is_closed", "closed_at", "created_by", "created_at"]
+        read_only_fields = [
+            "tenant",
+            "is_closed",
+            "closed_at",
+            "created_by",
+            "created_at",
+            "is_grade_locked",
+        ]
 
     def get_label(self, obj):
         return str(obj)
+
+    def get_is_grade_locked(self, obj):
+        return obj.is_grade_locked()
+
+    def validate(self, attrs):
+        year = attrs.get("year", getattr(self.instance, "year", None))
+        sequence = attrs.get("sequence", attrs.get("period_number"))
+        if sequence is None:
+            sequence = getattr(self.instance, "sequence", None)
+        if year is None or sequence is None:
+            return attrs
+
+        request = self.context.get("request")
+        tenant = None
+        if request and request.user:
+            tenant = resolve_active_tenant(request, request.user)
+        elif self.instance is not None:
+            tenant = self.instance.tenant
+
+        conflict_qs = AcademicPeriod.objects.filter(
+            tenant=tenant,
+            year=year,
+            sequence=sequence,
+        )
+        if self.instance is not None:
+            conflict_qs = conflict_qs.exclude(pk=self.instance.pk)
+        if conflict_qs.exists():
+            raise serializers.ValidationError(
+                {
+                    "sequence": "Ya existe un periodo con ese orden para el año seleccionado."
+                }
+            )
+        return attrs
 
     def create(self, validated_data):
         request = self.context.get("request")
         if request and request.user:
             validated_data["created_by"] = request.user
+            validated_data["tenant"] = resolve_active_tenant(request, request.user)
+        validated_data.setdefault("sequence", validated_data.get("period_number", 1))
         return super().create(validated_data)
+
+
+class GradingScaleRangeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = GradingScaleRange
+        fields = ["id", "label", "min_value", "max_value", "order"]
+
+
+class GradingScaleSerializer(serializers.ModelSerializer):
+    ranges = GradingScaleRangeSerializer(many=True)
+
+    class Meta:
+        model = GradingScale
+        fields = [
+            "id",
+            "name",
+            "description",
+            "is_active",
+            "ranges",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def validate(self, attrs):
+        ranges = attrs.get("ranges")
+        if ranges is None and self.instance is None:
+            raise serializers.ValidationError(
+                {"ranges": "Debes definir al menos un rango cualitativo."}
+            )
+        return attrs
+
+    def _sync_ranges(self, scale, ranges_data):
+        scale.ranges.all().delete()
+        for index, range_data in enumerate(ranges_data, start=1):
+            payload = dict(range_data)
+            payload["order"] = payload.get("order") or index
+            GradingScaleRange.objects.create(
+                scale=scale,
+                **payload,
+            )
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+        tenant = resolve_active_tenant(request, request.user)
+        ranges_data = validated_data.pop("ranges", [])
+        scale = GradingScale.objects.create(tenant=tenant, **validated_data)
+        self._sync_ranges(scale, ranges_data)
+        return scale
+
+    def update(self, instance, validated_data):
+        ranges_data = validated_data.pop("ranges", None)
+        scale = super().update(instance, validated_data)
+        if ranges_data is not None:
+            self._sync_ranges(scale, ranges_data)
+        return scale
+
+
+class AcademicSettingsSerializer(serializers.ModelSerializer):
+    active_grading_scale = serializers.PrimaryKeyRelatedField(
+        queryset=GradingScale.objects.all(),
+        allow_null=True,
+        required=False,
+    )
+    available_grading_scales = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AcademicSettings
+        fields = [
+            "id",
+            "period_scheme",
+            "min_grade",
+            "max_grade",
+            "passing_grade",
+            "lock_grades_after_deadline",
+            "active_grading_scale",
+            "available_grading_scales",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def get_available_grading_scales(self, obj):
+        scales = obj.tenant.grading_scales.prefetch_related("ranges").all()
+        return GradingScaleSerializer(scales, many=True).data
+
+    def validate_active_grading_scale(self, value):
+        request = self.context.get("request")
+        if value is None or not request or not request.user:
+            return value
+        tenant = resolve_active_tenant(request, request.user)
+        if value.tenant_id != getattr(tenant, "id", None):
+            raise serializers.ValidationError(
+                "La escala activa debe pertenecer al tenant actual."
+            )
+        return value
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+        tenant = resolve_active_tenant(request, request.user)
+        return AcademicSettings.objects.create(tenant=tenant, **validated_data)
+
+
+class AcademicSettingsDetailSerializer(AcademicSettingsSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["active_grading_scale_detail"] = (
+            GradingScaleSerializer(instance.active_grading_scale).data
+            if instance.active_grading_scale_id
+            else None
+        )
+        return data
 
 
 class BulletinEntrySerializer(serializers.ModelSerializer):

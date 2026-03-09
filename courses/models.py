@@ -2,6 +2,7 @@ from __future__ import annotations
 from decimal import Decimal
 from django.db import models
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils import timezone
@@ -9,6 +10,10 @@ import os
 import uuid
 
 User = get_user_model()
+
+DEFAULT_MIN_GRADE = Decimal("1.00")
+DEFAULT_MAX_GRADE = Decimal("5.00")
+DEFAULT_PASSING_GRADE = Decimal("3.00")
 
 
 def _tenant_scoped_path(base_folder: str, tenant_public_id: str, filename: str) -> str:
@@ -59,6 +64,36 @@ def submission_upload_path(instance, filename):
     return _tenant_scoped_path("submissions", tenant_public_id, filename)
 
 
+def get_academic_settings_for_tenant(tenant):
+    if tenant is None:
+        return None
+    settings, _ = AcademicSettings.objects.get_or_create(tenant=tenant)
+    return settings
+
+
+def get_grade_bounds_for_tenant(tenant) -> tuple[Decimal, Decimal]:
+    settings = get_academic_settings_for_tenant(tenant)
+    if not settings:
+        return DEFAULT_MIN_GRADE, DEFAULT_MAX_GRADE
+    return settings.min_grade, settings.max_grade
+
+
+def validate_grade_value_for_tenant(value, tenant):
+    if value is None or value == "":
+        return
+
+    min_grade, max_grade = get_grade_bounds_for_tenant(tenant)
+    try:
+        grade = Decimal(str(value))
+    except Exception as exc:
+        raise ValidationError("La nota debe ser numérica.") from exc
+
+    if grade < min_grade or grade > max_grade:
+        raise ValidationError(
+            f"La nota debe estar entre {min_grade:.2f} y {max_grade:.2f}."
+        )
+
+
 class AcademicPeriod(models.Model):
     """
     Represents an academic period within a year (e.g. Year=2026, Period=1).
@@ -66,16 +101,46 @@ class AcademicPeriod(models.Model):
     Only admins can create and close periods.
     """
 
-    PERIOD_CHOICES = [
-        (1, "Periodo 1"),
-        (2, "Periodo 2"),
-        (3, "Periodo 3"),
-        (4, "Periodo 4"),
-    ]
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="academic_periods",
+    )
 
     year = models.PositiveIntegerField(help_text="Año académico")
     period_number = models.PositiveSmallIntegerField(
-        choices=PERIOD_CHOICES, help_text="Número de periodo (1-4)"
+        help_text="Número de periodo legado o secuencia visible del periodo"
+    )
+    sequence = models.PositiveSmallIntegerField(
+        default=1,
+        help_text="Orden secuencial dentro del año académico",
+    )
+    name = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        help_text="Nombre configurable del periodo. Ej: Trimestre 1, Ciclo A",
+    )
+    start_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Fecha de inicio del periodo",
+    )
+    end_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Fecha de fin del periodo",
+    )
+    grading_deadline = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Fecha límite para edición de notas antes de bloqueo automático",
+    )
+    lock_after_deadline = models.BooleanField(
+        default=True,
+        help_text="Bloquear edición de notas al superar la fecha límite",
     )
     is_closed = models.BooleanField(
         default=False,
@@ -94,14 +159,259 @@ class AcademicPeriod(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ("year", "period_number")
-        ordering = ["-year", "-period_number"]
+        ordering = ["-year", "sequence", "period_number"]
         verbose_name = "Período Académico"
         verbose_name_plural = "Períodos Académicos"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "year", "sequence"],
+                name="courses_period_unique_tenant_year_sequence",
+            ),
+            models.UniqueConstraint(
+                fields=["year", "sequence"],
+                condition=models.Q(tenant__isnull=True),
+                name="courses_period_unique_year_sequence_when_tenant_null",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "year", "sequence"]),
+            models.Index(fields=["tenant", "is_closed", "grading_deadline"]),
+        ]
+
+    def clean(self):
+        if self.start_date and self.end_date and self.start_date > self.end_date:
+            raise ValidationError(
+                {"end_date": "La fecha fin debe ser posterior a la fecha inicio."}
+            )
+        if self.sequence <= 0:
+            raise ValidationError({"sequence": "La secuencia debe ser mayor a cero."})
 
     def __str__(self) -> str:
         status = " (Cerrado)" if self.is_closed else ""
-        return f"{self.year} - Periodo {self.period_number}{status}"
+        return f"{self.year} - {self.effective_name}{status}"
+
+    @property
+    def effective_name(self) -> str:
+        value = (self.name or "").strip()
+        if value:
+            return value
+        return f"Periodo {self.sequence or self.period_number}"
+
+    def save(self, *args, **kwargs):
+        if not self.sequence and self.period_number:
+            self.sequence = self.period_number
+        if not self.period_number and self.sequence:
+            self.period_number = self.sequence
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def is_grade_locked(self) -> bool:
+        if self.is_closed:
+            return True
+        if self.lock_after_deadline and self.grading_deadline:
+            return timezone.now() >= self.grading_deadline
+        return False
+
+    def contains_date(self, value) -> bool:
+        if value is None:
+            return False
+        if self.start_date and value < self.start_date:
+            return False
+        if self.end_date and value > self.end_date:
+            return False
+        return True
+
+
+class GradingScale(models.Model):
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="grading_scales",
+    )
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default="")
+    is_active = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "Escala de Valoración"
+        verbose_name_plural = "Escalas de Valoración"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "name"],
+                name="courses_scale_unique_tenant_name",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.is_active:
+            self.tenant.grading_scales.exclude(pk=self.pk).update(is_active=False)
+            settings = get_academic_settings_for_tenant(self.tenant)
+            if settings and settings.active_grading_scale_id != self.pk:
+                settings.active_grading_scale = self
+                settings.save(update_fields=["active_grading_scale", "updated_at"])
+
+    def label_for_score(self, score):
+        if score is None:
+            return None
+        try:
+            numeric_score = Decimal(str(score))
+        except Exception:
+            return None
+        range_match = (
+            self.ranges.filter(
+                min_value__lte=numeric_score,
+                max_value__gte=numeric_score,
+            )
+            .order_by("order", "min_value")
+            .first()
+        )
+        if range_match:
+            return range_match.label
+        return None
+
+
+class GradingScaleRange(models.Model):
+    scale = models.ForeignKey(
+        GradingScale,
+        on_delete=models.CASCADE,
+        related_name="ranges",
+    )
+    label = models.CharField(max_length=80)
+    min_value = models.DecimalField(
+        max_digits=4,
+        decimal_places=2,
+        validators=[
+            MinValueValidator(Decimal("0.00")),
+            MaxValueValidator(Decimal("5.00")),
+        ],
+    )
+    max_value = models.DecimalField(
+        max_digits=4,
+        decimal_places=2,
+        validators=[
+            MinValueValidator(Decimal("0.00")),
+            MaxValueValidator(Decimal("5.00")),
+        ],
+    )
+    order = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        ordering = ["order", "min_value"]
+        verbose_name = "Rango de Escala"
+        verbose_name_plural = "Rangos de Escala"
+
+    def clean(self):
+        if self.min_value > self.max_value:
+            raise ValidationError(
+                {"max_value": "El valor máximo debe ser mayor o igual al mínimo."}
+            )
+
+    def __str__(self) -> str:
+        return f"{self.label}: {self.min_value}-{self.max_value}"
+
+
+class AcademicSettings(models.Model):
+    class PeriodScheme(models.TextChoices):
+        TRIMESTER = "TRIMESTER", "Trimestral"
+        SEMESTER = "SEMESTER", "Semestral"
+        CYCLES = "CYCLES", "Por ciclos"
+
+    tenant = models.OneToOneField(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="academic_settings",
+    )
+    period_scheme = models.CharField(
+        max_length=20,
+        choices=PeriodScheme.choices,
+        default=PeriodScheme.TRIMESTER,
+    )
+    min_grade = models.DecimalField(
+        max_digits=4,
+        decimal_places=2,
+        default=DEFAULT_MIN_GRADE,
+        validators=[
+            MinValueValidator(Decimal("0.00")),
+            MaxValueValidator(Decimal("5.00")),
+        ],
+    )
+    max_grade = models.DecimalField(
+        max_digits=4,
+        decimal_places=2,
+        default=DEFAULT_MAX_GRADE,
+        validators=[
+            MinValueValidator(Decimal("0.00")),
+            MaxValueValidator(Decimal("5.00")),
+        ],
+    )
+    passing_grade = models.DecimalField(
+        max_digits=4,
+        decimal_places=2,
+        default=DEFAULT_PASSING_GRADE,
+        validators=[
+            MinValueValidator(Decimal("0.00")),
+            MaxValueValidator(Decimal("5.00")),
+        ],
+    )
+    lock_grades_after_deadline = models.BooleanField(default=True)
+    active_grading_scale = models.ForeignKey(
+        GradingScale,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="active_in_settings",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["tenant__name"]
+        verbose_name = "Configuración Académica"
+        verbose_name_plural = "Configuraciones Académicas"
+
+    def clean(self):
+        if self.min_grade >= self.max_grade:
+            raise ValidationError(
+                {"max_grade": "La nota máxima debe ser mayor que la mínima."}
+            )
+        if not (self.min_grade <= self.passing_grade <= self.max_grade):
+            raise ValidationError(
+                {
+                    "passing_grade": (
+                        "La nota de aprobación debe estar entre la nota mínima y la máxima."
+                    )
+                }
+            )
+        if (
+            self.active_grading_scale_id
+            and self.active_grading_scale.tenant_id != self.tenant_id
+        ):
+            raise ValidationError(
+                {
+                    "active_grading_scale": (
+                        "La escala activa debe pertenecer al mismo tenant."
+                    )
+                }
+            )
+
+    def __str__(self) -> str:
+        return f"Configuración académica de {self.tenant.name}"
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def resolve_grade_label(self, score):
+        if self.active_grading_scale_id:
+            return self.active_grading_scale.label_for_score(score)
+        return None
 
 
 class Subject(models.Model):
@@ -152,10 +462,10 @@ class Enrollment(models.Model):
         null=True,
         blank=True,
         validators=[
-            MinValueValidator(Decimal("1.00")),
+            MinValueValidator(Decimal("0.00")),
             MaxValueValidator(Decimal("5.00")),
         ],
-        help_text="Nota final manual definida por el profesor (1.00 - 5.00)",
+        help_text="Nota final manual definida por el profesor (0.00 - 5.00)",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -220,16 +530,28 @@ class Enrollment(models.Model):
         # Absence stats
         absence_qs = self.absences.all()
         if academic_period is not None:
-            absence_qs = absence_qs.filter(
-                date__gte=academic_period.created_at.date(),
-            )
-            if academic_period.closed_at:
+            if academic_period.start_date:
+                absence_qs = absence_qs.filter(date__gte=academic_period.start_date)
+            if academic_period.end_date:
+                absence_qs = absence_qs.filter(date__lte=academic_period.end_date)
+            elif academic_period.closed_at:
                 absence_qs = absence_qs.filter(
-                    date__lte=academic_period.closed_at.date(),
+                    date__lte=academic_period.closed_at.date()
                 )
         total_absences = absence_qs.count()
         justified_absences = absence_qs.filter(justified=True).count()
         unjustified_absences = total_absences - justified_absences
+
+        tenant = self.tenant or self.subject.tenant
+        settings = get_academic_settings_for_tenant(tenant)
+        scale_label = None
+        if settings:
+            label_score = (
+                self.manual_final_grade
+                if self.manual_final_grade is not None
+                else (Decimal(str(average_score)) if total > 0 else None)
+            )
+            scale_label = settings.resolve_grade_label(label_score)
 
         return {
             "total_exercises": total,
@@ -237,6 +559,7 @@ class Enrollment(models.Model):
             "submitted_count": submitted,
             "average_score": average_score,
             "grade": grade,
+            "grade_label": scale_label,
             "has_manual_grade": self.manual_final_grade is not None,
             "total_absences": total_absences,
             "justified_absences": justified_absences,
@@ -355,10 +678,10 @@ class StudentExerciseResult(models.Model):
         null=True,
         blank=True,
         validators=[
-            MinValueValidator(Decimal("1.00")),
+            MinValueValidator(Decimal("0.00")),
             MaxValueValidator(Decimal("5.00")),
         ],
-        help_text="Calificación del ejercicio (1.00 - 5.00)",
+        help_text="Calificación del ejercicio (0.00 - 5.00)",
     )
     submission_file = models.FileField(
         upload_to=submission_upload_path,

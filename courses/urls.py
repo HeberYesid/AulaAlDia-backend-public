@@ -13,6 +13,8 @@ from .views import (
     ObservationViewSet,
     AbsenceViewSet,
     AcademicPeriodViewSet,
+    AcademicSettingsView,
+    GradingScaleViewSet,
     MyBulletinsView,
     BulletinDetailView,
 )
@@ -26,9 +28,13 @@ router.register(r"calendar", CalendarViewSet, basename="calendar")
 router.register(r"observations", ObservationViewSet, basename="observation")
 router.register(r"absences", AbsenceViewSet, basename="absence")
 router.register(r"academic-periods", AcademicPeriodViewSet, basename="academic-period")
+router.register(r"grading-scales", GradingScaleViewSet, basename="grading-scale")
 
 urlpatterns = [
     path("", include(router.urls)),
+    path(
+        "academic-settings/", AcademicSettingsView.as_view(), name="academic-settings"
+    ),
     path(
         "enrollments/<int:pk>/results/",
         EnrollmentResultsView.as_view({"get": "list_results"}),

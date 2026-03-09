@@ -5,7 +5,13 @@ from typing import Dict, Any
 from django.contrib.auth import get_user_model
 from rest_framework.exceptions import ValidationError
 
-from .models import Subject, Enrollment, Exercise, StudentExerciseResult
+from .models import (
+    Subject,
+    Enrollment,
+    Exercise,
+    StudentExerciseResult,
+    get_grade_bounds_for_tenant,
+)
 
 User = get_user_model()
 
@@ -74,8 +80,8 @@ def process_enrollments_csv(subject: Subject, file_obj) -> Dict[str, Any]:
     return {"created": created, "existed": existed, "errors": errors}
 
 
-def normalize_result_score(val: str) -> float | None:
-    """Normalize score string to float within 1.0-5.0 range."""
+def normalize_result_score(val: str, subject: Subject) -> float | None:
+    """Normalize score string to float within the tenant grade range."""
     raw = (val or "").strip().replace(",", ".")
     if not raw:
         return None
@@ -83,7 +89,8 @@ def normalize_result_score(val: str) -> float | None:
         score = float(raw)
     except ValueError:
         return None
-    if 1.0 <= score <= 5.0:
+    min_grade, max_grade = get_grade_bounds_for_tenant(subject.tenant)
+    if float(min_grade) <= score <= float(max_grade):
         return round(score, 2)
     return None
 
@@ -115,7 +122,7 @@ def process_results_csv(subject: Subject, file_obj) -> Dict[str, Any]:
     for i, row in enumerate(reader, start=2):
         email = (row.get("student_email") or "").strip().lower()
         ex_name = (row.get("exercise_name") or "").strip()
-        score_val = normalize_result_score(row.get("score"))
+        score_val = normalize_result_score(row.get("score"), subject)
         comment = (row.get("comment") or "").strip()
 
         if not email or not ex_name or score_val is None:
