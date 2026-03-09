@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 from pathlib import Path
 from uuid import UUID
 
@@ -33,6 +34,10 @@ class Command(BaseCommand):
         except json.JSONDecodeError as exc:
             raise CommandError("El archivo de backup no es JSON válido.") from exc
 
+        payload = [
+            entry for entry in payload if entry.get("model") != "accounts.membership"
+        ]
+
         expected_tenant_id = options.get("tenant_id")
         if expected_tenant_id:
             try:
@@ -52,6 +57,15 @@ class Command(BaseCommand):
                     "El backup no contiene el tenant esperado para --tenant-id."
                 )
 
-        call_command("loaddata", str(input_path), verbosity=0)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            suffix=".json",
+            delete=False,
+        ) as temp_fixture:
+            json.dump(payload, temp_fixture)
+            temp_fixture_path = temp_fixture.name
+
+        call_command("loaddata", temp_fixture_path, verbosity=0)
 
         self.stdout.write(self.style.SUCCESS("Restauración de tenant completada."))

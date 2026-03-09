@@ -1,6 +1,7 @@
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 import logging
+from django.db import transaction
 from django.utils.decorators import method_decorator
 from django.utils.text import slugify
 from datetime import timedelta
@@ -26,7 +27,6 @@ from .models import (
     TeacherInvitationCode,
     TutorInvitationCode,
     Tenant,
-    Membership,
     TenantAccessAudit,
     GlobalSupportAccessAudit,
     TenantCommercialAudit,
@@ -53,6 +53,7 @@ from .serializers import (
     TenantCommercialAuditSerializer,
 )
 from .utils import send_verification_code_email
+from .tenant_context import resolve_invitation_tenant
 from .ratelimit import (
     ratelimit_auth,
     ratelimit_strict_auth,
@@ -138,12 +139,10 @@ def _can_manage_tenant_branding(user, tenant: Tenant) -> bool:
     if user.is_global_admin and user.has_active_support_access():
         return True
 
-    return Membership.objects.filter(
-        user=user,
-        tenant=tenant,
-        is_active=True,
-        role__in=[Membership.Roles.OWNER, Membership.Roles.ADMIN],
-    ).exists()
+    if user.tenant_id != tenant.id:
+        return False
+
+    return tenant.owner_id == user.id or user.role == User.Roles.ADMIN
 
 
 @method_decorator(ratelimit_auth, name="post")
@@ -316,19 +315,19 @@ class MyTenantsView(APIView):
         responses={200: OpenApiTypes.OBJECT},
     )
     def get(self, request):
-        memberships = (
-            Membership.objects.filter(user=request.user, is_active=True)
-            .select_related("tenant")
-            .order_by("tenant__name")
-        )
         active_tenant = resolve_active_tenant(request, request.user)
+        tenants = [active_tenant] if active_tenant else []
 
         return Response(
             {
                 "active_tenant_id": str(active_tenant.public_id)
                 if active_tenant
                 else None,
-                "tenants": TenantMembershipSerializer(memberships, many=True).data,
+                "tenants": TenantMembershipSerializer(
+                    tenants,
+                    many=True,
+                    context={"user": request.user},
+                ).data,
             }
         )
 
@@ -346,34 +345,25 @@ class SelectTenantView(APIView):
         serializer.is_valid(raise_exception=True)
         tenant_public_id = serializer.validated_data["tenant_id"]
 
-        membership = (
-            Membership.objects.select_related("tenant")
-            .filter(
-                user=request.user,
-                tenant__public_id=tenant_public_id,
-                is_active=True,
+        tenant = Tenant.objects.filter(public_id=tenant_public_id).first()
+        if not tenant:
+            return Response(
+                {"detail": "Tenant no encontrado."},
+                status=status.HTTP_404_NOT_FOUND,
             )
-            .first()
-        )
 
-        if not membership:
+        using_support_access = False
+        if request.user.tenant_id != tenant.id:
             if (
                 request.user.is_global_admin
                 and request.user.has_active_support_access()
             ):
-                tenant = Tenant.objects.filter(public_id=tenant_public_id).first()
-                if not tenant:
-                    return Response(
-                        {"detail": "Tenant no encontrado."},
-                        status=status.HTTP_404_NOT_FOUND,
-                    )
+                using_support_access = True
             else:
                 return Response(
                     {"detail": "No tienes acceso a ese tenant."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
-        else:
-            tenant = membership.tenant
 
         request.user.active_tenant = tenant
         request.user.save(update_fields=["active_tenant"])
@@ -398,7 +388,7 @@ class SelectTenantView(APIView):
                 "event": "tenant_switch",
                 "user_id": request.user.id,
                 "tenant_id": str(tenant.public_id),
-                "via_support": bool(not membership),
+                "via_support": using_support_access,
                 "ip": ip_address,
             },
         )
@@ -930,9 +920,37 @@ class CompleteGoogleRegistrationView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        user.role = role
-        user.save(update_fields=["role"])
-        invitation.mark_used(user)
+        invitation_tenant = resolve_invitation_tenant(invitation)
+        if invitation_tenant is None:
+            return Response(
+                {
+                    "error": (
+                        "Este código de invitación no está asociado a una institución activa."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            if user.tenant_id and user.tenant_id != invitation_tenant.id:
+                return Response(
+                    {
+                        "error": (
+                            "Ya perteneces a otra institución y no puedes unirte a una segunda."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            user.role = role
+            user.tenant = invitation_tenant
+            user.active_tenant = invitation_tenant
+            user.save(update_fields=["role", "tenant", "active_tenant"])
+
+            if getattr(invitation, "tenant_id", None) is None:
+                invitation.tenant = invitation_tenant
+                invitation.save(update_fields=["tenant"])
+            invitation.mark_used(user)
 
         return Response(
             {
@@ -989,6 +1007,13 @@ class TenantProvisionView(APIView):
                     {"detail": "No existe un usuario con owner_email."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            if owner.tenant_id:
+                return Response(
+                    {
+                        "detail": "El usuario owner_email ya pertenece a una institución."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         tenant = Tenant.objects.create(
             name=name,
@@ -999,11 +1024,9 @@ class TenantProvisionView(APIView):
         )
 
         if owner:
-            Membership.objects.get_or_create(
-                user=owner,
-                tenant=tenant,
-                defaults={"role": Membership.Roles.OWNER, "is_active": True},
-            )
+            owner.tenant = tenant
+            owner.active_tenant = tenant
+            owner.save(update_fields=["tenant", "active_tenant"])
 
         return Response(
             {

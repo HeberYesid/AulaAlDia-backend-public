@@ -6,7 +6,6 @@ from accounts.models import (
     EmailVerificationCode,
     TeacherInvitationCode,
     Tenant,
-    Membership,
 )
 
 User = get_user_model()
@@ -218,7 +217,7 @@ class TestTenantCommercialLayer:
         assert tenant.max_teachers is None
         assert tenant.max_members is None
 
-    def test_teacher_limit_reached(self, create_user):
+    def test_teacher_limit_reached(self, create_user, assign_user_to_tenant):
         tenant = Tenant.objects.create(
             name="Tenant Teachers",
             slug="tenant-teachers",
@@ -229,16 +228,11 @@ class TestTenantCommercialLayer:
             username="teacher-limit@test.com",
             role=User.Roles.TEACHER,
         )
-        Membership.objects.create(
-            user=teacher,
-            tenant=tenant,
-            role=Membership.Roles.TEACHER,
-            is_active=True,
-        )
+        assign_user_to_tenant(teacher, tenant)
 
         assert tenant.is_teacher_limit_reached() is True
 
-    def test_member_limit_reached(self, create_user):
+    def test_member_limit_reached(self, create_user, assign_user_to_tenant):
         tenant = Tenant.objects.create(
             name="Tenant Members",
             slug="tenant-members",
@@ -251,17 +245,7 @@ class TestTenantCommercialLayer:
             role=User.Roles.STUDENT,
         )
 
-        Membership.objects.create(
-            user=owner,
-            tenant=tenant,
-            role=Membership.Roles.OWNER,
-            is_active=True,
-        )
-        Membership.objects.create(
-            user=student,
-            tenant=tenant,
-            role=Membership.Roles.STUDENT,
-            is_active=True,
-        )
+        assign_user_to_tenant(owner, tenant)
+        assign_user_to_tenant(student, tenant)
 
         assert tenant.is_member_limit_reached() is True

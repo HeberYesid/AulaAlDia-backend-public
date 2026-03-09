@@ -8,7 +8,6 @@ from django.core.serializers import serialize
 
 from accounts.models import (
     GlobalSupportAccessAudit,
-    Membership,
     Tenant,
     TenantAccessAudit,
     TenantCommercialAudit,
@@ -38,9 +37,7 @@ def _serialize_queryset(queryset) -> list[dict]:
 
 
 def _related_user_ids(tenant: Tenant) -> set[int]:
-    user_ids = set(
-        Membership.objects.filter(tenant=tenant).values_list("user_id", flat=True)
-    )
+    user_ids = set(User.objects.filter(tenant=tenant).values_list("id", flat=True))
 
     if tenant.owner_id:
         user_ids.add(tenant.owner_id)
@@ -109,7 +106,6 @@ def build_tenant_backup_fixture(tenant: Tenant) -> list[dict]:
     ordered_querysets: Iterable = [
         User.objects.filter(id__in=user_ids),
         Tenant.objects.filter(id=tenant.id),
-        Membership.objects.filter(tenant=tenant),
         AcademicPeriod.objects.filter(id__in=period_ids),
         subjects_qs,
         enrollments_qs,

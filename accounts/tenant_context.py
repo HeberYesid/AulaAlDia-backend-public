@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from accounts.models import Membership, Tenant
+from accounts.models import Tenant
 
 
 def _safe_get(source, key):
@@ -18,13 +18,45 @@ def _safe_get(source, key):
     return None
 
 
+def resolve_invitation_tenant(invitation):
+    if not invitation:
+        return None
+
+    invitation_tenant = getattr(invitation, "tenant", None)
+    if invitation_tenant:
+        return invitation_tenant
+
+    created_by = getattr(invitation, "created_by", None)
+    if created_by:
+        created_by_tenant = getattr(created_by, "tenant", None)
+        if created_by_tenant:
+            return created_by_tenant
+
+        created_by_active_tenant = getattr(created_by, "active_tenant", None)
+        if created_by_active_tenant:
+            return created_by_active_tenant
+
+    used_by = getattr(invitation, "used_by", None)
+    if used_by:
+        used_by_tenant = getattr(used_by, "tenant", None)
+        if used_by_tenant:
+            return used_by_tenant
+
+        used_by_active_tenant = getattr(used_by, "active_tenant", None)
+        if used_by_active_tenant:
+            return used_by_active_tenant
+
+    return None
+
+
 def resolve_active_tenant(request, user):
     """
     Resuelve el tenant activo del usuario.
 
     Prioridad:
-    1) Header X-Tenant-ID con public_id UUID
-    2) Primer membership activo del usuario
+    1) Header X-Tenant-ID con public_id UUID, si coincide con la institución del usuario
+    2) tenant directo del usuario
+    3) active_tenant si coincide con el tenant del usuario o hay soporte global
 
     Retorna None si no hay tenant válido para el usuario.
     """
@@ -48,11 +80,8 @@ def resolve_active_tenant(request, user):
         if not tenant:
             return None
 
-        is_member = Membership.objects.filter(
-            user=user, tenant=tenant, is_active=True
-        ).exists()
-
-        if is_member:
+        user_tenant = getattr(user, "tenant", None)
+        if user_tenant and user_tenant.id == tenant.id:
             return tenant
 
         if getattr(user, "is_global_admin", False) and user.has_active_support_access():
@@ -60,24 +89,13 @@ def resolve_active_tenant(request, user):
 
         return None
 
+    user_tenant = getattr(user, "tenant", None)
+    if user_tenant:
+        return user_tenant
+
     user_active_tenant = getattr(user, "active_tenant", None)
     if user_active_tenant:
-        is_member_of_active = Membership.objects.filter(
-            user=user,
-            tenant=user_active_tenant,
-            is_active=True,
-        ).exists()
-        if is_member_of_active:
-            return user_active_tenant
         if getattr(user, "is_global_admin", False) and user.has_active_support_access():
             return user_active_tenant
-
-    membership = (
-        Membership.objects.filter(user=user, is_active=True)
-        .select_related("tenant")
-        .first()
-    )
-    if membership:
-        return membership.tenant
 
     return None

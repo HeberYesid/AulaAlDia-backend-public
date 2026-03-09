@@ -71,8 +71,8 @@ class ConversationViewSet(viewsets.ModelViewSet):
         try:
             recipient = User.objects.get(
                 id=recipient_id,
-                memberships__tenant=active_tenant,
-                memberships__is_active=True,
+                tenant=active_tenant,
+                is_active=True,
             )
         except User.DoesNotExist:
             return Response(
@@ -169,7 +169,7 @@ class UserSearchViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = UserSimpleSerializer
     queryset = User.objects.none()
     filter_backends = [filters.SearchFilter]
-    search_fields = ["email", "first_name", "last_name"]
+    search_fields = ["email", "username", "first_name", "last_name"]
 
     def get_queryset(self):
         active_tenant = resolve_active_tenant(self.request, self.request.user)
@@ -178,8 +178,8 @@ class UserSearchViewSet(viewsets.ReadOnlyModelViewSet):
 
         return (
             User.objects.filter(
-                memberships__tenant=active_tenant,
-                memberships__is_active=True,
+                tenant=active_tenant,
+                is_active=True,
             )
             .exclude(id=self.request.user.id)
             .distinct()

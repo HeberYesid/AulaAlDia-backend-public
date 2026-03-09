@@ -8,7 +8,6 @@ from accounts.models import (
     EmailVerificationCode,
     TeacherInvitationCode,
     Tenant,
-    Membership,
     GlobalSupportAccessAudit,
     TenantCommercialAudit,
 )
@@ -203,13 +202,17 @@ class TestTeacherRegistrationAPI:
     @patch("accounts.serializers.send_verification_code_email")
     @patch("accounts.serializers.verify_turnstile_token", return_value=True)
     def test_register_teacher_success(
-        self, mock_turnstile, mock_email, api_client, admin_user
+        self, mock_turnstile, mock_email, api_client, admin_user, assign_user_to_tenant
     ):
         """Test successful teacher registration"""
+        tenant = Tenant.objects.create(name="Colegio Registro", slug="colegio-registro")
+        assign_user_to_tenant(admin_user, tenant)
+
         invitation = TeacherInvitationCode.objects.create(
             email="newteacher@example.com",
             code="ABC123DEF456",
             created_by=admin_user,
+            tenant=tenant,
             expires_at=timezone.now() + timedelta(days=7),
         )
 
@@ -228,10 +231,42 @@ class TestTeacherRegistrationAPI:
         assert User.objects.filter(email="newteacher@example.com").exists()
         user = User.objects.get(email="newteacher@example.com")
         assert user.role == User.Roles.TEACHER
+        assert user.tenant == tenant
+        assert user.active_tenant == tenant
 
         invitation.refresh_from_db()
         assert invitation.used
         assert invitation.used_by == user
+
+    def test_complete_google_registration_creates_membership(
+        self, api_client, student_user, admin_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Google", slug="colegio-google")
+        assign_user_to_tenant(admin_user, tenant)
+
+        invitation = TeacherInvitationCode.objects.create(
+            email=student_user.email,
+            code="GOOGLE123456",
+            created_by=admin_user,
+            tenant=tenant,
+            expires_at=timezone.now() + timedelta(days=7),
+        )
+
+        api_client.force_authenticate(user=student_user)
+        response = api_client.post(
+            reverse("complete-google-registration"),
+            {"role": "TEACHER", "invitation_code": invitation.code},
+            format="json",
+        )
+
+        assert response.status_code == 200
+        student_user.refresh_from_db()
+        invitation.refresh_from_db()
+
+        assert student_user.role == User.Roles.TEACHER
+        assert student_user.tenant == tenant
+        assert student_user.active_tenant == tenant
+        assert invitation.used is True
 
     @patch("accounts.serializers.verify_turnstile_token", return_value=True)
     def test_register_teacher_invalid_code(self, mock_turnstile, api_client):
@@ -317,16 +352,11 @@ class TestMeAPI:
 
 @pytest.mark.django_db
 class TestTenantJwtPolicyAPI:
-    def test_login_emits_tenant_claim(self, api_client, student_user):
+    def test_login_emits_tenant_claim(
+        self, api_client, student_user, assign_user_to_tenant
+    ):
         tenant = Tenant.objects.create(name="Tenant JWT A", slug="tenant-jwt-a")
-        Membership.objects.create(
-            user=student_user,
-            tenant=tenant,
-            role=Membership.Roles.STUDENT,
-            is_active=True,
-        )
-        student_user.active_tenant = tenant
-        student_user.save(update_fields=["active_tenant"])
+        assign_user_to_tenant(student_user, tenant)
 
         response = api_client.post(
             reverse("login"),
@@ -342,55 +372,40 @@ class TestTenantJwtPolicyAPI:
         assert refresh["tenant_id"] == str(tenant.public_id)
 
     def test_select_tenant_returns_new_scoped_tokens(
-        self, authenticated_client, student_user
+        self, authenticated_client, student_user, assign_user_to_tenant
     ):
-        tenant_a = Tenant.objects.create(name="Tenant A", slug="tenant-a-jwt")
-        tenant_b = Tenant.objects.create(name="Tenant B", slug="tenant-b-jwt")
-        Membership.objects.create(
-            user=student_user,
-            tenant=tenant_a,
-            role=Membership.Roles.STUDENT,
-            is_active=True,
-        )
-        Membership.objects.create(
-            user=student_user,
-            tenant=tenant_b,
-            role=Membership.Roles.STUDENT,
-            is_active=True,
-        )
+        tenant = Tenant.objects.create(name="Tenant A", slug="tenant-a-jwt")
+        assign_user_to_tenant(student_user, tenant)
 
         response = authenticated_client.post(
             reverse("select-tenant"),
-            {"tenant_id": str(tenant_b.public_id)},
+            {"tenant_id": str(tenant.public_id)},
             format="json",
         )
 
         assert response.status_code == 200
-        assert response.data["active_tenant_id"] == str(tenant_b.public_id)
+        assert response.data["active_tenant_id"] == str(tenant.public_id)
         assert "access" in response.data
         assert "refresh" in response.data
 
         refresh = RefreshToken(response.data["refresh"])
-        assert refresh["tenant_id"] == str(tenant_b.public_id)
+        assert refresh["tenant_id"] == str(tenant.public_id)
 
     def test_refresh_rejects_tenant_mismatch(self, api_client, student_user):
         tenant_a = Tenant.objects.create(name="Tenant RA", slug="tenant-ra")
         tenant_b = Tenant.objects.create(name="Tenant RB", slug="tenant-rb")
-        Membership.objects.create(
-            user=student_user,
-            tenant=tenant_a,
-            role=Membership.Roles.STUDENT,
-            is_active=True,
-        )
-        Membership.objects.create(
-            user=student_user,
-            tenant=tenant_b,
-            role=Membership.Roles.STUDENT,
-            is_active=True,
-        )
-
+        student_user.is_global_admin = True
+        student_user.support_access_expires_at = timezone.now() + timedelta(minutes=20)
+        student_user.tenant = tenant_a
         student_user.active_tenant = tenant_a
-        student_user.save(update_fields=["active_tenant"])
+        student_user.save(
+            update_fields=[
+                "is_global_admin",
+                "support_access_expires_at",
+                "tenant",
+                "active_tenant",
+            ]
+        )
         login_res = api_client.post(
             reverse("login"),
             {"email": student_user.email, "password": "testpass123"},
@@ -406,6 +421,7 @@ class TestTenantJwtPolicyAPI:
             reverse("token_refresh"),
             {"refresh": login_res.data["refresh"]},
             format="json",
+            HTTP_X_TENANT_ID=str(tenant_b.public_id),
         )
         assert refresh_res.status_code == 401
 
@@ -615,7 +631,7 @@ class TestTenantCommercialConfigAPI:
         assert response.data["max_members"] == 2400
 
     def test_rejects_max_teachers_below_current_usage(
-        self, api_client, admin_user, create_user
+        self, api_client, admin_user, create_user, assign_user_to_tenant
     ):
         admin_user.is_global_admin = True
         admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=25)
@@ -638,18 +654,8 @@ class TestTenantCommercialConfigAPI:
             username="teacher-usage-2@test.com",
             role=User.Roles.TEACHER,
         )
-        Membership.objects.create(
-            user=teacher,
-            tenant=tenant,
-            role=Membership.Roles.TEACHER,
-            is_active=True,
-        )
-        Membership.objects.create(
-            user=teacher_2,
-            tenant=tenant,
-            role=Membership.Roles.TEACHER,
-            is_active=True,
-        )
+        assign_user_to_tenant(teacher, tenant)
+        assign_user_to_tenant(teacher_2, tenant)
 
         response = api_client.patch(
             reverse("tenant-commercial-config", kwargs={"tenant_id": tenant.public_id}),
@@ -664,7 +670,7 @@ class TestTenantCommercialConfigAPI:
         assert "max_teachers" in response.data
 
     def test_rejects_max_members_below_current_usage(
-        self, api_client, admin_user, create_user
+        self, api_client, admin_user, create_user, assign_user_to_tenant
     ):
         admin_user.is_global_admin = True
         admin_user.support_access_expires_at = timezone.now() + timedelta(minutes=25)
@@ -686,18 +692,8 @@ class TestTenantCommercialConfigAPI:
             username="student-usage@test.com",
             role=User.Roles.STUDENT,
         )
-        Membership.objects.create(
-            user=owner,
-            tenant=tenant,
-            role=Membership.Roles.OWNER,
-            is_active=True,
-        )
-        Membership.objects.create(
-            user=student,
-            tenant=tenant,
-            role=Membership.Roles.STUDENT,
-            is_active=True,
-        )
+        assign_user_to_tenant(owner, tenant)
+        assign_user_to_tenant(student, tenant)
 
         response = api_client.patch(
             reverse("tenant-commercial-config", kwargs={"tenant_id": tenant.public_id}),

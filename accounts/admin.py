@@ -10,11 +10,11 @@ from .models import (
     TutorInvitationCode,
     ContactMessage,
     Tenant,
-    Membership,
     TenantAccessAudit,
     GlobalSupportAccessAudit,
 )
 from .utils import send_teacher_invitation_email, send_tutor_invitation_email
+from .tenant_context import resolve_active_tenant
 
 # Ocultar el modelo Group del admin ya que no se usa en este proyecto
 
@@ -39,6 +39,8 @@ class UserAdmin(DjangoUserAdmin):
             {
                 "fields": (
                     "role",
+                    "tenant",
+                    "active_tenant",
                     "is_email_verified",
                     "is_global_admin",
                     "support_access_expires_at",
@@ -60,6 +62,7 @@ class UserAdmin(DjangoUserAdmin):
                     "password1",
                     "password2",
                     "role",
+                    "tenant",
                     "tutor",
                     "is_email_verified",
                     "is_global_admin",
@@ -73,6 +76,8 @@ class UserAdmin(DjangoUserAdmin):
         "username",
         "email",
         "role",
+        "tenant",
+        "active_tenant",
         "tutor",
         "is_email_verified",
         "is_global_admin",
@@ -81,14 +86,27 @@ class UserAdmin(DjangoUserAdmin):
     )
     list_filter = (
         "role",
+        "tenant",
         "is_email_verified",
         "is_global_admin",
         "is_staff",
         "is_active",
         "tutor",
     )
-    search_fields = ("username", "email", "first_name", "last_name")
+    search_fields = (
+        "username",
+        "email",
+        "first_name",
+        "last_name",
+        "tenant__name",
+        "tenant__slug",
+    )
     ordering = ("id",)
+    autocomplete_fields = ("tutor", "tenant", "active_tenant")
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+        return queryset.select_related("tenant", "active_tenant", "tutor")
 
 
 @admin.register(EmailVerificationCode)
@@ -154,6 +172,7 @@ class TeacherInvitationCodeAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         if not change:  # Solo cuando se crea
             obj.created_by = request.user
+            obj.tenant = resolve_active_tenant(request, request.user)
             if not obj.code:
                 obj.code = TeacherInvitationCode.generate_code()
             obj.expires_at = timezone.now() + timedelta(days=30)
@@ -212,6 +231,7 @@ class TutorInvitationCodeAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         if not change:
             obj.created_by = request.user
+            obj.tenant = resolve_active_tenant(request, request.user)
             if not obj.code:
                 obj.code = TutorInvitationCode.generate_code()
             obj.expires_at = timezone.now() + timedelta(days=30)
@@ -316,19 +336,13 @@ class TenantAdmin(admin.ModelAdmin):
         "slug",
         "status",
         "owner",
+        "current_members_count",
         "trial_ends_at",
     )
     list_filter = ("status", "created_at")
     search_fields = ("name", "slug", "owner__email")
     readonly_fields = ("public_id", "created_at", "updated_at")
-
-
-@admin.register(Membership)
-class MembershipAdmin(admin.ModelAdmin):
-    list_display = ("id", "tenant", "user", "role", "is_active", "created_at")
-    list_filter = ("role", "is_active", "tenant")
-    search_fields = ("tenant__name", "user__email", "user__username")
-    readonly_fields = ("created_at", "updated_at")
+    autocomplete_fields = ("owner",)
 
 
 @admin.register(TenantAccessAudit)

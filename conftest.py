@@ -15,26 +15,28 @@ def api_client():
 def user_data():
     """Sample user data"""
     return {
-        'email': 'test@example.com',
-        'username': 'test@example.com',
-        'password': 'testpass123',
-        'first_name': 'Test',
-        'last_name': 'User'
+        "email": "test@example.com",
+        "username": "test@example.com",
+        "password": "testpass123",
+        "first_name": "Test",
+        "last_name": "User",
     }
 
 
 @pytest.fixture
 def create_user(db, user_data):
     """Factory to create a user"""
+
     def make_user(**kwargs):
         data = user_data.copy()
         data.update(kwargs)
-        password = data.pop('password')
+        password = data.pop("password")
         user = User.objects.create(**data)
         user.set_password(password)
         user.is_email_verified = True
         user.save()
         return user
+
     return make_user
 
 
@@ -42,9 +44,9 @@ def create_user(db, user_data):
 def student_user(create_user):
     """Create a student user"""
     return create_user(
-        email='student@example.com',
-        username='student@example.com',
-        role=User.Roles.STUDENT
+        email="student@example.com",
+        username="student@example.com",
+        role=User.Roles.STUDENT,
     )
 
 
@@ -52,9 +54,9 @@ def student_user(create_user):
 def teacher_user(create_user):
     """Create a teacher user"""
     return create_user(
-        email='teacher@example.com',
-        username='teacher@example.com',
-        role=User.Roles.TEACHER
+        email="teacher@example.com",
+        username="teacher@example.com",
+        role=User.Roles.TEACHER,
     )
 
 
@@ -62,11 +64,11 @@ def teacher_user(create_user):
 def admin_user(create_user):
     """Create an admin user"""
     return create_user(
-        email='admin@example.com',
-        username='admin@example.com',
+        email="admin@example.com",
+        username="admin@example.com",
         role=User.Roles.ADMIN,
         is_staff=True,
-        is_superuser=True
+        is_superuser=True,
     )
 
 
@@ -89,3 +91,16 @@ def admin_client(api_client, admin_user):
     """API client with authenticated admin"""
     api_client.force_authenticate(user=admin_user)
     return api_client
+
+
+@pytest.fixture
+def assign_user_to_tenant(db):
+    """Assign a user to a single institution for tests."""
+
+    def assign(user, tenant):
+        user.tenant = tenant
+        user.active_tenant = tenant
+        user.save(update_fields=["tenant", "active_tenant"])
+        return user
+
+    return assign

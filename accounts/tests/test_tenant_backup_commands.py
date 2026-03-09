@@ -6,13 +6,15 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
 
-from accounts.models import Membership, Tenant
+from accounts.models import Tenant
 from courses.models import Enrollment, Exercise, StudentExerciseResult, Subject
 
 
 @pytest.mark.django_db
 class TestTenantBackupRestoreCommands:
-    def test_backup_and_restore_roundtrip(self, tmp_path, create_user):
+    def test_backup_and_restore_roundtrip(
+        self, tmp_path, create_user, assign_user_to_tenant
+    ):
         owner = create_user(
             email="owner@test.com",
             username="owner@test.com",
@@ -32,24 +34,9 @@ class TestTenantBackupRestoreCommands:
         tenant = Tenant.objects.create(
             name="Tenant Backup", slug="tenant-backup", owner=owner
         )
-        Membership.objects.create(
-            user=owner,
-            tenant=tenant,
-            role=Membership.Roles.OWNER,
-            is_active=True,
-        )
-        Membership.objects.create(
-            user=teacher,
-            tenant=tenant,
-            role=Membership.Roles.TEACHER,
-            is_active=True,
-        )
-        Membership.objects.create(
-            user=student,
-            tenant=tenant,
-            role=Membership.Roles.STUDENT,
-            is_active=True,
-        )
+        assign_user_to_tenant(owner, tenant)
+        assign_user_to_tenant(teacher, tenant)
+        assign_user_to_tenant(student, tenant)
 
         subject = Subject.objects.create(
             tenant=tenant,
@@ -88,6 +75,7 @@ class TestTenantBackupRestoreCommands:
         payload = json.loads(backup_file.read_text(encoding="utf-8"))
         models = {entry["model"] for entry in payload}
         assert "accounts.tenant" in models
+        assert "accounts.membership" not in models
         assert "courses.subject" in models
         assert "courses.studentexerciseresult" in models
 
@@ -100,7 +88,6 @@ class TestTenantBackupRestoreCommands:
         Exercise.objects.filter(tenant=tenant).delete()
         Enrollment.objects.filter(tenant=tenant).delete()
         Subject.objects.filter(tenant=tenant).delete()
-        Membership.objects.filter(tenant=tenant).delete()
         Tenant.objects.filter(pk=tenant_pk).delete()
         type(owner).objects.filter(id__in=[owner_pk, teacher_pk, student_pk]).delete()
 
@@ -114,7 +101,7 @@ class TestTenantBackupRestoreCommands:
 
         restored_tenant = Tenant.objects.filter(public_id=tenant.public_id).first()
         assert restored_tenant is not None
-        assert Membership.objects.filter(tenant=restored_tenant).count() == 3
+        assert type(owner).objects.filter(tenant=restored_tenant).count() == 3
         assert Subject.objects.filter(tenant=restored_tenant, code="MAT-T1").exists()
         assert Enrollment.objects.filter(tenant=restored_tenant).count() == 1
         assert Exercise.objects.filter(tenant=restored_tenant, name="Taller 1").exists()

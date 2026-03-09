@@ -2,6 +2,7 @@ from typing import Any
 import logging
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
@@ -10,12 +11,50 @@ from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.exceptions import InvalidToken
 
 from .utils import send_verification_code_email, verify_turnstile_token
-from .models import Membership, Tenant, TenantCommercialAudit
-from .tenant_context import resolve_active_tenant
+from .models import Tenant, TenantCommercialAudit
+from .tenant_context import resolve_active_tenant, resolve_invitation_tenant
 from .jwt_utils import issue_tenant_scoped_tokens, tenant_claim_value, NULL_TENANT_CLAIM
 
 User = get_user_model()
 audit_logger = logging.getLogger("aulaaldia.audit")
+
+
+def _assign_user_to_invitation_tenant(user, invitation):
+    tenant = resolve_invitation_tenant(invitation)
+    if tenant is None:
+        raise serializers.ValidationError(
+            {
+                "invitation_code": (
+                    "El código de invitación no está asociado a una institución activa."
+                )
+            }
+        )
+
+    if user.tenant_id and user.tenant_id != tenant.id:
+        raise serializers.ValidationError(
+            {
+                "invitation_code": (
+                    "El usuario ya pertenece a otra institución y no puede unirse a una segunda."
+                )
+            }
+        )
+
+    invitation_tenant_id = getattr(invitation, "tenant_id", None)
+    if invitation_tenant_id is None:
+        invitation.tenant = tenant
+        invitation.save(update_fields=["tenant"])
+
+    update_fields = []
+    if user.tenant_id != tenant.id:
+        user.tenant = tenant
+        update_fields.append("tenant")
+    if user.active_tenant_id != tenant.id:
+        user.active_tenant = tenant
+        update_fields.append("active_tenant")
+    if update_fields:
+        user.save(update_fields=update_fields)
+
+    return tenant
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -377,23 +416,22 @@ class RegisterTeacherSerializer(serializers.ModelSerializer):
         first_name = validated_data.get("first_name", "")
         last_name = validated_data.get("last_name", "")
 
-        # Create teacher user
-        user = User(
-            username=email,
-            email=email,
-            first_name=first_name,
-            last_name=last_name,
-            role=User.Roles.TEACHER,  # Forzar rol de profesor
-        )
-        user.set_password(password)
-        user.is_active = True
-        user.is_email_verified = False
-        user.save()
+        with transaction.atomic():
+            user = User(
+                username=email,
+                email=email,
+                first_name=first_name,
+                last_name=last_name,
+                role=User.Roles.TEACHER,
+            )
+            user.set_password(password)
+            user.is_active = True
+            user.is_email_verified = False
+            user.save()
 
-        # Mark invitation as used
-        invitation.mark_used(user)
+            _assign_user_to_invitation_tenant(user, invitation)
+            invitation.mark_used(user)
 
-        # Send verification code email
         send_verification_code_email(user)
         return user
 
@@ -470,19 +508,22 @@ class RegisterTutorSerializer(serializers.ModelSerializer):
         first_name = validated_data.get("first_name", "")
         last_name = validated_data.get("last_name", "")
 
-        user = User(
-            username=email,
-            email=email,
-            first_name=first_name,
-            last_name=last_name,
-            role=User.Roles.TUTOR,
-        )
-        user.set_password(password)
-        user.is_active = True
-        user.is_email_verified = False
-        user.save()
+        with transaction.atomic():
+            user = User(
+                username=email,
+                email=email,
+                first_name=first_name,
+                last_name=last_name,
+                role=User.Roles.TUTOR,
+            )
+            user.set_password(password)
+            user.is_active = True
+            user.is_email_verified = False
+            user.save()
 
-        invitation.mark_used(user)
+            _assign_user_to_invitation_tenant(user, invitation)
+            invitation.mark_used(user)
+
         send_verification_code_email(user)
         return user
 
@@ -598,39 +639,29 @@ class CreateTenantSerializer(serializers.Serializer):
 
 
 class TenantMembershipSerializer(serializers.ModelSerializer):
-    tenant_id = serializers.UUIDField(source="tenant.public_id", read_only=True)
-    tenant_name = serializers.CharField(source="tenant.name", read_only=True)
+    tenant_id = serializers.UUIDField(source="public_id", read_only=True)
+    tenant_name = serializers.CharField(source="name", read_only=True)
     tenant_display_name = serializers.CharField(
-        source="tenant.effective_display_name", read_only=True
+        source="effective_display_name", read_only=True
     )
-    tenant_slug = serializers.CharField(source="tenant.slug", read_only=True)
-    tenant_status = serializers.CharField(source="tenant.status", read_only=True)
-    tenant_plan = serializers.CharField(source="tenant.plan", read_only=True)
+    tenant_slug = serializers.CharField(source="slug", read_only=True)
+    tenant_status = serializers.CharField(source="status", read_only=True)
+    tenant_plan = serializers.CharField(source="plan", read_only=True)
     tenant_sidebar_logo_url = serializers.CharField(
-        source="tenant.sidebar_logo_url", read_only=True
+        source="sidebar_logo_url", read_only=True
     )
-    tenant_favicon_url = serializers.CharField(
-        source="tenant.favicon_url", read_only=True
-    )
-    tenant_primary_color = serializers.CharField(
-        source="tenant.primary_color", read_only=True
-    )
-    tenant_accent_color = serializers.CharField(
-        source="tenant.accent_color", read_only=True
-    )
-    max_subjects = serializers.IntegerField(
-        source="tenant.max_subjects", read_only=True
-    )
-    max_students = serializers.IntegerField(
-        source="tenant.max_students", read_only=True
-    )
-    max_teachers = serializers.IntegerField(
-        source="tenant.max_teachers", read_only=True
-    )
-    max_members = serializers.IntegerField(source="tenant.max_members", read_only=True)
+    tenant_favicon_url = serializers.CharField(source="favicon_url", read_only=True)
+    tenant_primary_color = serializers.CharField(source="primary_color", read_only=True)
+    tenant_accent_color = serializers.CharField(source="accent_color", read_only=True)
+    max_subjects = serializers.IntegerField(source="max_subjects", read_only=True)
+    max_students = serializers.IntegerField(source="max_students", read_only=True)
+    max_teachers = serializers.IntegerField(source="max_teachers", read_only=True)
+    max_members = serializers.IntegerField(source="max_members", read_only=True)
+    role = serializers.SerializerMethodField()
+    is_active = serializers.SerializerMethodField()
 
     class Meta:
-        model = Membership
+        model = Tenant
         fields = [
             "tenant_id",
             "tenant_name",
@@ -649,6 +680,18 @@ class TenantMembershipSerializer(serializers.ModelSerializer):
             "role",
             "is_active",
         ]
+
+    def get_role(self, tenant):
+        user = self.context.get("user")
+        if not user or getattr(user, "tenant_id", None) != tenant.id:
+            return None
+        return user.role
+
+    def get_is_active(self, tenant):
+        user = self.context.get("user")
+        return bool(
+            user and user.is_active and getattr(user, "tenant_id", None) == tenant.id
+        )
 
 
 class TenantCommercialConfigSerializer(serializers.ModelSerializer):

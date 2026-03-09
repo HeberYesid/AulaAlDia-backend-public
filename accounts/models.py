@@ -1,5 +1,6 @@
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.utils import timezone
 from datetime import timedelta
@@ -37,6 +38,14 @@ class User(AbstractUser):
         limit_choices_to={"role": "TUTOR"},
         help_text="Acudiente asignado al estudiante",
     )
+    tenant = models.ForeignKey(
+        "Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="users",
+        help_text="Institución a la que pertenece el usuario.",
+    )
     active_tenant = models.ForeignKey(
         "Tenant",
         on_delete=models.SET_NULL,
@@ -54,6 +63,46 @@ class User(AbstractUser):
         blank=True,
         help_text="Fin de la sesión temporal de soporte global",
     )
+
+    def clean(self):
+        super().clean()
+
+        if self.tenant_id and not self.active_tenant_id:
+            self.active_tenant = self.tenant
+
+        if (
+            self.tenant_id
+            and self.active_tenant_id
+            and self.active_tenant_id != self.tenant_id
+        ):
+            if not (self.is_global_admin and self.has_active_support_access()):
+                raise ValidationError(
+                    {
+                        "active_tenant": (
+                            "El tenant activo debe coincidir con la institución del usuario."
+                        )
+                    }
+                )
+
+        if not self.tenant_id and self.active_tenant_id:
+            if not (self.is_global_admin and self.has_active_support_access()):
+                raise ValidationError(
+                    {
+                        "tenant": "El usuario debe pertenecer a una institución para tener tenant activo."
+                    }
+                )
+
+    def save(self, *args, **kwargs):
+        if self.tenant_id and not self.active_tenant_id:
+            self.active_tenant = self.tenant
+        elif self.tenant_id and self.active_tenant_id != self.tenant_id:
+            if not (self.is_global_admin and self.has_active_support_access()):
+                self.active_tenant = self.tenant
+        elif not self.tenant_id and self.active_tenant_id:
+            if not (self.is_global_admin and self.has_active_support_access()):
+                self.active_tenant = None
+
+        super().save(*args, **kwargs)
 
     def has_active_support_access(self) -> bool:
         if not self.is_global_admin:
@@ -294,10 +343,10 @@ class Tenant(models.Model):
         return self._limit_reached(current, self.max_teachers)
 
     def current_teachers_count(self) -> int:
-        return Membership.objects.filter(
+        return User.objects.filter(
             tenant=self,
             is_active=True,
-            role=Membership.Roles.TEACHER,
+            role=User.Roles.TEACHER,
         ).count()
 
     def is_member_limit_reached(self) -> bool:
@@ -305,43 +354,7 @@ class Tenant(models.Model):
         return self._limit_reached(current, self.max_members)
 
     def current_members_count(self) -> int:
-        return Membership.objects.filter(tenant=self, is_active=True).count()
-
-
-class Membership(models.Model):
-    """Relación entre usuario y tenant con rol de acceso."""
-
-    class Roles(models.TextChoices):
-        OWNER = "OWNER", "Propietario"
-        ADMIN = "ADMIN", "Administrador"
-        TEACHER = "TEACHER", "Profesor"
-        TUTOR = "TUTOR", "Acudiente"
-        STUDENT = "STUDENT", "Estudiante"
-
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
-    tenant = models.ForeignKey(
-        Tenant,
-        on_delete=models.CASCADE,
-        related_name="memberships",
-    )
-    role = models.CharField(max_length=20, choices=Roles.choices)
-    is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ["tenant__name", "user__email"]
-        verbose_name = "Membresía"
-        verbose_name_plural = "Membresías"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["user", "tenant"],
-                name="accounts_membership_unique_user_tenant",
-            )
-        ]
-
-    def __str__(self):
-        return f"{self.user.email} en {self.tenant.name} ({self.get_role_display()})"
+        return User.objects.filter(tenant=self, is_active=True).count()
 
 
 class TenantAccessAudit(models.Model):
@@ -445,6 +458,13 @@ class TeacherInvitationCode(models.Model):
     created_by = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, related_name="created_invitations"
     )
+    tenant = models.ForeignKey(
+        "Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="teacher_invitation_codes",
+    )
     expires_at = models.DateTimeField(help_text="Fecha de expiración")
     used = models.BooleanField(default=False)
     used_at = models.DateTimeField(null=True, blank=True)
@@ -498,6 +518,13 @@ class TutorInvitationCode(models.Model):
         on_delete=models.SET_NULL,
         null=True,
         related_name="created_tutor_invitations",
+    )
+    tenant = models.ForeignKey(
+        "Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tutor_invitation_codes",
     )
     expires_at = models.DateTimeField(help_text="Fecha de expiración")
     used = models.BooleanField(default=False)

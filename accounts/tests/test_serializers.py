@@ -17,7 +17,11 @@ from accounts.serializers import (
     RegisterTeacherSerializer,
     UpdateTenantCommercialSerializer,
 )
-from accounts.models import EmailVerificationCode, TeacherInvitationCode, Tenant
+from accounts.models import (
+    EmailVerificationCode,
+    TeacherInvitationCode,
+    Tenant,
+)
 
 User = get_user_model()
 
@@ -391,7 +395,7 @@ class TestRegisterTeacherSerializer:
     @patch("accounts.serializers.verify_turnstile_token")
     @patch("accounts.serializers.send_verification_code_email")
     def test_register_teacher_success(
-        self, mock_send_email, mock_verify_turnstile, admin_user
+        self, mock_send_email, mock_verify_turnstile, admin_user, assign_user_to_tenant
     ):
         """Test successful teacher registration with valid invitation"""
         from django.utils import timezone
@@ -400,10 +404,17 @@ class TestRegisterTeacherSerializer:
         mock_verify_turnstile.return_value = True
         mock_send_email.return_value = None
 
+        tenant = Tenant.objects.create(
+            name="Colegio Serializer",
+            slug="colegio-serializer",
+        )
+        assign_user_to_tenant(admin_user, tenant)
+
         # Create invitation code
         invitation = TeacherInvitationCode.objects.create(
             email="teacher@test.com",
             created_by=admin_user,
+            tenant=tenant,
             code=TeacherInvitationCode.generate_code(),
             expires_at=timezone.now() + timedelta(days=7),
         )
@@ -428,6 +439,8 @@ class TestRegisterTeacherSerializer:
         assert user.email == "teacher@test.com"
         assert user.role == User.Roles.TEACHER
         assert user.is_email_verified is False
+        assert user.tenant == tenant
+        assert user.active_tenant == tenant
 
         # Verify invitation is marked as used
         invitation.refresh_from_db()

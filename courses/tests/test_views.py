@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from courses.models import Subject, Enrollment, Exercise, StudentExerciseResult
-from accounts.models import Tenant, Membership
+from accounts.models import Tenant
 
 User = get_user_model()
 
@@ -636,19 +636,14 @@ class TestStudentExerciseResultViewSet:
 @pytest.mark.django_db
 class TestTenantFileDownloads:
     def test_attachment_download_uses_signed_redirect_when_available(
-        self, settings, tmp_path, teacher_client, teacher_user
+        self, settings, tmp_path, teacher_client, teacher_user, assign_user_to_tenant
     ):
         settings.MEDIA_ROOT = str(tmp_path)
 
         tenant = Tenant.objects.create(
             name="Tenant A", slug="tenant-a", owner=teacher_user
         )
-        Membership.objects.create(
-            user=teacher_user,
-            tenant=tenant,
-            role=Membership.Roles.TEACHER,
-            is_active=True,
-        )
+        assign_user_to_tenant(teacher_user, tenant)
 
         subject = Subject.objects.create(
             tenant=tenant,
@@ -678,31 +673,27 @@ class TestTenantFileDownloads:
         assert response["Location"] == signed_url
 
     def test_submission_download_uses_signed_redirect_when_available(
-        self, settings, tmp_path, teacher_client, teacher_user, create_user
+        self,
+        settings,
+        tmp_path,
+        teacher_client,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
     ):
         settings.MEDIA_ROOT = str(tmp_path)
 
         tenant = Tenant.objects.create(
             name="Tenant B", slug="tenant-b", owner=teacher_user
         )
-        Membership.objects.create(
-            user=teacher_user,
-            tenant=tenant,
-            role=Membership.Roles.TEACHER,
-            is_active=True,
-        )
+        assign_user_to_tenant(teacher_user, tenant)
 
         student = create_user(
             email="download-student@test.com",
             username="download-student@test.com",
             role=User.Roles.STUDENT,
         )
-        Membership.objects.create(
-            user=student,
-            tenant=tenant,
-            role=Membership.Roles.STUDENT,
-            is_active=True,
-        )
+        assign_user_to_tenant(student, tenant)
 
         subject = Subject.objects.create(
             tenant=tenant,

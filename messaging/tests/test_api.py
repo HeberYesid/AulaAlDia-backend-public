@@ -2,31 +2,27 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from messaging.models import Conversation, Message
-from accounts.models import Tenant, Membership
+from accounts.models import Tenant
 
 User = get_user_model()
 
 
-def create_tenant_with_members(*users):
+def create_tenant_with_members(assign_user_to_tenant, *users):
     tenant = Tenant.objects.create(name="Tenant Test", slug="tenant-test")
     for user in users:
-        Membership.objects.create(
-            user=user,
-            tenant=tenant,
-            role=getattr(
-                Membership.Roles,
-                getattr(user, "role", "STUDENT"),
-                Membership.Roles.STUDENT,
-            ),
-        )
+        assign_user_to_tenant(user, tenant)
     return tenant
 
 
 @pytest.mark.django_db
 class TestConversationAPI:
-    def test_list_conversations(self, api_client, student_user, teacher_user):
+    def test_list_conversations(
+        self, api_client, student_user, teacher_user, assign_user_to_tenant
+    ):
         """Test listing conversations for a user"""
-        tenant = create_tenant_with_members(student_user, teacher_user)
+        tenant = create_tenant_with_members(
+            assign_user_to_tenant, student_user, teacher_user
+        )
 
         # Create a conversation
         conversation = Conversation.objects.create(tenant=tenant)
@@ -43,11 +39,7 @@ class TestConversationAPI:
                 role="STUDENT",
             )
 
-        Membership.objects.create(
-            user=other_student,
-            tenant=tenant,
-            role=Membership.Roles.STUDENT,
-        )
+        assign_user_to_tenant(other_student, tenant)
 
         other_conv = Conversation.objects.create(tenant=tenant)
         other_conv.participants.add(teacher_user, other_student)
@@ -62,9 +54,13 @@ class TestConversationAPI:
         assert len(response.data) == 1
         assert response.data[0]["id"] == conversation.id
 
-    def test_start_conversation_success(self, api_client, student_user, teacher_user):
+    def test_start_conversation_success(
+        self, api_client, student_user, teacher_user, assign_user_to_tenant
+    ):
         """Test starting a new conversation"""
-        tenant = create_tenant_with_members(student_user, teacher_user)
+        tenant = create_tenant_with_members(
+            assign_user_to_tenant, student_user, teacher_user
+        )
         api_client.force_authenticate(user=student_user)
 
         url = reverse("conversation-start")
@@ -81,9 +77,13 @@ class TestConversationAPI:
         assert Conversation.objects.count() == 1
         assert teacher_user in Conversation.objects.first().participants.all()
 
-    def test_start_conversation_existing(self, api_client, student_user, teacher_user):
+    def test_start_conversation_existing(
+        self, api_client, student_user, teacher_user, assign_user_to_tenant
+    ):
         """Test starting a conversation that already exists returns the existing one"""
-        tenant = create_tenant_with_members(student_user, teacher_user)
+        tenant = create_tenant_with_members(
+            assign_user_to_tenant, student_user, teacher_user
+        )
 
         conversation = Conversation.objects.create(tenant=tenant)
         conversation.participants.add(student_user, teacher_user)
@@ -105,9 +105,11 @@ class TestConversationAPI:
         # Should not create duplicate
         assert Conversation.objects.count() == 1
 
-    def test_start_conversation_self_error(self, api_client, student_user):
+    def test_start_conversation_self_error(
+        self, api_client, student_user, assign_user_to_tenant
+    ):
         """Test cannot start conversation with self"""
-        tenant = create_tenant_with_members(student_user)
+        tenant = create_tenant_with_members(assign_user_to_tenant, student_user)
         api_client.force_authenticate(user=student_user)
 
         url = reverse("conversation-start")
@@ -121,9 +123,13 @@ class TestConversationAPI:
         )
         assert response.status_code == 400
 
-    def test_read_all_messages(self, api_client, student_user, teacher_user):
+    def test_read_all_messages(
+        self, api_client, student_user, teacher_user, assign_user_to_tenant
+    ):
         """Test marking all messages as read"""
-        tenant = create_tenant_with_members(student_user, teacher_user)
+        tenant = create_tenant_with_members(
+            assign_user_to_tenant, student_user, teacher_user
+        )
 
         conversation = Conversation.objects.create(tenant=tenant)
         conversation.participants.add(student_user, teacher_user)
@@ -147,9 +153,13 @@ class TestConversationAPI:
 
 @pytest.mark.django_db
 class TestMessageAPI:
-    def test_send_message(self, api_client, student_user, teacher_user):
+    def test_send_message(
+        self, api_client, student_user, teacher_user, assign_user_to_tenant
+    ):
         """Test sending a message"""
-        tenant = create_tenant_with_members(student_user, teacher_user)
+        tenant = create_tenant_with_members(
+            assign_user_to_tenant, student_user, teacher_user
+        )
 
         conversation = Conversation.objects.create(tenant=tenant)
         conversation.participants.add(student_user, teacher_user)
@@ -171,7 +181,9 @@ class TestMessageAPI:
         assert Message.objects.count() == 1
         assert Message.objects.first().sender == student_user
 
-    def test_send_message_not_participant(self, api_client, student_user):
+    def test_send_message_not_participant(
+        self, api_client, student_user, assign_user_to_tenant
+    ):
         """Test cannot send message to conversation user is not part of"""
         # Create conversation between two others
         other1 = User.objects.create_user(
@@ -180,7 +192,9 @@ class TestMessageAPI:
         other2 = User.objects.create_user(
             username="u2", email="u2@t.com", password="p", role="TEACHER"
         )
-        tenant = create_tenant_with_members(student_user, other1, other2)
+        tenant = create_tenant_with_members(
+            assign_user_to_tenant, student_user, other1, other2
+        )
 
         conversation = Conversation.objects.create(tenant=tenant)
         conversation.participants.add(other1, other2)
@@ -200,7 +214,9 @@ class TestMessageAPI:
         # View returns 404 because it filters conversation by participants
         assert response.status_code == 404
 
-    def test_list_messages_security(self, api_client, student_user):
+    def test_list_messages_security(
+        self, api_client, student_user, assign_user_to_tenant
+    ):
         """Test cannot verify messages of other conversations"""
         other3 = User.objects.create_user(
             username="u3", email="u3@t.com", password="p", role="STUDENT"
@@ -208,7 +224,9 @@ class TestMessageAPI:
         other4 = User.objects.create_user(
             username="u4", email="u4@t.com", password="p", role="TEACHER"
         )
-        tenant = create_tenant_with_members(student_user, other3, other4)
+        tenant = create_tenant_with_members(
+            assign_user_to_tenant, student_user, other3, other4
+        )
 
         conversation = Conversation.objects.create(tenant=tenant)
         conversation.participants.add(other3, other4)
@@ -226,3 +244,39 @@ class TestMessageAPI:
         )
 
         assert len(response.data) == 0
+
+
+@pytest.mark.django_db
+class TestUserSearchAPI:
+    def test_search_users_returns_same_tenant_members(
+        self, api_client, student_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Tenant Search", slug="tenant-search")
+        assign_user_to_tenant(student_user, tenant)
+
+        visible_user = User.objects.create_user(
+            username="admin-visible",
+            email="admin-visible@example.com",
+            password="password123",
+            role="ADMIN",
+        )
+        assign_user_to_tenant(visible_user, tenant)
+
+        hidden_user = User.objects.create_user(
+            username="otro-tenant",
+            email="otro@example.com",
+            password="password123",
+            role="ADMIN",
+        )
+        other_tenant = Tenant.objects.create(name="Tenant Hidden", slug="tenant-hidden")
+        assign_user_to_tenant(hidden_user, other_tenant)
+
+        api_client.force_authenticate(user=student_user)
+        response = api_client.get(
+            reverse("user-search-list"),
+            {"search": "admin-visible"},
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 200
+        assert [item["id"] for item in response.data] == [visible_user.id]

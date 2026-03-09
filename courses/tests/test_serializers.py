@@ -23,7 +23,7 @@ from courses.models import (
     StudentExerciseResult,
     Notification,
 )
-from accounts.models import Tenant, Membership
+from accounts.models import Tenant
 
 User = get_user_model()
 
@@ -88,18 +88,15 @@ class TestSubjectSerializer:
             "teacher" not in serializer.fields or serializer.fields["teacher"].read_only
         )
 
-    def test_create_subject_respects_tenant_subject_quota(self, teacher_user):
+    def test_create_subject_respects_tenant_subject_quota(
+        self, teacher_user, assign_user_to_tenant
+    ):
         tenant = Tenant.objects.create(
             name="Tenant Plan Subject",
             slug="tenant-plan-subject",
             max_subjects=1,
         )
-        Membership.objects.create(
-            user=teacher_user,
-            tenant=tenant,
-            role=Membership.Roles.TEACHER,
-            is_active=True,
-        )
+        assign_user_to_tenant(teacher_user, tenant)
         Subject.objects.create(
             tenant=tenant,
             name="Materia existente",
@@ -328,24 +325,22 @@ class TestEnrollmentSerializer:
 
         assert "ya está inscrito" in str(exc_info.value)
 
-    def test_create_enrollment_respects_tenant_student_quota(self, teacher_user):
+    def test_create_enrollment_respects_tenant_student_quota(
+        self, teacher_user, assign_user_to_tenant
+    ):
         tenant = Tenant.objects.create(
             name="Tenant Plan Student",
             slug="tenant-plan-student",
             max_students=1,
         )
-        Membership.objects.create(
-            user=teacher_user,
-            tenant=tenant,
-            role=Membership.Roles.TEACHER,
-            is_active=True,
-        )
+        assign_user_to_tenant(teacher_user, tenant)
 
         existing_student = User.objects.create_user(
             username="existing@student.test",
             email="existing@student.test",
             role=User.Roles.STUDENT,
         )
+        assign_user_to_tenant(existing_student, tenant)
         subject = Subject.objects.create(
             tenant=tenant,
             name="Math",

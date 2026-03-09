@@ -31,26 +31,18 @@ def _resolve_tenant_from_instance(instance):
         and instance.subject
         and instance.subject.teacher_id
     ):
-        membership = (
-            instance.subject.teacher.memberships.filter(is_active=True)
-            .select_related("tenant")
-            .first()
-        )
-        if membership:
-            return membership.tenant
+        teacher_tenant = getattr(instance.subject.teacher, "tenant", None)
+        if teacher_tenant:
+            return teacher_tenant
 
     if (
         hasattr(instance, "enrollment")
         and instance.enrollment
         and instance.enrollment.student_id
     ):
-        membership = (
-            instance.enrollment.student.memberships.filter(is_active=True)
-            .select_related("tenant")
-            .first()
-        )
-        if membership:
-            return membership.tenant
+        student_tenant = getattr(instance.enrollment.student, "tenant", None)
+        if student_tenant:
+            return student_tenant
 
     return None
 
