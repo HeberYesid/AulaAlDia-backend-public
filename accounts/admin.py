@@ -1,6 +1,5 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
-from django.contrib.auth.models import Group
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
 from datetime import timedelta
@@ -27,7 +26,7 @@ admin.site.index_title = "Gestión del Sistema"
 
 @admin.register(User)
 class UserAdmin(DjangoUserAdmin):
-    """Gestión de usuarios del sistema (Estudiantes, Profesores, Administradores)"""
+    """Gestión de usuarios del sistema (Estudiantes, Profesores, Acudientes, Administradores)"""
 
     # Show extra fields in change form
     fieldsets = (
@@ -187,7 +186,7 @@ class TeacherInvitationCodeAdmin(admin.ModelAdmin):
 
 @admin.register(TutorInvitationCode)
 class TutorInvitationCodeAdmin(admin.ModelAdmin):
-    """Códigos de invitación para registro de padres/tutores"""
+    """Códigos de invitación para registro de acudientes"""
 
     list_display = (
         "email",

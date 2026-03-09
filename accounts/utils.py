@@ -155,12 +155,12 @@ def send_teacher_invitation_email(invitation) -> None:
 
 def send_tutor_invitation_email(invitation) -> None:
     """
-    Envía un email con el código de invitación para registro de padre/tutor observador.
+    Envía un email con el código de invitación para registro de acudiente observador.
     Lanza RuntimeError si el envío falla.
     """
     if settings.DEBUG:
         logger.debug(
-            "\n%s\n📧 CÓDIGO DE INVITACIÓN PARA PADRE/TUTOR\n%s\nEmail: %s\nCódigo: %s\nVálido hasta: %s\n%s",
+            "\n%s\n📧 CÓDIGO DE INVITACIÓN PARA ACUDIENTE\n%s\nEmail: %s\nCódigo: %s\nVálido hasta: %s\n%s",
             "=" * 60,
             "=" * 60,
             invitation.email,
@@ -174,7 +174,7 @@ def send_tutor_invitation_email(invitation) -> None:
         "invitation": invitation,
         "register_url": f"{frontend_url}/register-tutor",
     }
-    subject = "Invitación para registrarse como Padre/Tutor - AulaAlDía"
+    subject = "Invitación para registrarse como Acudiente - AulaAlDía"
     plain_text = render_to_string("emails/tutor_invitation.txt", context)
     html_content = render_to_string("emails/tutor_invitation.html", context)
 

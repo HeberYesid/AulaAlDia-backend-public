@@ -12,7 +12,7 @@ class User(AbstractUser):
     class Roles(models.TextChoices):
         ADMIN = "ADMIN", "Administrador"
         TEACHER = "TEACHER", "Profesor"
-        TUTOR = "TUTOR", "Padre/Tutor"
+        TUTOR = "TUTOR", "Acudiente"
         STUDENT = "STUDENT", "Estudiante"
 
     email = models.EmailField(unique=True)
@@ -32,9 +32,10 @@ class User(AbstractUser):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
+        verbose_name="Acudiente",
         related_name="students",
         limit_choices_to={"role": "TUTOR"},
-        help_text="Padre/Tutor asignado al estudiante",
+        help_text="Acudiente asignado al estudiante",
     )
     active_tenant = models.ForeignKey(
         "Tenant",
@@ -314,7 +315,7 @@ class Membership(models.Model):
         OWNER = "OWNER", "Propietario"
         ADMIN = "ADMIN", "Administrador"
         TEACHER = "TEACHER", "Profesor"
-        TUTOR = "TUTOR", "Padre/Tutor"
+        TUTOR = "TUTOR", "Acudiente"
         STUDENT = "STUDENT", "Estudiante"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
@@ -483,11 +484,11 @@ class TeacherInvitationCode(models.Model):
 
 class TutorInvitationCode(models.Model):
     """
-    Código de invitación para registro de padres/tutores observadores.
+    Código de invitación para registro de acudientes observadores.
     Solo el admin puede crear estos códigos.
     """
 
-    email = models.EmailField(unique=True, help_text="Email del padre/tutor a invitar")
+    email = models.EmailField(unique=True, help_text="Email del acudiente a invitar")
     code = models.CharField(
         max_length=12, unique=True, help_text="Código de invitación"
     )
@@ -511,8 +512,8 @@ class TutorInvitationCode(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        verbose_name = "Código de Invitación de Padre/Tutor"
-        verbose_name_plural = "Códigos de Invitación de Padres/Tutores"
+        verbose_name = "Código de Invitación de Acudiente"
+        verbose_name_plural = "Códigos de Invitación de Acudientes"
 
     def is_valid(self) -> bool:
         """Verifica si el código es válido (no usado y no expirado)"""

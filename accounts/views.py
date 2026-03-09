@@ -274,7 +274,7 @@ class RegisterTutorView(APIView):
     permission_classes = [permissions.AllowAny]
 
     @extend_schema(
-        summary="Register new tutor",
+        summary="Register new caregiver",
         request=RegisterTutorSerializer,
         responses={201: OpenApiTypes.OBJECT},
     )
@@ -286,7 +286,7 @@ class RegisterTutorView(APIView):
         serializer.save()
         return Response(
             {
-                "message": "Registro de padre/tutor exitoso. Hemos enviado un código de verificación de 6 dígitos a tu correo."
+                "message": "Registro de acudiente exitoso. Hemos enviado un código de verificación de 6 dígitos a tu correo."
             },
             status=status.HTTP_201_CREATED,
         )
@@ -888,7 +888,7 @@ class CompleteGoogleRegistrationView(APIView):
     """
     Upgrades a Google-authenticated user's role to TEACHER or TUTOR
     by validating their invitation code. Called after the initial Google login
-    when the user wants to register as a teacher or tutor.
+    when the user wants to register as a teacher or caregiver.
     """
 
     permission_classes = [permissions.IsAuthenticated]

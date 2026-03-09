@@ -1,9 +1,9 @@
-AulaAlDía — Invitación de Padre/Tutor
+AulaAlDía — Invitación de Acudiente
 =====================================
 
 ¡Hola!
 
-Has sido invitado a unirte a AulaAlDía como padre/tutor observador.
+Has sido invitado a unirte a AulaAlDía como acudiente observador.
 Podrás hacer seguimiento del progreso académico de tu hijo/a.
 
 Tu código de invitación es:
