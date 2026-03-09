@@ -425,6 +425,21 @@ class TestTenantJwtPolicyAPI:
         )
         assert refresh_res.status_code == 401
 
+    def test_cors_preflight_allows_tenant_header(self, api_client):
+        response = api_client.options(
+            reverse("me"),
+            HTTP_ORIGIN="http://localhost:5173",
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="GET",
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS="authorization,x-tenant-id",
+        )
+
+        assert response.status_code == 200
+        allow_headers = response.headers.get("access-control-allow-headers", "")
+        normalized_headers = {h.strip().lower() for h in allow_headers.split(",") if h}
+
+        assert "authorization" in normalized_headers
+        assert "x-tenant-id" in normalized_headers
+
 
 @pytest.mark.django_db
 class TestSupportAccessSessionAPI:

@@ -45,13 +45,27 @@ STORAGES = {
 }
 
 # --- CORS: permissive for local frontend ---
+CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+]
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^http://localhost:\d+$",
+    r"^http://127\.0\.0\.1:\d+$",
 ]
 CORS_ALLOW_CREDENTIALS = True
+
+_local_connect_src = list(CONTENT_SECURITY_POLICY["DIRECTIVES"]["connect-src"])
+for local_origin in ("http://localhost:*", "http://127.0.0.1:*"):
+    if local_origin not in _local_connect_src:
+        _local_connect_src.append(local_origin)
+
+CONTENT_SECURITY_POLICY["DIRECTIVES"]["connect-src"] = tuple(_local_connect_src)
 
 # --- CSRF: empty (relaxed for local dev) ---
 CSRF_TRUSTED_ORIGINS = []

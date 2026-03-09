@@ -7,6 +7,7 @@ from pathlib import Path
 import os
 import sys
 from datetime import timedelta
+from corsheaders.defaults import default_headers
 from dotenv import load_dotenv
 
 # PyMySQL compatibility (only loaded when USE_MYSQL=True)
@@ -198,6 +199,9 @@ SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SAMESITE = "Lax"
+
+# --- CORS Headers ---
+CORS_ALLOW_HEADERS = (*default_headers, "x-tenant-id")
 
 # --- Security Headers ---
 SECURE_CONTENT_TYPE_NOSNIFF = True
