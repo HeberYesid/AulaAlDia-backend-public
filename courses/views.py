@@ -1216,7 +1216,6 @@ class StudentDashboardView(views.APIView):
     def get(self, request):
         """
         Obtener dashboard del estudiante con:
-        - Resumen de resultados (verde, amarillo, rojo)
         - Progreso por materia
         - Ejercicios pendientes
         - Estadísticas generales
