@@ -62,6 +62,7 @@ class TestRegisterSerializer:
         """Test successful user registration"""
         mock_verify_turnstile.return_value = True
         mock_send_email.return_value = None
+        tenant = Tenant.objects.create(name="Colegio Test", slug="colegio-test")
 
         data = {
             "email": "newuser@test.com",
@@ -74,6 +75,8 @@ class TestRegisterSerializer:
 
         request = MagicMock()
         request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
 
         serializer = RegisterSerializer(data=data, context={"request": request})
         assert serializer.is_valid(), serializer.errors
@@ -87,10 +90,34 @@ class TestRegisterSerializer:
         assert user.role == User.Roles.STUDENT
         assert user.is_active is True
         assert user.is_email_verified is False
+        assert user.tenant == tenant
+        assert user.active_tenant == tenant
         assert user.check_password("securepass123")
 
         mock_verify_turnstile.assert_called_once()
         mock_send_email.assert_called_once_with(user)
+
+    @patch("accounts.serializers.verify_turnstile_token")
+    def test_create_user_requires_active_tenant(self, mock_verify_turnstile):
+        mock_verify_turnstile.return_value = True
+
+        data = {
+            "email": "newuser@test.com",
+            "password": "securepass123",
+            "turnstile_token": "valid_token",
+        }
+
+        request = MagicMock()
+        request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        request.headers = {}
+        request.query_params = {}
+
+        serializer = RegisterSerializer(data=data, context={"request": request})
+
+        with pytest.raises(ValidationError) as exc_info:
+            serializer.is_valid(raise_exception=True)
+
+        assert "institución activa" in str(exc_info.value)
 
     @patch("accounts.serializers.verify_turnstile_token")
     def test_create_user_invalid_turnstile(self, mock_verify_turnstile):
@@ -105,6 +132,12 @@ class TestRegisterSerializer:
 
         request = MagicMock()
         request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        tenant = Tenant.objects.create(
+            name="Colegio Turnstile",
+            slug="colegio-turnstile",
+        )
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
 
         serializer = RegisterSerializer(data=data, context={"request": request})
 
@@ -126,6 +159,12 @@ class TestRegisterSerializer:
 
         request = MagicMock()
         request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        tenant = Tenant.objects.create(
+            name="Colegio Password",
+            slug="colegio-password",
+        )
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
 
         serializer = RegisterSerializer(data=data, context={"request": request})
         assert not serializer.is_valid()
@@ -144,6 +183,12 @@ class TestRegisterSerializer:
 
         request = MagicMock()
         request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        tenant = Tenant.objects.create(
+            name="Colegio Email",
+            slug="colegio-email",
+        )
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
 
         serializer = RegisterSerializer(data=data, context={"request": request})
         assert serializer.is_valid(), serializer.errors
@@ -167,6 +212,12 @@ class TestRegisterSerializer:
 
         request = MagicMock()
         request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        tenant = Tenant.objects.create(
+            name="Colegio Role",
+            slug="colegio-role",
+        )
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
 
         serializer = RegisterSerializer(data=data, context={"request": request})
         assert serializer.is_valid()

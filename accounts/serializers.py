@@ -12,7 +12,11 @@ from rest_framework_simplejwt.exceptions import InvalidToken
 
 from .utils import send_verification_code_email, verify_turnstile_token
 from .models import Tenant, TenantCommercialAudit
-from .tenant_context import resolve_active_tenant, resolve_invitation_tenant
+from .tenant_context import (
+    resolve_active_tenant,
+    resolve_invitation_tenant,
+    resolve_request_tenant,
+)
 from .jwt_utils import issue_tenant_scoped_tokens, tenant_claim_value, NULL_TENANT_CLAIM
 
 User = get_user_model()
@@ -44,14 +48,17 @@ def _assign_user_to_invitation_tenant(user, invitation):
         invitation.tenant = tenant
         invitation.save(update_fields=["tenant"])
 
-    update_fields = []
     if user.tenant_id != tenant.id:
         user.tenant = tenant
-        update_fields.append("tenant")
     if user.active_tenant_id != tenant.id:
         user.active_tenant = tenant
-        update_fields.append("active_tenant")
-    if update_fields:
+
+    if user.pk:
+        update_fields = []
+        if user.tenant_id == tenant.id:
+            update_fields.append("tenant")
+        if user.active_tenant_id == tenant.id:
+            update_fields.append("active_tenant")
         user.save(update_fields=update_fields)
 
     return tenant
@@ -113,8 +120,16 @@ class RegisterSerializer(serializers.ModelSerializer):
                 {"email": "Este email ya está registrado."}
             )
 
-        # Get client IP from request context
         request = self.context.get("request")
+        tenant = resolve_request_tenant(request)
+        if tenant is None:
+            raise serializers.ValidationError(
+                {"tenant": ("Debes registrar el usuario desde una institución activa.")}
+            )
+
+        attrs["tenant"] = tenant
+
+        # Get client IP from request context
         remote_ip = None
         if request:
             remote_ip = request.META.get("HTTP_X_FORWARDED_FOR")
@@ -141,6 +156,7 @@ class RegisterSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         # Remove turnstile_token from validated_data as it's not a model field
         validated_data.pop("turnstile_token", None)
+        tenant = validated_data.pop("tenant")
 
         email = validated_data["email"].lower().strip()
         password = validated_data["password"]
@@ -155,6 +171,8 @@ class RegisterSerializer(serializers.ModelSerializer):
             first_name=first_name,
             last_name=last_name,
             role=role,
+            tenant=tenant,
+            active_tenant=tenant,
         )
         user.set_password(password)
         user.is_active = True
@@ -417,12 +435,15 @@ class RegisterTeacherSerializer(serializers.ModelSerializer):
         last_name = validated_data.get("last_name", "")
 
         with transaction.atomic():
+            tenant = resolve_invitation_tenant(invitation)
             user = User(
                 username=email,
                 email=email,
                 first_name=first_name,
                 last_name=last_name,
                 role=User.Roles.TEACHER,
+                tenant=tenant,
+                active_tenant=tenant,
             )
             user.set_password(password)
             user.is_active = True
@@ -509,12 +530,15 @@ class RegisterTutorSerializer(serializers.ModelSerializer):
         last_name = validated_data.get("last_name", "")
 
         with transaction.atomic():
+            tenant = resolve_invitation_tenant(invitation)
             user = User(
                 username=email,
                 email=email,
                 first_name=first_name,
                 last_name=last_name,
                 role=User.Roles.TUTOR,
+                tenant=tenant,
+                active_tenant=tenant,
             )
             user.set_password(password)
             user.is_active = True

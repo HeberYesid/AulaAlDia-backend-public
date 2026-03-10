@@ -53,7 +53,7 @@ from .serializers import (
     TenantCommercialAuditSerializer,
 )
 from .utils import send_verification_code_email
-from .tenant_context import resolve_invitation_tenant
+from .tenant_context import resolve_invitation_tenant, resolve_request_tenant
 from .ratelimit import (
     ratelimit_auth,
     ratelimit_strict_auth,
@@ -799,6 +799,17 @@ class GoogleLoginView(APIView):
             is_new_user = not user
 
             if not user:
+                tenant = resolve_request_tenant(request)
+                if tenant is None:
+                    return Response(
+                        {
+                            "detail": (
+                                "Debes iniciar el registro desde una institución activa."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
                 # Create as STUDENT by default; role can be upgraded via
                 # the complete-google-registration endpoint after authentication
                 user = User.objects.create(
@@ -808,6 +819,8 @@ class GoogleLoginView(APIView):
                     last_name=last_name,
                     role=User.Roles.STUDENT,
                     is_email_verified=True,
+                    tenant=tenant,
+                    active_tenant=tenant,
                 )
                 user.set_unusable_password()
                 user.save()

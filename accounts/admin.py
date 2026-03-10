@@ -1,5 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
+from django.contrib.auth.forms import UserChangeForm, UserCreationForm
+from django import forms
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
 from datetime import timedelta
@@ -14,7 +16,7 @@ from .models import (
     GlobalSupportAccessAudit,
 )
 from .utils import send_teacher_invitation_email, send_tutor_invitation_email
-from .tenant_context import resolve_active_tenant
+from .tenant_context import resolve_active_tenant, is_active_tenant
 
 # Ocultar el modelo Group del admin ya que no se usa en este proyecto
 
@@ -24,9 +26,107 @@ admin.site.site_title = "AulaAlDía Admin"
 admin.site.index_title = "Gestión del Sistema"
 
 
+def _validate_user_admin_tenant(cleaned_data):
+    tenant = cleaned_data.get("tenant")
+    active_tenant = cleaned_data.get("active_tenant")
+
+    if tenant is None:
+        raise forms.ValidationError(
+            {"tenant": "Debes asignar una institución activa al usuario."}
+        )
+
+    if not is_active_tenant(tenant):
+        raise forms.ValidationError(
+            {"tenant": "Solo puedes asignar instituciones activas al usuario."}
+        )
+
+    if active_tenant and not is_active_tenant(active_tenant):
+        raise forms.ValidationError(
+            {
+                "active_tenant": (
+                    "El tenant activo del usuario debe ser una institución activa."
+                )
+            }
+        )
+
+    if active_tenant and active_tenant != tenant:
+        raise forms.ValidationError(
+            {
+                "active_tenant": (
+                    "El tenant activo debe coincidir con la institución del usuario."
+                )
+            }
+        )
+
+    cleaned_data["active_tenant"] = tenant
+    return cleaned_data
+
+
+class UserAdminForm(UserChangeForm):
+    class Meta(UserChangeForm.Meta):
+        model = User
+        fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["tenant"].queryset = Tenant.objects.exclude(
+            status=Tenant.Status.SUSPENDED
+        )
+        self.fields["active_tenant"].queryset = Tenant.objects.exclude(
+            status=Tenant.Status.SUSPENDED
+        )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        return _validate_user_admin_tenant(cleaned_data)
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        user.active_tenant = user.tenant
+        if commit:
+            user.save()
+            self.save_m2m()
+        return user
+
+
+class UserAdminCreationForm(UserCreationForm):
+    class Meta(UserCreationForm.Meta):
+        model = User
+        fields = (
+            "username",
+            "email",
+            "role",
+            "tenant",
+            "tutor",
+            "is_email_verified",
+            "is_global_admin",
+        )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["tenant"].queryset = Tenant.objects.exclude(
+            status=Tenant.Status.SUSPENDED
+        )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        return _validate_user_admin_tenant(cleaned_data)
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        user.active_tenant = user.tenant
+        if commit:
+            user.save()
+            self.save_m2m()
+        return user
+
+
 @admin.register(User)
 class UserAdmin(DjangoUserAdmin):
     """Gestión de usuarios del sistema (Estudiantes, Profesores, Acudientes, Administradores)"""
+
+    form = UserAdminForm
+    add_form = UserAdminCreationForm
 
     # Show extra fields in change form
     fieldsets = (

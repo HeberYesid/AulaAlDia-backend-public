@@ -24,6 +24,7 @@ class TestRegistrationAPI:
     @patch("accounts.serializers.verify_turnstile_token", return_value=True)
     def test_register_student_success(self, mock_turnstile, mock_email, api_client):
         """Test successful student registration"""
+        tenant = Tenant.objects.create(name="Colegio Registro", slug="colegio-registro")
         url = reverse("register")
         data = {
             "email": "newstudent@example.com",
@@ -33,13 +34,84 @@ class TestRegistrationAPI:
             "role": "STUDENT",
             "turnstile_token": "fake_token",
         }
-        response = api_client.post(url, data, format="json")
+        response = api_client.post(
+            url,
+            data,
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
 
         assert response.status_code == 201
         assert User.objects.filter(email="newstudent@example.com").exists()
         user = User.objects.get(email="newstudent@example.com")
         assert user.role == User.Roles.STUDENT
         assert not user.is_email_verified
+        assert user.tenant == tenant
+        assert user.active_tenant == tenant
+
+    @patch("accounts.serializers.verify_turnstile_token", return_value=True)
+    def test_register_student_requires_active_tenant(self, mock_turnstile, api_client):
+        url = reverse("register")
+        data = {
+            "email": "newstudent@example.com",
+            "password": "testpass123",
+            "first_name": "New",
+            "last_name": "Student",
+            "role": "STUDENT",
+            "turnstile_token": "fake_token",
+        }
+
+        response = api_client.post(url, data, format="json")
+
+        assert response.status_code == 400
+        assert not User.objects.filter(email="newstudent@example.com").exists()
+        assert "tenant" in response.data
+
+    @patch("accounts.views.id_token.verify_oauth2_token")
+    def test_google_login_new_user_requires_active_tenant(
+        self, mock_verify_google, api_client, settings
+    ):
+        settings.GOOGLE_CLIENT_ID = "test-client-id"
+        mock_verify_google.return_value = {
+            "email": "google-new@example.com",
+            "given_name": "Google",
+            "family_name": "User",
+        }
+
+        response = api_client.post(
+            reverse("google-login"),
+            {"id_token": "valid-google-token"},
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert not User.objects.filter(email="google-new@example.com").exists()
+
+    @patch("accounts.views.id_token.verify_oauth2_token")
+    def test_google_login_new_user_assigns_request_tenant(
+        self, mock_verify_google, api_client, settings
+    ):
+        settings.GOOGLE_CLIENT_ID = "test-client-id"
+        tenant = Tenant.objects.create(
+            name="Colegio Google Login", slug="colegio-google-login"
+        )
+        mock_verify_google.return_value = {
+            "email": "google-tenant@example.com",
+            "given_name": "Google",
+            "family_name": "Tenant",
+        }
+
+        response = api_client.post(
+            reverse("google-login"),
+            {"id_token": "valid-google-token"},
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 200
+        user = User.objects.get(email="google-tenant@example.com")
+        assert user.tenant == tenant
+        assert user.active_tenant == tenant
 
     @patch("accounts.serializers.verify_turnstile_token", return_value=False)
     def test_register_without_captcha(self, mock_turnstile, api_client):

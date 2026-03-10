@@ -3,6 +3,9 @@ from uuid import UUID
 from accounts.models import Tenant
 
 
+ACTIVE_TENANT_STATUSES = {Tenant.Status.ACTIVE, Tenant.Status.TRIAL}
+
+
 def _safe_get(source, key):
     if source is None:
         return None
@@ -18,32 +21,61 @@ def _safe_get(source, key):
     return None
 
 
+def is_active_tenant(tenant):
+    return bool(tenant and tenant.status in ACTIVE_TENANT_STATUSES)
+
+
+def resolve_request_tenant(request):
+    if request is None:
+        return None
+
+    headers = getattr(request, "headers", None)
+    query_params = getattr(request, "query_params", None)
+
+    tenant_public_id = _safe_get(headers, "X-Tenant-ID") or _safe_get(
+        query_params, "tenant_id"
+    )
+    if not tenant_public_id:
+        return None
+
+    try:
+        normalized_public_id = UUID(tenant_public_id)
+    except (TypeError, ValueError):
+        return None
+
+    tenant = Tenant.objects.filter(public_id=normalized_public_id).first()
+    if not is_active_tenant(tenant):
+        return None
+
+    return tenant
+
+
 def resolve_invitation_tenant(invitation):
     if not invitation:
         return None
 
     invitation_tenant = getattr(invitation, "tenant", None)
-    if invitation_tenant:
+    if is_active_tenant(invitation_tenant):
         return invitation_tenant
 
     created_by = getattr(invitation, "created_by", None)
     if created_by:
         created_by_tenant = getattr(created_by, "tenant", None)
-        if created_by_tenant:
+        if is_active_tenant(created_by_tenant):
             return created_by_tenant
 
         created_by_active_tenant = getattr(created_by, "active_tenant", None)
-        if created_by_active_tenant:
+        if is_active_tenant(created_by_active_tenant):
             return created_by_active_tenant
 
     used_by = getattr(invitation, "used_by", None)
     if used_by:
         used_by_tenant = getattr(used_by, "tenant", None)
-        if used_by_tenant:
+        if is_active_tenant(used_by_tenant):
             return used_by_tenant
 
         used_by_active_tenant = getattr(used_by, "active_tenant", None)
-        if used_by_active_tenant:
+        if is_active_tenant(used_by_active_tenant):
             return used_by_active_tenant
 
     return None
@@ -63,23 +95,8 @@ def resolve_active_tenant(request, user):
     if not user or not user.is_authenticated:
         return None
 
-    headers = getattr(request, "headers", None)
-    query_params = getattr(request, "query_params", None)
-
-    tenant_public_id = _safe_get(headers, "X-Tenant-ID") or _safe_get(
-        query_params, "tenant_id"
-    )
-
-    if tenant_public_id:
-        try:
-            normalized_public_id = UUID(tenant_public_id)
-        except (TypeError, ValueError):
-            return None
-
-        tenant = Tenant.objects.filter(public_id=normalized_public_id).first()
-        if not tenant:
-            return None
-
+    tenant = resolve_request_tenant(request)
+    if tenant:
         user_tenant = getattr(user, "tenant", None)
         if user_tenant and user_tenant.id == tenant.id:
             return tenant
@@ -90,11 +107,11 @@ def resolve_active_tenant(request, user):
         return None
 
     user_tenant = getattr(user, "tenant", None)
-    if user_tenant:
+    if is_active_tenant(user_tenant):
         return user_tenant
 
     user_active_tenant = getattr(user, "active_tenant", None)
-    if user_active_tenant:
+    if is_active_tenant(user_active_tenant):
         if getattr(user, "is_global_admin", False) and user.has_active_support_access():
             return user_active_tenant
 
