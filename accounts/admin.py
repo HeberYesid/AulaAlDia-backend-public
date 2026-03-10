@@ -308,6 +308,7 @@ class TutorInvitationCodeAdmin(admin.ModelAdmin):
     """Códigos de invitación para registro de acudientes"""
 
     list_display = (
+        "student",
         "email",
         "code",
         "created_at",
@@ -317,7 +318,13 @@ class TutorInvitationCodeAdmin(admin.ModelAdmin):
         "used_by",
     )
     list_filter = ("used", "created_at")
-    search_fields = ("email", "code")
+    search_fields = (
+        "email",
+        "code",
+        "student__email",
+        "student__first_name",
+        "student__last_name",
+    )
     readonly_fields = ("created_at", "used_at", "used_by", "code")
     exclude = ("created_by", "expires_at")
     actions = ["send_invitation_emails"]
@@ -331,7 +338,11 @@ class TutorInvitationCodeAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         if not change:
             obj.created_by = request.user
-            obj.tenant = resolve_active_tenant(request, request.user)
+            obj.tenant = (
+                obj.student.tenant
+                if obj.student_id
+                else resolve_active_tenant(request, request.user)
+            )
             if not obj.code:
                 obj.code = TutorInvitationCode.generate_code()
             obj.expires_at = timezone.now() + timedelta(days=30)

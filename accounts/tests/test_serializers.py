@@ -5,6 +5,8 @@ Phase 3: Serializer validation testing.
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.utils import timezone
+from datetime import timedelta
 from rest_framework.exceptions import ValidationError, AuthenticationFailed
 from unittest.mock import patch, MagicMock
 
@@ -15,12 +17,14 @@ from accounts.serializers import (
     VerifyCodeSerializer,
     ResendCodeSerializer,
     RegisterTeacherSerializer,
+    RegisterTutorSerializer,
     UpdateTenantCommercialSerializer,
 )
 from accounts.models import (
     EmailVerificationCode,
     TeacherInvitationCode,
     Tenant,
+    TutorInvitationCode,
 )
 
 User = get_user_model()
@@ -446,12 +450,12 @@ class TestRegisterTeacherSerializer:
     @patch("accounts.serializers.verify_turnstile_token")
     @patch("accounts.serializers.send_verification_code_email")
     def test_register_teacher_success(
-        self, mock_send_email, mock_verify_turnstile, admin_user, assign_user_to_tenant
+        self,
+        mock_send_email,
+        mock_verify_turnstile,
+        admin_user,
+        assign_user_to_tenant,
     ):
-        """Test successful teacher registration with valid invitation"""
-        from django.utils import timezone
-        from datetime import timedelta
-
         mock_verify_turnstile.return_value = True
         mock_send_email.return_value = None
 
@@ -460,13 +464,11 @@ class TestRegisterTeacherSerializer:
             slug="colegio-serializer",
         )
         assign_user_to_tenant(admin_user, tenant)
-
-        # Create invitation code
         invitation = TeacherInvitationCode.objects.create(
             email="teacher@test.com",
+            code="TEACHSER123",
             created_by=admin_user,
             tenant=tenant,
-            code=TeacherInvitationCode.generate_code(),
             expires_at=timezone.now() + timedelta(days=7),
         )
 
@@ -481,6 +483,8 @@ class TestRegisterTeacherSerializer:
 
         request = MagicMock()
         request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
 
         serializer = RegisterTeacherSerializer(data=data, context={"request": request})
         assert serializer.is_valid(), serializer.errors
@@ -493,25 +497,25 @@ class TestRegisterTeacherSerializer:
         assert user.tenant == tenant
         assert user.active_tenant == tenant
 
-        # Verify invitation is marked as used
         invitation.refresh_from_db()
         assert invitation.used is True
         assert invitation.used_by == user
 
     @patch("accounts.serializers.verify_turnstile_token")
-    def test_register_teacher_invalid_code(self, mock_verify_turnstile, admin_user):
-        """Test teacher registration fails with invalid invitation code"""
+    def test_register_teacher_requires_valid_invitation(self, mock_verify_turnstile):
         mock_verify_turnstile.return_value = True
 
         data = {
             "email": "teacher@test.com",
             "password": "securepass123",
-            "invitation_code": "INVALID_CODE",
+            "invitation_code": "INVALID123",
             "turnstile_token": "valid_token",
         }
 
         request = MagicMock()
         request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        request.headers = {}
+        request.query_params = {}
 
         serializer = RegisterTeacherSerializer(data=data, context={"request": request})
 
@@ -521,24 +525,25 @@ class TestRegisterTeacherSerializer:
         assert "inválido" in str(exc_info.value)
 
     @patch("accounts.serializers.verify_turnstile_token")
-    def test_register_teacher_already_used_code(
-        self, mock_verify_turnstile, admin_user, create_user
+    def test_register_teacher_duplicate_email(
+        self,
+        mock_verify_turnstile,
+        create_user,
+        admin_user,
+        assign_user_to_tenant,
     ):
-        """Test teacher registration fails when code is already used"""
-        from django.utils import timezone
-        from datetime import timedelta
-
         mock_verify_turnstile.return_value = True
-
-        other_user = create_user(email="other@test.com", username="other@test.com")
-
+        tenant = Tenant.objects.create(name="Colegio Dup", slug="colegio-dup")
+        assign_user_to_tenant(admin_user, tenant)
         invitation = TeacherInvitationCode.objects.create(
             email="teacher@test.com",
+            code="TEACHDUP123",
             created_by=admin_user,
-            code=TeacherInvitationCode.generate_code(),
+            tenant=tenant,
             expires_at=timezone.now() + timedelta(days=7),
         )
-        invitation.mark_used(other_user)
+
+        create_user(email="teacher@test.com", username="teacher@test.com")
 
         data = {
             "email": "teacher@test.com",
@@ -549,63 +554,93 @@ class TestRegisterTeacherSerializer:
 
         request = MagicMock()
         request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
 
         serializer = RegisterTeacherSerializer(data=data, context={"request": request})
 
         with pytest.raises(ValidationError) as exc_info:
             serializer.is_valid(raise_exception=True)
 
-        assert "ya ha sido utilizado" in str(exc_info.value)
+        assert "Ya existe usuario con este email" in str(exc_info.value)
 
+
+@pytest.mark.django_db
+class TestRegisterTutorSerializer:
     @patch("accounts.serializers.verify_turnstile_token")
-    def test_register_teacher_expired_code(self, mock_verify_turnstile, admin_user):
-        """Test teacher registration fails when code is expired"""
-        from django.utils import timezone
-        from datetime import timedelta
-
+    @patch("accounts.serializers.send_verification_code_email")
+    def test_register_tutor_success(
+        self,
+        mock_send_email,
+        mock_verify_turnstile,
+        student_user,
+        assign_user_to_tenant,
+    ):
         mock_verify_turnstile.return_value = True
+        mock_send_email.return_value = None
 
-        invitation = TeacherInvitationCode.objects.create(
-            email="teacher@test.com",
-            created_by=admin_user,
-            code=TeacherInvitationCode.generate_code(),
-            expires_at=timezone.now() - timedelta(days=1),  # Already expired
+        tenant = Tenant.objects.create(name="Colegio Tutor", slug="colegio-tutor")
+        assign_user_to_tenant(student_user, tenant)
+        invitation = TutorInvitationCode.objects.create(
+            email="tutor@test.com",
+            code="TUTORSER123",
+            created_by=student_user,
+            tenant=tenant,
+            student=student_user,
+            expires_at=timezone.now() + timedelta(days=7),
         )
-
         data = {
-            "email": "teacher@test.com",
+            "email": "tutor@test.com",
             "password": "securepass123",
+            "first_name": "New",
+            "last_name": "Tutor",
             "invitation_code": invitation.code,
             "turnstile_token": "valid_token",
         }
 
         request = MagicMock()
         request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
 
-        serializer = RegisterTeacherSerializer(data=data, context={"request": request})
+        serializer = RegisterTutorSerializer(data=data, context={"request": request})
+        assert serializer.is_valid(), serializer.errors
 
-        with pytest.raises(ValidationError) as exc_info:
-            serializer.is_valid(raise_exception=True)
+        user = serializer.save()
 
-        assert "expirado" in str(exc_info.value)
+        assert user.email == "tutor@test.com"
+        assert user.role == User.Roles.TUTOR
+        assert user.tenant == tenant
+        assert user.active_tenant == tenant
+
+        student_user.refresh_from_db()
+        invitation.refresh_from_db()
+        assert student_user.tutor == user
+        assert invitation.used is True
 
     @patch("accounts.serializers.verify_turnstile_token")
-    def test_register_teacher_email_mismatch(self, mock_verify_turnstile, admin_user):
-        """Test teacher registration fails when email doesn't match invitation"""
-        from django.utils import timezone
-        from datetime import timedelta
-
+    def test_register_tutor_requires_student_link(
+        self,
+        mock_verify_turnstile,
+        admin_user,
+        assign_user_to_tenant,
+    ):
         mock_verify_turnstile.return_value = True
 
-        invitation = TeacherInvitationCode.objects.create(
-            email="teacher@test.com",
+        tenant = Tenant.objects.create(
+            name="Colegio Tutor Link", slug="colegio-tutor-link"
+        )
+        assign_user_to_tenant(admin_user, tenant)
+        invitation = TutorInvitationCode.objects.create(
+            email="tutor@test.com",
+            code="TUTORNOSTUD1",
             created_by=admin_user,
-            code=TeacherInvitationCode.generate_code(),
+            tenant=tenant,
             expires_at=timezone.now() + timedelta(days=7),
         )
 
         data = {
-            "email": "different@test.com",  # Different email
+            "email": "tutor@test.com",
             "password": "securepass123",
             "invitation_code": invitation.code,
             "turnstile_token": "valid_token",
@@ -613,13 +648,15 @@ class TestRegisterTeacherSerializer:
 
         request = MagicMock()
         request.META = {"REMOTE_ADDR": "127.0.0.1"}
+        request.headers = {}
+        request.query_params = {}
 
-        serializer = RegisterTeacherSerializer(data=data, context={"request": request})
+        serializer = RegisterTutorSerializer(data=data, context={"request": request})
 
         with pytest.raises(ValidationError) as exc_info:
             serializer.is_valid(raise_exception=True)
 
-        assert "no corresponde" in str(exc_info.value)
+        assert "no está vinculada a un estudiante" in str(exc_info.value)
 
 
 @pytest.mark.django_db

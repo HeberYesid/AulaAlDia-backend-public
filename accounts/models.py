@@ -1,5 +1,6 @@
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.db.models import Q
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.utils import timezone
@@ -508,7 +509,7 @@ class TutorInvitationCode(models.Model):
     Solo el admin puede crear estos códigos.
     """
 
-    email = models.EmailField(unique=True, help_text="Email del acudiente a invitar")
+    email = models.EmailField(help_text="Email del acudiente a invitar")
     code = models.CharField(
         max_length=12, unique=True, help_text="Código de invitación"
     )
@@ -526,6 +527,15 @@ class TutorInvitationCode(models.Model):
         blank=True,
         related_name="tutor_invitation_codes",
     )
+    student = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="tutor_invitation_codes",
+        limit_choices_to={"role": User.Roles.STUDENT},
+        help_text="Estudiante al que quedará vinculado el acudiente al aceptar.",
+    )
     expires_at = models.DateTimeField(help_text="Fecha de expiración")
     used = models.BooleanField(default=False)
     used_at = models.DateTimeField(null=True, blank=True)
@@ -541,6 +551,13 @@ class TutorInvitationCode(models.Model):
         ordering = ["-created_at"]
         verbose_name = "Código de Invitación de Acudiente"
         verbose_name_plural = "Códigos de Invitación de Acudientes"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["student"],
+                condition=Q(used=False),
+                name="unique_pending_tutor_invitation_per_student",
+            )
+        ]
 
     def is_valid(self) -> bool:
         """Verifica si el código es válido (no usado y no expirado)"""

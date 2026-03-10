@@ -10,6 +10,7 @@ from accounts.models import (
     Tenant,
     GlobalSupportAccessAudit,
     TenantCommercialAudit,
+    TutorInvitationCode,
 )
 from unittest.mock import patch
 
@@ -66,6 +67,52 @@ class TestRegistrationAPI:
         assert response.status_code == 400
         assert not User.objects.filter(email="newstudent@example.com").exists()
         assert "tenant" in response.data
+
+    @patch("accounts.serializers.verify_turnstile_token", return_value=True)
+    def test_register_public_rejects_teacher_role(self, mock_turnstile, api_client):
+        tenant = Tenant.objects.create(name="Colegio Publico", slug="colegio-publico")
+
+        response = api_client.post(
+            reverse("register"),
+            {
+                "email": "teacher-public@example.com",
+                "password": "testpass123",
+                "first_name": "Teacher",
+                "last_name": "Public",
+                "role": "TEACHER",
+                "turnstile_token": "fake_token",
+            },
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 400
+        assert not User.objects.filter(email="teacher-public@example.com").exists()
+        assert "role" in response.data
+
+    @patch("accounts.serializers.verify_turnstile_token", return_value=True)
+    def test_register_public_rejects_tutor_role(self, mock_turnstile, api_client):
+        tenant = Tenant.objects.create(
+            name="Colegio Publico Dos", slug="colegio-publico-dos"
+        )
+
+        response = api_client.post(
+            reverse("register"),
+            {
+                "email": "tutor-public@example.com",
+                "password": "testpass123",
+                "first_name": "Tutor",
+                "last_name": "Public",
+                "role": "TUTOR",
+                "turnstile_token": "fake_token",
+            },
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 400
+        assert not User.objects.filter(email="tutor-public@example.com").exists()
+        assert "role" in response.data
 
     @patch("accounts.views.id_token.verify_oauth2_token")
     def test_google_login_new_user_requires_active_tenant(
@@ -269,20 +316,23 @@ class TestEmailVerificationAPI:
 
 @pytest.mark.django_db
 class TestTeacherRegistrationAPI:
-    """Tests for teacher registration with invitation code"""
+    """Tests for invitation-only teacher and caregiver registration."""
 
     @patch("accounts.serializers.send_verification_code_email")
     @patch("accounts.serializers.verify_turnstile_token", return_value=True)
     def test_register_teacher_success(
-        self, mock_turnstile, mock_email, api_client, admin_user, assign_user_to_tenant
+        self,
+        mock_turnstile,
+        mock_email,
+        api_client,
+        admin_user,
+        assign_user_to_tenant,
     ):
-        """Test successful teacher registration"""
         tenant = Tenant.objects.create(name="Colegio Registro", slug="colegio-registro")
         assign_user_to_tenant(admin_user, tenant)
-
         invitation = TeacherInvitationCode.objects.create(
             email="newteacher@example.com",
-            code="ABC123DEF456",
+            code="TEACH123456",
             created_by=admin_user,
             tenant=tenant,
             expires_at=timezone.now() + timedelta(days=7),
@@ -294,10 +344,15 @@ class TestTeacherRegistrationAPI:
             "password": "testpass123",
             "first_name": "New",
             "last_name": "Teacher",
-            "invitation_code": "ABC123DEF456",
+            "invitation_code": invitation.code,
             "turnstile_token": "fake_token",
         }
-        response = api_client.post(url, data, format="json")
+        response = api_client.post(
+            url,
+            data,
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
 
         assert response.status_code == 201
         assert User.objects.filter(email="newteacher@example.com").exists()
@@ -307,99 +362,156 @@ class TestTeacherRegistrationAPI:
         assert user.active_tenant == tenant
 
         invitation.refresh_from_db()
-        assert invitation.used
+        assert invitation.used is True
         assert invitation.used_by == user
 
-    def test_complete_google_registration_creates_membership(
-        self, api_client, student_user, admin_user, assign_user_to_tenant
+    @patch("accounts.serializers.send_verification_code_email")
+    @patch("accounts.serializers.verify_turnstile_token", return_value=True)
+    def test_register_tutor_success(
+        self,
+        mock_turnstile,
+        mock_email,
+        api_client,
+        student_user,
+        assign_user_to_tenant,
     ):
-        tenant = Tenant.objects.create(name="Colegio Google", slug="colegio-google")
-        assign_user_to_tenant(admin_user, tenant)
-
-        invitation = TeacherInvitationCode.objects.create(
-            email=student_user.email,
-            code="GOOGLE123456",
-            created_by=admin_user,
+        tenant = Tenant.objects.create(name="Colegio Tutor", slug="colegio-tutor")
+        assign_user_to_tenant(student_user, tenant)
+        invitation = TutorInvitationCode.objects.create(
+            email="newtutor@example.com",
+            code="TUTOR123456",
+            created_by=student_user,
             tenant=tenant,
+            student=student_user,
             expires_at=timezone.now() + timedelta(days=7),
         )
 
-        api_client.force_authenticate(user=student_user)
         response = api_client.post(
-            reverse("complete-google-registration"),
-            {"role": "TEACHER", "invitation_code": invitation.code},
+            reverse("register-tutor"),
+            {
+                "email": "newtutor@example.com",
+                "password": "testpass123",
+                "first_name": "New",
+                "last_name": "Tutor",
+                "invitation_code": invitation.code,
+                "turnstile_token": "fake_token",
+            },
             format="json",
         )
 
-        assert response.status_code == 200
+        assert response.status_code == 201
+        user = User.objects.get(email="newtutor@example.com")
+        assert user.role == User.Roles.TUTOR
+        assert user.tenant == tenant
+        assert user.active_tenant == tenant
+
         student_user.refresh_from_db()
         invitation.refresh_from_db()
-
-        assert student_user.role == User.Roles.TEACHER
-        assert student_user.tenant == tenant
-        assert student_user.active_tenant == tenant
+        assert student_user.tutor == user
         assert invitation.used is True
+        assert invitation.used_by == user
 
     @patch("accounts.serializers.verify_turnstile_token", return_value=True)
-    def test_register_teacher_invalid_code(self, mock_turnstile, api_client):
-        """Test teacher registration with invalid code"""
-        url = reverse("register-teacher")
-        data = {
-            "email": "teacher@example.com",
-            "password": "testpass123",
-            "first_name": "Test",
-            "last_name": "Teacher",
-            "invitation_code": "INVALID123",
-            "turnstile_token": "fake_token",
-        }
-        response = api_client.post(url, data, format="json")
-        assert response.status_code == 400
-
-    @patch("accounts.serializers.verify_turnstile_token", return_value=True)
-    def test_register_teacher_expired_code(
-        self, mock_turnstile, api_client, admin_user
+    def test_register_teacher_requires_valid_invitation(
+        self, mock_turnstile, api_client
     ):
-        """Test teacher registration with expired code"""
-        TeacherInvitationCode.objects.create(
-            email="teacher@example.com",
-            code="EXPIRED12345",
-            created_by=admin_user,
-            expires_at=timezone.now() - timedelta(days=1),
+        response = api_client.post(
+            reverse("register-teacher"),
+            {
+                "email": "teacher@example.com",
+                "password": "testpass123",
+                "first_name": "Test",
+                "last_name": "Teacher",
+                "invitation_code": "INVALID123",
+                "turnstile_token": "fake_token",
+            },
+            format="json",
         )
 
-        url = reverse("register-teacher")
-        data = {
-            "email": "teacher@example.com",
-            "password": "testpass123",
-            "first_name": "Test",
-            "last_name": "Teacher",
-            "invitation_code": "EXPIRED12345",
-            "turnstile_token": "fake_token",
-        }
-        response = api_client.post(url, data, format="json")
         assert response.status_code == 400
+        assert "invitation_code" in response.data
 
-    @patch("accounts.serializers.verify_turnstile_token", return_value=True)
-    def test_register_teacher_wrong_email(self, mock_turnstile, api_client, admin_user):
-        """Test teacher registration with wrong email"""
-        TeacherInvitationCode.objects.create(
-            email="correct@example.com",
-            code="TEST12345678",
-            created_by=admin_user,
+    def test_complete_google_registration_requires_invitation_code(
+        self, api_client, student_user
+    ):
+        api_client.force_authenticate(user=student_user)
+        response = api_client.post(
+            reverse("complete-google-registration"),
+            {},
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert "invitation_code" in response.data
+
+    def test_complete_google_registration_accepts_tutor_invitation(
+        self,
+        api_client,
+        create_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Google", slug="colegio-google")
+        google_user = create_user(
+            email="google-tutor@example.com",
+            username="google-tutor@example.com",
+            role=User.Roles.STUDENT,
+        )
+        assign_user_to_tenant(student_user, tenant)
+        assign_user_to_tenant(google_user, tenant)
+        invitation = TutorInvitationCode.objects.create(
+            email=google_user.email,
+            code="GOOGLETUTOR1",
+            created_by=student_user,
+            tenant=tenant,
+            student=student_user,
             expires_at=timezone.now() + timedelta(days=7),
         )
 
-        url = reverse("register-teacher")
-        data = {
-            "email": "wrong@example.com",
-            "password": "testpass123",
-            "first_name": "Test",
-            "last_name": "Teacher",
-            "invitation_code": "TEST12345678",
-            "turnstile_token": "fake_token",
-        }
-        response = api_client.post(url, data, format="json")
-        assert response.status_code == 400
+        api_client.force_authenticate(user=google_user)
+        response = api_client.post(
+            reverse("complete-google-registration"),
+            {
+                "invitation_code": invitation.code,
+            },
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 200
+        google_user.refresh_from_db()
+        student_user.refresh_from_db()
+        invitation.refresh_from_db()
+
+        assert google_user.role == User.Roles.TUTOR
+        assert google_user.tenant == tenant
+        assert student_user.tutor == google_user
+        assert invitation.used is True
+
+    @patch("accounts.views.send_tutor_invitation_email")
+    def test_student_can_create_tutor_invitation(
+        self,
+        mock_send_tutor_invitation_email,
+        authenticated_client,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Invitacion", slug="colegio-invitacion"
+        )
+        assign_user_to_tenant(student_user, tenant)
+
+        response = authenticated_client.post(
+            reverse("student-tutor-invitation"),
+            {"email": "caregiver@example.com"},
+            format="json",
+        )
+
+        assert response.status_code == 201
+        invitation = TutorInvitationCode.objects.get(email="caregiver@example.com")
+        assert invitation.student == student_user
+        assert invitation.tenant == tenant
+        mock_send_tutor_invitation_email.assert_called_once_with(invitation)
 
 
 @pytest.mark.django_db

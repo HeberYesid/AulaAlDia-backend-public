@@ -5,6 +5,7 @@ from django.core.mail import send_mail
 from django.conf import settings
 from django.template.loader import render_to_string
 from .models import User
+from .tenant_context import resolve_invitation_tenant
 
 logger = logging.getLogger(__name__)
 
@@ -142,9 +143,13 @@ def send_teacher_invitation_email(invitation) -> None:
         )
 
     frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173")
+    tenant = resolve_invitation_tenant(invitation)
+    register_url = f"{frontend_url}/register-teacher?code={invitation.code}"
+    if tenant:
+        register_url = f"{register_url}&tenant_id={tenant.public_id}"
     context = {
         "invitation": invitation,
-        "register_url": f"{frontend_url}/register-teacher",
+        "register_url": register_url,
     }
     subject = "Invitación para registrarse como Profesor - AulaAlDía"
     plain_text = render_to_string("emails/teacher_invitation.txt", context)
@@ -170,9 +175,13 @@ def send_tutor_invitation_email(invitation) -> None:
         )
 
     frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173")
+    tenant = resolve_invitation_tenant(invitation)
+    register_url = f"{frontend_url}/register-tutor?code={invitation.code}"
+    if tenant:
+        register_url = f"{register_url}&tenant_id={tenant.public_id}"
     context = {
         "invitation": invitation,
-        "register_url": f"{frontend_url}/register-tutor",
+        "register_url": register_url,
     }
     subject = "Invitación para registrarse como Acudiente - AulaAlDía"
     plain_text = render_to_string("emails/tutor_invitation.txt", context)

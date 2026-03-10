@@ -11,7 +11,12 @@ from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.exceptions import InvalidToken
 
 from .utils import send_verification_code_email, verify_turnstile_token
-from .models import Tenant, TenantCommercialAudit
+from .models import (
+    TeacherInvitationCode,
+    Tenant,
+    TenantCommercialAudit,
+    TutorInvitationCode,
+)
 from .tenant_context import (
     resolve_active_tenant,
     resolve_invitation_tenant,
@@ -23,7 +28,88 @@ User = get_user_model()
 audit_logger = logging.getLogger("aulaaldia.audit")
 
 
-def _assign_user_to_invitation_tenant(user, invitation):
+def _request_ip_address(request):
+    if request is None:
+        return None
+
+    remote_ip = request.META.get("HTTP_X_FORWARDED_FOR")
+    if remote_ip:
+        return remote_ip.split(",")[0].strip()
+    return request.META.get("REMOTE_ADDR")
+
+
+def _validate_turnstile_for_email(email, turnstile_token, request):
+    remote_ip = _request_ip_address(request)
+    preview = (turnstile_token or "")[:20]
+    print(f"🔍 Validando Turnstile - Token: {preview}... | IP: {remote_ip}")
+
+    if not verify_turnstile_token(turnstile_token, remote_ip):
+        print(f"❌ Turnstile falló para {email}")
+        raise serializers.ValidationError(
+            {"turnstile_token": "Verificación de seguridad fallida. Intenta de nuevo."}
+        )
+
+    print(f"✅ Turnstile validado correctamente para {email}")
+
+
+def _validate_tenant_scoped_registration(attrs, request):
+    email = attrs.get("email", "").lower().strip()
+    turnstile_token = attrs.get("turnstile_token")
+
+    if User.objects.filter(email=email).exists():
+        raise serializers.ValidationError({"email": "Este email ya está registrado."})
+
+    tenant = resolve_request_tenant(request)
+    if tenant is None:
+        raise serializers.ValidationError(
+            {"tenant": "Debes registrar el usuario desde una institución activa."}
+        )
+
+    _validate_turnstile_for_email(email, turnstile_token, request)
+    attrs["email"] = email
+    attrs["tenant"] = tenant
+    return attrs
+
+
+def _validate_invitation_registration(attrs, request, invitation_model):
+    email = attrs.get("email", "").lower().strip()
+    turnstile_token = attrs.get("turnstile_token")
+    invitation_code = attrs.get("invitation_code", "").strip().upper()
+
+    if User.objects.filter(email=email).exists():
+        raise serializers.ValidationError({"email": "Este email ya está registrado."})
+
+    _validate_turnstile_for_email(email, turnstile_token, request)
+
+    related_fields = ["tenant"]
+    if invitation_model is TutorInvitationCode:
+        related_fields.extend(["student", "student__tutor"])
+
+    invitation = (
+        invitation_model.objects.select_related(*related_fields)
+        .filter(code=invitation_code)
+        .first()
+    )
+    if invitation is None:
+        raise serializers.ValidationError(
+            {"invitation_code": "Código de invitación inválido."}
+        )
+
+    if invitation.used:
+        raise serializers.ValidationError(
+            {"invitation_code": "Este código ya ha sido utilizado."}
+        )
+
+    if not invitation.is_valid():
+        raise serializers.ValidationError(
+            {"invitation_code": "Este código ha expirado."}
+        )
+
+    if invitation.email.lower() != email:
+        raise serializers.ValidationError(
+            {"email": "Este email no corresponde al código de invitación."}
+        )
+
     tenant = resolve_invitation_tenant(invitation)
     if tenant is None:
         raise serializers.ValidationError(
@@ -34,34 +120,97 @@ def _assign_user_to_invitation_tenant(user, invitation):
             }
         )
 
-    if user.tenant_id and user.tenant_id != tenant.id:
+    request_tenant = resolve_request_tenant(request)
+    if request_tenant and request_tenant.id != tenant.id:
         raise serializers.ValidationError(
             {
                 "invitation_code": (
-                    "El usuario ya pertenece a otra institución y no puede unirse a una segunda."
+                    "Esta invitación pertenece a otra institución activa."
                 )
             }
         )
 
-    invitation_tenant_id = getattr(invitation, "tenant_id", None)
-    if invitation_tenant_id is None:
-        invitation.tenant = tenant
-        invitation.save(update_fields=["tenant"])
+    if invitation_model is TutorInvitationCode:
+        if not invitation.student_id:
+            raise serializers.ValidationError(
+                {
+                    "invitation_code": (
+                        "Esta invitación de acudiente no está vinculada a un estudiante."
+                    )
+                }
+            )
 
-    if user.tenant_id != tenant.id:
-        user.tenant = tenant
-    if user.active_tenant_id != tenant.id:
-        user.active_tenant = tenant
+        if (
+            invitation.student.tutor_id
+            and invitation.student.tutor.email.lower() != email
+        ):
+            raise serializers.ValidationError(
+                {"invitation_code": ("El estudiante ya tiene un acudiente asociado.")}
+            )
 
-    if user.pk:
-        update_fields = []
-        if user.tenant_id == tenant.id:
-            update_fields.append("tenant")
-        if user.active_tenant_id == tenant.id:
-            update_fields.append("active_tenant")
-        user.save(update_fields=update_fields)
+    attrs["email"] = email
+    attrs["invitation"] = invitation
+    attrs["tenant"] = tenant
+    return attrs
 
-    return tenant
+
+def _create_tenant_scoped_user(validated_data, role, *, send_verification=True):
+    validated_data.pop("turnstile_token", None)
+    tenant = validated_data.pop("tenant")
+
+    email = validated_data["email"].lower().strip()
+    password = validated_data["password"]
+    first_name = validated_data.get("first_name", "")
+    last_name = validated_data.get("last_name", "")
+
+    user = User(
+        username=email,
+        email=email,
+        first_name=first_name,
+        last_name=last_name,
+        role=role,
+        tenant=tenant,
+        active_tenant=tenant,
+    )
+    user.set_password(password)
+    user.is_active = True
+    user.is_email_verified = False
+    user.save()
+
+    if send_verification:
+        send_verification_code_email(user)
+    return user
+
+
+def _create_invited_user(validated_data, role):
+    invitation = validated_data.pop("invitation")
+    validated_data.pop("invitation_code", None)
+
+    with transaction.atomic():
+        user = _create_tenant_scoped_user(
+            validated_data,
+            role,
+            send_verification=False,
+        )
+
+        tenant = user.tenant
+        invitation_updates = []
+        if getattr(invitation, "tenant_id", None) != tenant.id:
+            invitation.tenant = tenant
+            invitation_updates.append("tenant")
+        if invitation_updates:
+            invitation.save(update_fields=invitation_updates)
+
+        if role == User.Roles.TUTOR and invitation.student_id:
+            student = invitation.student
+            if student.tutor_id != user.id:
+                student.tutor = user
+                student.save(update_fields=["tutor"])
+
+        invitation.mark_used(user)
+
+    send_verification_code_email(user)
+    return user
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -72,6 +221,8 @@ class UserSerializer(serializers.ModelSerializer):
     active_tenant_id = serializers.UUIDField(
         source="active_tenant.public_id", read_only=True
     )
+    tutor_email = serializers.EmailField(source="tutor.email", read_only=True)
+    tutor_name = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -89,7 +240,17 @@ class UserSerializer(serializers.ModelSerializer):
             "is_global_admin",
             "support_access_expires_at",
             "active_tenant_id",
+            "tutor_email",
+            "tutor_name",
         ]
+
+    def get_tutor_name(self, obj):
+        tutor = getattr(obj, "tutor", None)
+        if not tutor:
+            return ""
+
+        full_name = f"{tutor.first_name} {tutor.last_name}".strip()
+        return full_name or tutor.email
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -111,77 +272,12 @@ class RegisterSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
-        email = attrs.get("email", "").lower().strip()
-        turnstile_token = attrs.get("turnstile_token")
-
-        # Check if user already exists
-        if User.objects.filter(email=email).exists():
-            raise serializers.ValidationError(
-                {"email": "Este email ya está registrado."}
-            )
-
         request = self.context.get("request")
-        tenant = resolve_request_tenant(request)
-        if tenant is None:
-            raise serializers.ValidationError(
-                {"tenant": ("Debes registrar el usuario desde una institución activa.")}
-            )
-
-        attrs["tenant"] = tenant
-
-        # Get client IP from request context
-        remote_ip = None
-        if request:
-            remote_ip = request.META.get("HTTP_X_FORWARDED_FOR")
-            if remote_ip:
-                remote_ip = remote_ip.split(",")[0].strip()
-            else:
-                remote_ip = request.META.get("REMOTE_ADDR")
-
-        print(
-            f"🔍 Validando Turnstile - Token: {turnstile_token[:20]}... | IP: {remote_ip}"
-        )
-
-        if not verify_turnstile_token(turnstile_token, remote_ip):
-            print(f"❌ Turnstile falló para {email}")
-            raise serializers.ValidationError(
-                {
-                    "turnstile_token": "Verificación de seguridad fallida. Intenta de nuevo."
-                }
-            )
-
-        print(f"✅ Turnstile validado correctamente para {email}")
-        return attrs
+        return _validate_tenant_scoped_registration(attrs, request)
 
     def create(self, validated_data):
-        # Remove turnstile_token from validated_data as it's not a model field
-        validated_data.pop("turnstile_token", None)
-        tenant = validated_data.pop("tenant")
-
-        email = validated_data["email"].lower().strip()
-        password = validated_data["password"]
-        first_name = validated_data.get("first_name", "")
-        last_name = validated_data.get("last_name", "")
         role = validated_data.get("role", User.Roles.STUDENT)
-
-        # Use email as username for simplicity
-        user = User(
-            username=email,
-            email=email,
-            first_name=first_name,
-            last_name=last_name,
-            role=role,
-            tenant=tenant,
-            active_tenant=tenant,
-        )
-        user.set_password(password)
-        user.is_active = True
-        user.is_email_verified = False
-        user.save()
-
-        # Send verification code email
-        send_verification_code_email(user)
-        return user
+        return _create_tenant_scoped_user(validated_data, role)
 
 
 class LoginSerializer(serializers.Serializer):
@@ -375,86 +471,11 @@ class RegisterTeacherSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
-        email = attrs.get("email", "").lower().strip()
-        invitation_code = attrs.get("invitation_code", "").strip()
-        turnstile_token = attrs.get("turnstile_token")
-
-        # Verify Turnstile token
         request = self.context.get("request")
-        remote_ip = None
-        if request:
-            remote_ip = request.META.get("HTTP_X_FORWARDED_FOR")
-            if remote_ip:
-                remote_ip = remote_ip.split(",")[0].strip()
-            else:
-                remote_ip = request.META.get("REMOTE_ADDR")
-
-        if not verify_turnstile_token(turnstile_token, remote_ip):
-            raise serializers.ValidationError(
-                "Verificación de seguridad fallida. Intenta de nuevo."
-            )
-
-        # Verificar código de invitación
-        from .models import TeacherInvitationCode
-
-        try:
-            invitation = TeacherInvitationCode.objects.get(code=invitation_code)
-        except TeacherInvitationCode.DoesNotExist:
-            raise serializers.ValidationError(
-                {"invitation_code": "Código de invitación inválido."}
-            )
-
-        if invitation.used:
-            raise serializers.ValidationError(
-                {"invitation_code": "Este código ya ha sido utilizado."}
-            )
-
-        if not invitation.is_valid():
-            raise serializers.ValidationError(
-                {"invitation_code": "Este código ha expirado."}
-            )
-
-        # Verificar que el email coincida con el de la invitación
-        if invitation.email.lower() != email:
-            raise serializers.ValidationError(
-                {"email": "Este email no corresponde al código de invitación."}
-            )
-
-        attrs["invitation"] = invitation
-        return attrs
+        return _validate_invitation_registration(attrs, request, TeacherInvitationCode)
 
     def create(self, validated_data):
-        # Remove non-model fields
-        invitation = validated_data.pop("invitation")
-        validated_data.pop("invitation_code", None)
-        validated_data.pop("turnstile_token", None)
-
-        email = validated_data["email"].lower().strip()
-        password = validated_data["password"]
-        first_name = validated_data.get("first_name", "")
-        last_name = validated_data.get("last_name", "")
-
-        with transaction.atomic():
-            tenant = resolve_invitation_tenant(invitation)
-            user = User(
-                username=email,
-                email=email,
-                first_name=first_name,
-                last_name=last_name,
-                role=User.Roles.TEACHER,
-                tenant=tenant,
-                active_tenant=tenant,
-            )
-            user.set_password(password)
-            user.is_active = True
-            user.is_email_verified = False
-            user.save()
-
-            _assign_user_to_invitation_tenant(user, invitation)
-            invitation.mark_used(user)
-
-        send_verification_code_email(user)
-        return user
+        return _create_invited_user(validated_data, User.Roles.TEACHER)
 
 
 class RegisterTutorSerializer(serializers.ModelSerializer):
@@ -474,82 +495,11 @@ class RegisterTutorSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
-        email = attrs.get("email", "").lower().strip()
-        invitation_code = attrs.get("invitation_code", "").strip()
-        turnstile_token = attrs.get("turnstile_token")
-
         request = self.context.get("request")
-        remote_ip = None
-        if request:
-            remote_ip = request.META.get("HTTP_X_FORWARDED_FOR")
-            if remote_ip:
-                remote_ip = remote_ip.split(",")[0].strip()
-            else:
-                remote_ip = request.META.get("REMOTE_ADDR")
-
-        if not verify_turnstile_token(turnstile_token, remote_ip):
-            raise serializers.ValidationError(
-                "Verificación de seguridad fallida. Intenta de nuevo."
-            )
-
-        from .models import TutorInvitationCode
-
-        try:
-            invitation = TutorInvitationCode.objects.get(code=invitation_code)
-        except TutorInvitationCode.DoesNotExist:
-            raise serializers.ValidationError(
-                {"invitation_code": "Código de invitación inválido."}
-            )
-
-        if invitation.used:
-            raise serializers.ValidationError(
-                {"invitation_code": "Este código ya ha sido utilizado."}
-            )
-
-        if not invitation.is_valid():
-            raise serializers.ValidationError(
-                {"invitation_code": "Este código ha expirado."}
-            )
-
-        if invitation.email.lower() != email:
-            raise serializers.ValidationError(
-                {"email": "Este email no corresponde al código de invitación."}
-            )
-
-        attrs["invitation"] = invitation
-        return attrs
+        return _validate_invitation_registration(attrs, request, TutorInvitationCode)
 
     def create(self, validated_data):
-        invitation = validated_data.pop("invitation")
-        validated_data.pop("invitation_code", None)
-        validated_data.pop("turnstile_token", None)
-
-        email = validated_data["email"].lower().strip()
-        password = validated_data["password"]
-        first_name = validated_data.get("first_name", "")
-        last_name = validated_data.get("last_name", "")
-
-        with transaction.atomic():
-            tenant = resolve_invitation_tenant(invitation)
-            user = User(
-                username=email,
-                email=email,
-                first_name=first_name,
-                last_name=last_name,
-                role=User.Roles.TUTOR,
-                tenant=tenant,
-                active_tenant=tenant,
-            )
-            user.set_password(password)
-            user.is_active = True
-            user.is_email_verified = False
-            user.save()
-
-            _assign_user_to_invitation_tenant(user, invitation)
-            invitation.mark_used(user)
-
-        send_verification_code_email(user)
-        return user
+        return _create_invited_user(validated_data, User.Roles.TUTOR)
 
 
 class ContactMessageSerializer(serializers.Serializer):
@@ -643,8 +593,17 @@ class GoogleLoginSerializer(serializers.Serializer):
 
 
 class CompleteGoogleRegistrationSerializer(serializers.Serializer):
-    role = serializers.ChoiceField(choices=["TEACHER", "TUTOR"], required=True)
-    invitation_code = serializers.CharField(required=True)
+    invitation_code = serializers.CharField(required=True, max_length=12)
+
+    def validate_invitation_code(self, value):
+        return value.strip().upper()
+
+
+class StudentTutorInvitationSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+    def validate_email(self, value):
+        return value.strip().lower()
 
 
 class CreateTenantSerializer(serializers.Serializer):
