@@ -5,9 +5,11 @@ from django.db import transaction
 from django.utils.decorators import method_decorator
 from django.utils.text import slugify
 from datetime import timedelta
+from math import ceil
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status, permissions, serializers
+from rest_framework.exceptions import AuthenticationFailed
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 from django.conf import settings
@@ -60,6 +62,10 @@ from .ratelimit import (
     ratelimit_strict_auth,
     ratelimit_email,
     apply_ratelimit,
+    FAILED_LOGIN_ATTEMPT_LIMIT,
+    clear_failed_login_attempts,
+    get_failed_login_lockout_seconds,
+    register_failed_login_attempt,
 )
 from .permissions import IsGlobalAdmin, IsStudent
 from .tenant_context import resolve_active_tenant
@@ -111,6 +117,22 @@ def _auto_revoke_support_access(user, reason, request=None):
         },
     )
     return True
+
+
+def _failed_login_lockout_response(retry_after_seconds):
+    wait_minutes = max(1, ceil(retry_after_seconds / 60))
+    return Response(
+        {
+            "detail": (
+                "Has superado el máximo de "
+                f"{FAILED_LOGIN_ATTEMPT_LIMIT} intentos fallidos. "
+                f"Intenta de nuevo en {wait_minutes} minutos."
+            ),
+            "error": "login_temporarily_locked",
+            "retry_after": retry_after_seconds,
+        },
+        status=status.HTTP_429_TOO_MANY_REQUESTS,
+    )
 
 
 def _tenant_commercial_snapshot(tenant: Tenant) -> dict:
@@ -247,7 +269,6 @@ class RegisterView(APIView):
         )
 
 
-@method_decorator(ratelimit_auth, name="post")
 class LoginView(APIView):
     permission_classes = [permissions.AllowAny]
 
@@ -258,8 +279,23 @@ class LoginView(APIView):
         responses={200: LoginSerializer},
     )
     def post(self, request):
+        email = request.data.get("email", "")
+        client_ip = _request_ip_address(request)
+        retry_after_seconds = get_failed_login_lockout_seconds(email, client_ip)
+        if retry_after_seconds:
+            return _failed_login_lockout_response(retry_after_seconds)
+
         serializer = LoginSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except AuthenticationFailed as exc:
+            if exc.get_codes() == "invalid_credentials":
+                retry_after_seconds = register_failed_login_attempt(email, client_ip)
+                if retry_after_seconds:
+                    return _failed_login_lockout_response(retry_after_seconds)
+            raise
+
+        clear_failed_login_attempts(email, client_ip)
         return Response(serializer.validated_data, status=status.HTTP_200_OK)
 
 

@@ -37,46 +37,99 @@ def enable_ratelimit(settings):
 
 @pytest.mark.django_db
 class TestRateLimitLogin:
-    """Test rate limiting on login endpoint"""
+    """Test failed-login lockout on login endpoint"""
 
-    @patch("accounts.serializers.verify_turnstile_token", return_value=True)
-    def test_login_allows_5_attempts(self, mock_turnstile, api_client):
-        """Test that 5 login attempts are allowed within the rate limit"""
+    def test_login_allows_two_failed_attempts(self, api_client):
+        """Test that two invalid login attempts still return auth errors."""
+        User.objects.create_user(
+            username="test@example.com",
+            email="test@example.com",
+            password="correctpass123",
+            is_email_verified=True,
+        )
+
         url = reverse("login")
         data = {
             "email": "test@example.com",
             "password": "wrongpassword",
-            "turnstile_token": "test-token",
+        }
+        request_meta = {
+            "REMOTE_ADDR": "203.0.113.20",
+            "HTTP_X_FORWARDED_FOR": "203.0.113.20",
         }
 
-        # First 5 attempts should not be rate limited
-        # They may fail authentication, but should not return 429
-        for i in range(5):
-            response = api_client.post(url, data, format="json")
-            # Should be 400 or 401 (auth failure), NOT 429 (rate limit)
+        for _ in range(2):
+            response = api_client.post(url, data, format="json", **request_meta)
             assert response.status_code in [
                 status.HTTP_400_BAD_REQUEST,
                 status.HTTP_401_UNAUTHORIZED,
-            ], f"Attempt {i + 1} should not be rate limited"
+            ]
 
-    @patch("accounts.serializers.verify_turnstile_token", return_value=True)
-    def test_login_blocks_6th_attempt(self, mock_turnstile, api_client):
-        """Test that the 6th login attempt is blocked by rate limiting"""
+    def test_login_blocks_third_failed_attempt_for_five_minutes(self, api_client):
+        """Test that the third invalid login attempt triggers a 5-minute lockout."""
+        User.objects.create_user(
+            username="test@example.com",
+            email="test@example.com",
+            password="correctpass123",
+            is_email_verified=True,
+        )
+
         url = reverse("login")
         data = {
             "email": "test@example.com",
             "password": "wrongpassword",
-            "turnstile_token": "test-token",
+        }
+        request_meta = {
+            "REMOTE_ADDR": "203.0.113.21",
+            "HTTP_X_FORWARDED_FOR": "203.0.113.21",
         }
 
-        # Make 5 attempts
-        for _ in range(5):
-            api_client.post(url, data, format="json")
+        for _ in range(2):
+            response = api_client.post(url, data, format="json", **request_meta)
+            assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
-        # 6th attempt should be rate limited
-        response = api_client.post(url, data, format="json")
+        response = api_client.post(url, data, format="json", **request_meta)
         assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
-        assert "Demasiados intentos" in response.json()["detail"]
+        assert response.json()["error"] == "login_temporarily_locked"
+        assert response.json()["retry_after"] >= 299
+
+        follow_up_response = api_client.post(url, data, format="json", **request_meta)
+        assert follow_up_response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+
+    def test_login_success_clears_failed_attempt_counter(self, api_client):
+        """Test that a successful authentication resets prior failed attempts."""
+        User.objects.create_user(
+            username="test@example.com",
+            email="test@example.com",
+            password="correctpass123",
+            is_email_verified=True,
+        )
+
+        url = reverse("login")
+        request_meta = {
+            "REMOTE_ADDR": "203.0.113.22",
+            "HTTP_X_FORWARDED_FOR": "203.0.113.22",
+        }
+
+        wrong_data = {
+            "email": "test@example.com",
+            "password": "wrongpassword",
+        }
+
+        for _ in range(2):
+            response = api_client.post(url, wrong_data, format="json", **request_meta)
+            assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+        success_response = api_client.post(
+            url,
+            {"email": "test@example.com", "password": "correctpass123"},
+            format="json",
+            **request_meta,
+        )
+        assert success_response.status_code == status.HTTP_200_OK
+
+        retry_response = api_client.post(url, wrong_data, format="json", **request_meta)
+        assert retry_response.status_code == status.HTTP_401_UNAUTHORIZED
 
 
 @pytest.mark.django_db
@@ -250,26 +303,34 @@ class TestRateLimitChangePassword:
 class TestRateLimitResponse:
     """Test the format of rate limit error responses"""
 
-    @patch("accounts.serializers.verify_turnstile_token", return_value=True)
-    def test_rate_limit_response_format(self, mock_turnstile, api_client):
+    def test_rate_limit_response_format(self, api_client):
         """Test that rate limit responses have correct format"""
+        User.objects.create_user(
+            username="test@example.com",
+            email="test@example.com",
+            password="correctpass123",
+            is_email_verified=True,
+        )
+
         url = reverse("login")
         data = {
             "email": "test@example.com",
             "password": "wrongpassword",
-            "turnstile_token": "test-token",
+        }
+        request_meta = {
+            "REMOTE_ADDR": "203.0.113.23",
+            "HTTP_X_FORWARDED_FOR": "203.0.113.23",
         }
 
-        # Trigger rate limit
-        for _ in range(6):
-            response = api_client.post(url, data, format="json")
+        for _ in range(3):
+            response = api_client.post(url, data, format="json", **request_meta)
 
-        # Check response format
         assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
         response_data = response.json()
         assert "detail" in response_data
         assert "error" in response_data
-        assert response_data["error"] == "rate_limit_exceeded"
+        assert "retry_after" in response_data
+        assert response_data["error"] == "login_temporarily_locked"
         assert isinstance(response_data["detail"], str)
 
 
@@ -281,6 +342,13 @@ class TestRateLimitIntegration:
     @patch("accounts.serializers.verify_turnstile_token", return_value=True)
     def test_rate_limits_are_independent_per_endpoint(self, mock_turnstile, api_client):
         """Test that rate limits are tracked separately for each endpoint"""
+        User.objects.create_user(
+            username="test@example.com",
+            email="test@example.com",
+            password="correctpass123",
+            is_email_verified=True,
+        )
+
         login_url = reverse("login")
         register_url = reverse("register")
         request_meta = {
@@ -291,7 +359,6 @@ class TestRateLimitIntegration:
         login_data = {
             "email": "test@example.com",
             "password": "wrongpassword",
-            "turnstile_token": "test-token",
         }
 
         register_data = {
@@ -300,11 +367,12 @@ class TestRateLimitIntegration:
             "turnstile_token": "test-token",
         }
 
-        # Make 5 login attempts
-        for _ in range(5):
-            api_client.post(login_url, login_data, format="json", **request_meta)
+        for _ in range(2):
+            response = api_client.post(
+                login_url, login_data, format="json", **request_meta
+            )
+            assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
-        # Register should still work (independent limit)
         response = api_client.post(
             register_url,
             register_data,
@@ -313,17 +381,11 @@ class TestRateLimitIntegration:
         )
         assert response.status_code != status.HTTP_429_TOO_MANY_REQUESTS
 
-        # Login should be blocked shortly after crossing threshold
-        blocked = False
-        for _ in range(3):
-            response = api_client.post(
-                login_url,
-                login_data,
-                format="json",
-                **request_meta,
-            )
-            if response.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
-                blocked = True
-                break
+        blocked_response = api_client.post(
+            login_url,
+            login_data,
+            format="json",
+            **request_meta,
+        )
 
-        assert blocked is True
+        assert blocked_response.status_code == status.HTTP_429_TOO_MANY_REQUESTS

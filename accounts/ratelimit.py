@@ -6,11 +6,18 @@ against brute force attacks, abuse, and excessive API usage.
 """
 
 import logging
+from datetime import timedelta
 from functools import wraps
+from hashlib import sha256
+from django.conf import settings
+from django.core.cache import caches
 from django.http import JsonResponse
+from django.utils import timezone
 
 
 audit_logger = logging.getLogger("aulaaldia.audit")
+FAILED_LOGIN_ATTEMPT_LIMIT = 3
+FAILED_LOGIN_LOCKOUT_SECONDS = 5 * 60
 
 
 def _request_ip(request):
@@ -18,6 +25,89 @@ def _request_ip(request):
     if forwarded:
         return forwarded.split(",")[0].strip()
     return request.META.get("REMOTE_ADDR")
+
+
+def _ratelimit_cache():
+    cache_alias = getattr(settings, "RATELIMIT_USE_CACHE", "default")
+
+    try:
+        return caches[cache_alias]
+    except Exception:
+        return caches["default"]
+
+
+def _failed_login_cache_key(email, ip_address):
+    normalized_email = (email or "").lower().strip()
+    normalized_ip = (ip_address or "unknown").strip() or "unknown"
+    fingerprint = sha256(
+        f"{normalized_email}|{normalized_ip}".encode("utf-8")
+    ).hexdigest()
+    return f"auth:failed-login:{fingerprint}"
+
+
+def get_failed_login_lockout_seconds(email, ip_address):
+    if not email:
+        return 0
+
+    cache_backend = _ratelimit_cache()
+    cache_key = _failed_login_cache_key(email, ip_address)
+    entry = cache_backend.get(cache_key)
+    if not entry:
+        return 0
+
+    blocked_until = entry.get("blocked_until")
+    if not blocked_until:
+        return 0
+
+    remaining_seconds = int((blocked_until - timezone.now()).total_seconds())
+    if remaining_seconds > 0:
+        return remaining_seconds
+
+    cache_backend.delete(cache_key)
+    return 0
+
+
+def register_failed_login_attempt(email, ip_address):
+    if not email:
+        return 0
+
+    cache_backend = _ratelimit_cache()
+    cache_key = _failed_login_cache_key(email, ip_address)
+    now = timezone.now()
+    entry = cache_backend.get(cache_key) or {}
+
+    blocked_until = entry.get("blocked_until")
+    if blocked_until and blocked_until > now:
+        return int((blocked_until - now).total_seconds())
+
+    expires_at = entry.get("expires_at")
+    if expires_at and expires_at <= now:
+        entry = {}
+
+    failure_count = int(entry.get("count", 0)) + 1
+    payload = {
+        "count": failure_count,
+        "expires_at": now + timedelta(seconds=FAILED_LOGIN_LOCKOUT_SECONDS),
+        "blocked_until": None,
+    }
+
+    if failure_count >= FAILED_LOGIN_ATTEMPT_LIMIT:
+        payload["blocked_until"] = now + timedelta(seconds=FAILED_LOGIN_LOCKOUT_SECONDS)
+
+    cache_backend.set(cache_key, payload, timeout=FAILED_LOGIN_LOCKOUT_SECONDS)
+
+    if payload["blocked_until"]:
+        return FAILED_LOGIN_LOCKOUT_SECONDS
+
+    return 0
+
+
+def clear_failed_login_attempts(email, ip_address):
+    if not email:
+        return
+
+    cache_backend = _ratelimit_cache()
+    cache_backend.delete(_failed_login_cache_key(email, ip_address))
 
 
 def ratelimit_handler(request, exception):

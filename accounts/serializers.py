@@ -23,6 +23,7 @@ from .tenant_context import (
     resolve_request_tenant,
 )
 from .jwt_utils import issue_tenant_scoped_tokens, tenant_claim_value, NULL_TENANT_CLAIM
+from .ratelimit import clear_failed_login_attempts
 
 User = get_user_model()
 audit_logger = logging.getLogger("aulaaldia.audit")
@@ -309,7 +310,9 @@ class LoginSerializer(serializers.Serializer):
                     "ip": client_ip,
                 },
             )
-            raise AuthenticationFailed("Credenciales inválidas.")
+            raise AuthenticationFailed(
+                "Credenciales inválidas.", code="invalid_credentials"
+            )
 
         if not user.check_password(password):
             audit_logger.warning(
@@ -322,7 +325,11 @@ class LoginSerializer(serializers.Serializer):
                     "ip": client_ip,
                 },
             )
-            raise AuthenticationFailed("Credenciales inválidas.")
+            raise AuthenticationFailed(
+                "Credenciales inválidas.", code="invalid_credentials"
+            )
+
+        clear_failed_login_attempts(email, client_ip)
 
         if not user.is_email_verified:
             audit_logger.warning(
@@ -336,7 +343,8 @@ class LoginSerializer(serializers.Serializer):
                 },
             )
             raise AuthenticationFailed(
-                "Debes verificar tu correo con el código de 6 dígitos para iniciar sesión."
+                "Debes verificar tu correo con el código de 6 dígitos para iniciar sesión.",
+                code="email_not_verified",
             )
 
         # Capture previous login info before updating
