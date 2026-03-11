@@ -2,6 +2,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
+from accounts.models import Tenant
 from courses.models import Subject, Observation, Notification
 
 User = get_user_model()
@@ -227,13 +228,40 @@ class TestObservationAPI:
             self.URL,
             {
                 "student_email": student_user.email,
-                "category": "TARDINESS",
-                "title": "Late arrival",
-                "description": "Arrived late for school.",
+                "category": "OTHER",
+                "title": "Seguimiento general",
+                "description": "Observación general sin materia asociada.",
             },
         )
         assert response.status_code == 201
         assert response.data["subject"] is None
+
+    def test_teacher_can_create_without_subject_in_active_tenant(
+        self, teacher_client, teacher_user, student_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Observador", slug="observador")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        response = teacher_client.post(
+            self.URL,
+            {
+                "student_email": student_user.email,
+                "category": "OTHER",
+                "title": "Observación general",
+                "description": "Debe quedar visible dentro del tenant activo.",
+            },
+        )
+
+        assert response.status_code == 201
+        assert response.data["subject"] is None
+        assert Observation.objects.get(id=response.data["id"]).tenant_id == tenant.id
+
+        list_response = teacher_client.get(self.URL)
+        assert list_response.status_code == 200
+        assert len(list_response.data) == 1
+        assert list_response.data[0]["id"] == response.data["id"]
 
     def test_student_cannot_create_observation(
         self, authenticated_client, teacher_user
@@ -264,9 +292,9 @@ class TestObservationAPI:
             {
                 "student_email": student_user.email,
                 "subject": subject.id,
-                "category": "ABSENCE",
-                "title": "Absent",
-                "description": "Was absent.",
+                "category": "OTHER",
+                "title": "Seguimiento",
+                "description": "Observación para el estudiante.",
             },
         )
         # Create another student and observation
@@ -315,7 +343,7 @@ class TestObservationAPI:
             self.URL,
             {
                 "student_email": other_student.email,
-                "category": "POSITIVE",
+                "category": "OTHER",
                 "title": "Second",
                 "description": "Second obs.",
             },
@@ -338,9 +366,9 @@ class TestObservationAPI:
             {
                 "student_email": student_with_tutor.email,
                 "subject": subject.id,
-                "category": "TARDINESS",
-                "title": "Late",
-                "description": "Was late.",
+                "category": "OTHER",
+                "title": "Seguimiento tutor",
+                "description": "Observación visible para el acudiente.",
             },
         )
         # Observation for another student (not tutor's)
@@ -406,7 +434,7 @@ class TestObservationAPI:
             {
                 "student_email": student_user.email,
                 "subject": subject.id,
-                "category": "ABSENCE",
+                "category": "OTHER",
                 "title": "Admin delete",
                 "description": "Admin should be able to delete.",
             },
@@ -427,6 +455,50 @@ class TestObservationAPI:
         )
         assert response.status_code == 400
 
+    def test_removed_category_cannot_be_created(self, teacher_client, student_user):
+        response = teacher_client.post(
+            self.URL,
+            {
+                "student_email": student_user.email,
+                "category": "POSITIVE",
+                "title": "Test",
+                "description": "Should fail.",
+            },
+        )
+        assert response.status_code == 400
+        assert "category" in response.data
+
+    def test_teacher_can_search_student_options_by_name(
+        self, teacher_client, student_user, create_user
+    ):
+        student_user.first_name = "Carlos"
+        student_user.last_name = "Ramirez"
+        student_user.save(update_fields=["first_name", "last_name"])
+        create_user(
+            email="ana@example.com",
+            username="ana@example.com",
+            role=User.Roles.STUDENT,
+            first_name="Ana",
+            last_name="Lopez",
+        )
+
+        response = teacher_client.get(f"{self.URL}student-options/?search=car")
+
+        assert response.status_code == 200
+        assert response.data == [
+            {
+                "id": student_user.id,
+                "email": student_user.email,
+                "full_name": "Carlos Ramirez",
+            }
+        ]
+
+    def test_student_options_requires_minimum_search_length(self, teacher_client):
+        response = teacher_client.get(f"{self.URL}student-options/?search=a")
+
+        assert response.status_code == 200
+        assert response.data == []
+
     def test_filter_by_category(self, teacher_client, student_user, subject):
         teacher_client.post(
             self.URL,
@@ -441,15 +513,15 @@ class TestObservationAPI:
             self.URL,
             {
                 "student_email": student_user.email,
-                "category": "POSITIVE",
+                "category": "OTHER",
                 "title": "Good",
                 "description": "Good behavior.",
             },
         )
-        response = teacher_client.get(f"{self.URL}?category=POSITIVE")
+        response = teacher_client.get(f"{self.URL}?category=OTHER")
         assert response.status_code == 200
         assert len(response.data) == 1
-        assert response.data[0]["category"] == "POSITIVE"
+        assert response.data[0]["category"] == "OTHER"
 
     def test_filter_by_subject(self, teacher_client, student_user, subject):
         teacher_client.post(

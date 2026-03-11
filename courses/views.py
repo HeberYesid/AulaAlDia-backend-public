@@ -22,6 +22,7 @@ from .models import (
     Exercise,
     StudentExerciseResult,
     CalendarEvent,
+    Notification,
     Observation,
     Absence,
     AcademicPeriod,
@@ -31,7 +32,6 @@ from .models import (
     get_academic_settings_for_tenant,
     validate_grade_value_for_tenant,
 )
-from notifications.models import Notification
 from .serializers import (
     SubjectSerializer,
     EnrollmentSerializer,
@@ -1156,9 +1156,9 @@ class NotificationViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         """Return notifications for the current user"""
-        return Notification.objects.filter(recipient=self.request.user).order_by(
-            "-created_at"
-        )
+        qs = Notification.objects.filter(user=self.request.user)
+        qs = _tenant_scope_or_none(qs, "tenant", self.request)
+        return qs.order_by("-created_at")
 
     def get_permissions(self):
         # Users can only list and update their own notifications
@@ -1167,9 +1167,7 @@ class NotificationViewSet(viewsets.ModelViewSet):
     @decorators.action(detail=False, methods=["post"], url_path="mark-all-read")
     def mark_all_read(self, request):
         """Mark all notifications as read for current user"""
-        updated = Notification.objects.filter(
-            recipient=request.user, is_read=False
-        ).update(is_read=True)
+        updated = self.get_queryset().filter(is_read=False).update(is_read=True)
         return Response(
             {
                 "message": f"{updated} notificaciones marcadas como le\u00eddas",
@@ -1193,16 +1191,15 @@ class NotificationViewSet(viewsets.ModelViewSet):
     @decorators.action(detail=False, methods=["get"], url_path="unread-count")
     def unread_count(self, request):
         """Get count of unread notifications"""
-        count = Notification.objects.filter(
-            recipient=request.user, is_read=False
-        ).count()
+        count = self.get_queryset().filter(is_read=False).count()
         return Response({"unread_count": count})
 
     @decorators.action(detail=False, methods=["post"], url_path="delete-all")
     def delete_all(self, request):
         """Delete all notifications for current user"""
-        count = Notification.objects.filter(recipient=request.user).count()
-        Notification.objects.filter(recipient=request.user).delete()
+        queryset = self.get_queryset()
+        count = queryset.count()
+        queryset.delete()
         return Response(
             {"message": f"{count} notificaciones eliminadas", "deleted": count}
         )
@@ -1545,7 +1542,7 @@ class ObservationViewSet(viewsets.ModelViewSet):
         return qs
 
     def get_permissions(self):
-        if self.action in ["create"]:
+        if self.action in ["create", "student_options"]:
             return [permissions.IsAuthenticated(), IsTeacherOrAdmin()]
         if self.action in ["update", "partial_update", "destroy"]:
             return [
@@ -1553,6 +1550,43 @@ class ObservationViewSet(viewsets.ModelViewSet):
                 IsTeacherOrAdmin(),
             ]
         return super().get_permissions()
+
+    @decorators.action(detail=False, methods=["get"], url_path="student-options")
+    def student_options(self, request):
+        search = request.query_params.get("search", "").strip()
+        if len(search) < 2:
+            return Response([])
+
+        students = User.objects.filter(role="STUDENT")
+        active_tenant = _active_tenant_for_request(request)
+        if active_tenant is not None:
+            students = students.filter(tenant=active_tenant)
+
+        search_terms = [term for term in search.split() if term]
+        if search_terms:
+            from django.db.models import Q
+
+            query = Q()
+            for term in search_terms:
+                query &= (
+                    Q(first_name__icontains=term)
+                    | Q(last_name__icontains=term)
+                    | Q(email__icontains=term)
+                )
+            students = students.filter(query)
+
+        students = students.order_by("first_name", "last_name", "email")[:10]
+        data = [
+            {
+                "id": student.id,
+                "email": student.email,
+                "full_name": (
+                    f"{student.first_name} {student.last_name}".strip() or student.email
+                ),
+            }
+            for student in students
+        ]
+        return Response(data)
 
     def perform_destroy(self, instance):
         """Only the author teacher or an admin can delete."""

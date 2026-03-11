@@ -463,6 +463,11 @@ class CalendarEventSerializer(serializers.ModelSerializer):
 
 
 class ObservationSerializer(serializers.ModelSerializer):
+    allowed_creation_categories = {
+        Observation.Category.MISBEHAVIOR,
+        Observation.Category.OTHER,
+    }
+
     teacher_name = serializers.SerializerMethodField()
     student_name = serializers.SerializerMethodField()
     student_email = serializers.EmailField(write_only=True, required=True)
@@ -527,15 +532,24 @@ class ObservationSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate_category(self, value):
+        if value not in self.allowed_creation_categories:
+            raise serializers.ValidationError(
+                "La categoría seleccionada no está disponible para nuevas observaciones."
+            )
+        return value
+
     def create(self, validated_data):
         email = validated_data.pop("student_email")
         student = User.objects.get(email=email)
         request = self.context["request"]
         subject = validated_data.get("subject")
+        active_tenant = resolve_active_tenant(request, request.user)
         validated_data["teacher"] = request.user
         validated_data["student"] = student
-        if subject is not None:
-            validated_data["tenant"] = subject.tenant
+        validated_data["tenant"] = (
+            subject.tenant if subject is not None else active_tenant
+        )
         return super().create(validated_data)
 
 

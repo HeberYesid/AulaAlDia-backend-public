@@ -1,24 +1,25 @@
 import pytest
+from rest_framework.test import APIClient
 
-from notifications.models import Notification
+from courses.models import Notification, Subject
 
 
 @pytest.mark.django_db
 class TestCoursesNotificationsAPI:
-    def test_list_uses_notifications_app_model_and_maps_fields(
+    def test_list_uses_course_notifications_model_and_maps_fields(
         self, authenticated_client, student_user, teacher_user
     ):
         Notification.objects.create(
-            recipient=student_user,
-            type=Notification.Type.REPORT_READY,
+            user=student_user,
+            notification_type=Notification.NotificationType.GENERAL,
             title="Boletín listo",
             message="Tu boletín está disponible.",
-            link_url="/my-bulletins",
+            link="/my-bulletins",
             is_read=False,
         )
         Notification.objects.create(
-            recipient=teacher_user,
-            type=Notification.Type.GENERAL,
+            user=teacher_user,
+            notification_type=Notification.NotificationType.GENERAL,
             title="Solo profesor",
             message="No debe aparecer para el estudiante.",
             is_read=False,
@@ -31,7 +32,7 @@ class TestCoursesNotificationsAPI:
 
         item = response.data[0]
         assert item["title"] == "Boletín listo"
-        assert item["notification_type"] == Notification.Type.REPORT_READY
+        assert item["notification_type"] == Notification.NotificationType.GENERAL
         assert item["link"] == "/my-bulletins"
         assert item["is_read"] is False
         assert "time_ago" in item
@@ -40,22 +41,22 @@ class TestCoursesNotificationsAPI:
         self, authenticated_client, student_user, teacher_user
     ):
         Notification.objects.create(
-            recipient=student_user,
-            type=Notification.Type.GENERAL,
+            user=student_user,
+            notification_type=Notification.NotificationType.GENERAL,
             title="N1",
             message="No leída",
             is_read=False,
         )
         Notification.objects.create(
-            recipient=student_user,
-            type=Notification.Type.GENERAL,
+            user=student_user,
+            notification_type=Notification.NotificationType.GENERAL,
             title="N2",
             message="Leída",
             is_read=True,
         )
         Notification.objects.create(
-            recipient=teacher_user,
-            type=Notification.Type.GENERAL,
+            user=teacher_user,
+            notification_type=Notification.NotificationType.GENERAL,
             title="N3",
             message="No leída profesor",
             is_read=False,
@@ -74,10 +75,48 @@ class TestCoursesNotificationsAPI:
 
         assert mark_all_response.status_code == 200
         assert (
-            Notification.objects.filter(recipient=student_user, is_read=False).count()
-            == 0
+            Notification.objects.filter(user=student_user, is_read=False).count() == 0
         )
         assert (
-            Notification.objects.filter(recipient=teacher_user, is_read=False).count()
-            == 1
+            Notification.objects.filter(user=teacher_user, is_read=False).count() == 1
         )
+
+    def test_student_sees_observation_notification_created_by_teacher(
+        self, teacher_user, student_user
+    ):
+        teacher_client = APIClient()
+        teacher_client.force_authenticate(user=teacher_user)
+        student_client = APIClient()
+        student_client.force_authenticate(user=student_user)
+
+        subject = Subject.objects.create(
+            name="Matemáticas",
+            code="MAT101",
+            teacher=teacher_user,
+        )
+
+        response = teacher_client.post(
+            "/api/v1/courses/observations/",
+            {
+                "student_email": student_user.email,
+                "subject": subject.id,
+                "category": "MISBEHAVIOR",
+                "title": "Interrumpe la clase",
+                "description": "Se registró una observación de comportamiento.",
+            },
+        )
+
+        assert response.status_code == 201
+
+        notifications_response = student_client.get("/api/v1/courses/notifications/")
+
+        assert notifications_response.status_code == 200
+        assert len(notifications_response.data) == 1
+        item = notifications_response.data[0]
+        assert (
+            item["notification_type"]
+            == Notification.NotificationType.OBSERVATION_CREATED
+        )
+        assert item["title"] == "📋 Nueva observación: Mal comportamiento"
+        assert "Interrumpe la clase" in item["message"]
+        assert item["link"] == "/observer"
