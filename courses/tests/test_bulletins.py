@@ -140,11 +140,12 @@ class TestAcademicPeriodAPI:
 
     def test_filter_periods_by_is_closed(self, authenticated_client, admin_user):
         AcademicPeriod.objects.create(
-            year=2026, period_number=1, is_closed=False, created_by=admin_user
+            year=2030, period_number=1, is_closed=False, created_by=admin_user
         )
         AcademicPeriod.objects.create(
-            year=2026,
+            year=2030,
             period_number=2,
+            sequence=2,
             is_closed=True,
             closed_at=timezone.now(),
             created_by=admin_user,

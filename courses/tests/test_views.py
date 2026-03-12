@@ -25,7 +25,7 @@ class TestSubjectViewSetAdvanced:
         response = teacher_client.post(url, data, format="json")
 
         assert response.status_code == 201
-        subject = Subject.objects.get(code="MATH201")
+        subject = Subject.objects.get(name="Advanced Math")
         assert subject.teacher == teacher_user
 
     def test_student_cannot_create_subject(self, authenticated_client, student_user):
