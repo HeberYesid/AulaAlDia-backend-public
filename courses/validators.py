@@ -111,14 +111,13 @@ def validate_file_content(file_obj, allowed_types=["csv"]):
             try:
                 head.decode("utf-8")
             except UnicodeDecodeError:
-                try:
-                    head.decode("latin-1")
-                except UnicodeDecodeError:
-                    # Si contiene null bytes es muy sospechoso para un CSV
-                    if b"\x00" in head:
-                        raise ValidationError(
-                            "El archivo parece ser binario, no un CSV válido."
-                        )
+                # Si contiene null bytes es muy sospechoso para un CSV
+                if b"\x00" in head:
+                    raise ValidationError(
+                        "El archivo parece ser binario, no un CSV válido."
+                    )
+                # Opcional: podrías decodificar latin-1 aquí si no es utf-8
+                head.decode("latin-1", errors="ignore")
 
     # 3. Validar otros tipos binarios (PDF, ZIP, IMG)
     # Si detectamos un tipo, verificamos que esté en allowed_types
