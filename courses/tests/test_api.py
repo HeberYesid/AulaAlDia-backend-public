@@ -1,5 +1,6 @@
 import pytest
 from django.urls import reverse
+from accounts.models import Tenant
 from courses.models import Subject, Enrollment, Exercise, StudentExerciseResult
 
 
@@ -45,6 +46,20 @@ class TestSubjectAPI:
         assert response.status_code == 201
         subject = Subject.objects.get(name="Chemistry")
         assert subject.code == Subject.build_internal_code(subject.id)
+
+    def test_create_subject_rejects_similar_name(
+        self, teacher_client, teacher_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio API", slug="colegio-api")
+        assign_user_to_tenant(teacher_user, tenant)
+        Subject.objects.create(name="Historia", tenant=tenant, teacher=teacher_user)
+
+        url = reverse("subject-list")
+        response = teacher_client.post(url, {"name": "Histora"}, format="json")
+
+        assert response.status_code == 400
+        assert "name" in response.data
+        assert "Historia" in str(response.data["name"][0])
 
     def test_get_subject_detail(self, authenticated_client, teacher_user):
         """Test getting subject detail"""

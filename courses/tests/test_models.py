@@ -1,6 +1,7 @@
 import pytest
 from datetime import datetime, date, timezone
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from courses.models import (
     Subject,
     Enrollment,
@@ -35,6 +36,45 @@ class TestSubjectModel:
             name="Physics", code="PHY101", teacher=teacher_user
         )
         assert str(subject) == "PHY101 - Physics"
+
+    def test_subject_rejects_equivalent_name_same_tenant(
+        self, teacher_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Central", slug="colegio-central")
+        assign_user_to_tenant(teacher_user, tenant)
+        Subject.objects.create(name="Historia", tenant=tenant, teacher=teacher_user)
+
+        with pytest.raises(ValidationError) as exc_info:
+            Subject.objects.create(
+                name="  história  ", tenant=tenant, teacher=teacher_user
+            )
+
+        assert "nombre igual o muy parecido" in str(exc_info.value)
+
+    def test_subject_rejects_close_typo_same_tenant(
+        self, teacher_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Norte", slug="colegio-norte")
+        assign_user_to_tenant(teacher_user, tenant)
+        Subject.objects.create(name="Historia", tenant=tenant, teacher=teacher_user)
+
+        with pytest.raises(ValidationError) as exc_info:
+            Subject.objects.create(name="Histora", tenant=tenant, teacher=teacher_user)
+
+        assert "Historia" in str(exc_info.value)
+
+    def test_subject_allows_same_name_in_other_tenant(self, teacher_user):
+        tenant_one = Tenant.objects.create(name="Colegio Uno", slug="colegio-uno")
+        tenant_two = Tenant.objects.create(name="Colegio Dos", slug="colegio-dos")
+        Subject.objects.create(name="Historia", tenant=tenant_one, teacher=teacher_user)
+
+        other_subject = Subject.objects.create(
+            name="Historia",
+            tenant=tenant_two,
+            teacher=teacher_user,
+        )
+
+        assert other_subject.pk is not None
 
 
 @pytest.mark.django_db

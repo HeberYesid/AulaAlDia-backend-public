@@ -118,6 +118,58 @@ class TestSubjectSerializer:
 
         assert "límite de materias" in str(exc_info.value)
 
+    def test_create_subject_rejects_equivalent_name(
+        self, teacher_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(
+            name="Tenant Subject Name",
+            slug="tenant-subject-name",
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        Subject.objects.create(
+            tenant=tenant,
+            name="Historia",
+            teacher=teacher_user,
+        )
+
+        request = MagicMock()
+        request.user = teacher_user
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
+
+        serializer = SubjectSerializer(
+            data={"name": "história"}, context={"request": request}
+        )
+
+        assert not serializer.is_valid()
+        assert "nombre igual o muy parecido" in str(serializer.errors)
+
+    def test_create_subject_rejects_close_typo(
+        self, teacher_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(
+            name="Tenant Subject Typo",
+            slug="tenant-subject-typo",
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        Subject.objects.create(
+            tenant=tenant,
+            name="Historia",
+            teacher=teacher_user,
+        )
+
+        request = MagicMock()
+        request.user = teacher_user
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
+
+        serializer = SubjectSerializer(
+            data={"name": "Histora"}, context={"request": request}
+        )
+
+        assert not serializer.is_valid()
+        assert "Historia" in str(serializer.errors)
+
 
 @pytest.mark.django_db
 class TestEnrollmentSerializer:

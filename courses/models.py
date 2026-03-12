@@ -9,6 +9,13 @@ from django.utils import timezone
 import os
 import uuid
 
+from .validators import (
+    build_subject_name_conflict_message,
+    clean_subject_name,
+    find_similar_subject_name,
+    normalize_subject_name,
+)
+
 User = get_user_model()
 
 DEFAULT_MIN_GRADE = Decimal("1.00")
@@ -442,10 +449,40 @@ class Subject(models.Model):
     def build_internal_code(subject_id: int) -> str:
         return f"MAT-{subject_id:05d}"
 
+    def clean(self):
+        super().clean()
+        self.name = clean_subject_name(self.name)
+        if not self.name:
+            raise ValidationError({"name": "Este campo no puede estar en blanco."})
+
+        if self.pk:
+            original_name = (
+                type(self)
+                .objects.filter(pk=self.pk)
+                .values_list("name", flat=True)
+                .first()
+            )
+            if normalize_subject_name(original_name) == normalize_subject_name(
+                self.name
+            ):
+                return
+
+        conflicting_name = find_similar_subject_name(
+            self.name,
+            self.tenant,
+            exclude_pk=self.pk,
+        )
+        if conflicting_name:
+            raise ValidationError(
+                {"name": build_subject_name_conflict_message(conflicting_name)}
+            )
+
     def save(self, *args, **kwargs):
         needs_internal_code = not self.code
         if needs_internal_code:
             self.code = f"TMP-{uuid.uuid4().hex}"
+
+        self.full_clean()
 
         super().save(*args, **kwargs)
 

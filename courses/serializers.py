@@ -20,7 +20,13 @@ from .models import (
     validate_grade_value_for_tenant,
 )
 from notifications.models import Notification
-from .validators import validate_file_content
+from .validators import (
+    build_subject_name_conflict_message,
+    clean_subject_name,
+    find_similar_subject_name,
+    normalize_subject_name,
+    validate_file_content,
+)
 
 User = get_user_model()
 
@@ -47,6 +53,34 @@ class SubjectSerializer(serializers.ModelSerializer):
         if user and getattr(user, "role", None) == "TUTOR":
             return obj.enrollments.filter(student__tutor=user).count()
         return obj.enrollments.count()
+
+    def validate_name(self, value):
+        cleaned_name = clean_subject_name(value)
+        if not cleaned_name:
+            raise serializers.ValidationError("Este campo no puede estar en blanco.")
+
+        current_name = getattr(self.instance, "name", "")
+        if self.instance and normalize_subject_name(
+            current_name
+        ) == normalize_subject_name(cleaned_name):
+            return cleaned_name
+
+        request = self.context.get("request")
+        tenant = getattr(self.instance, "tenant", None)
+        if request and request.user:
+            tenant = resolve_active_tenant(request, request.user)
+
+        conflicting_name = find_similar_subject_name(
+            cleaned_name,
+            tenant,
+            exclude_pk=getattr(self.instance, "pk", None),
+        )
+        if conflicting_name:
+            raise serializers.ValidationError(
+                build_subject_name_conflict_message(conflicting_name)
+            )
+
+        return cleaned_name
 
     def create(self, validated_data):
         request = self.context["request"]

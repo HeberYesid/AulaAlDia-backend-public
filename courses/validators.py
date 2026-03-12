@@ -1,5 +1,67 @@
+from difflib import SequenceMatcher
+import unicodedata
+
+from django.apps import apps
 import filetype
 from rest_framework.exceptions import ValidationError
+
+
+SUBJECT_NAME_SIMILARITY_THRESHOLD = 0.9
+
+
+def clean_subject_name(value: str) -> str:
+    return " ".join((value or "").split())
+
+
+def normalize_subject_name(value: str) -> str:
+    cleaned_value = clean_subject_name(value)
+    decomposed_value = unicodedata.normalize("NFKD", cleaned_value)
+    without_accents = "".join(
+        character
+        for character in decomposed_value
+        if not unicodedata.combining(character)
+    )
+    return without_accents.casefold()
+
+
+def build_subject_name_conflict_message(conflicting_name: str) -> str:
+    return (
+        "Ya existe una materia con un nombre igual o muy parecido: "
+        f'"{conflicting_name}".'
+    )
+
+
+def find_similar_subject_name(name: str, tenant, exclude_pk=None) -> str | None:
+    normalized_name = normalize_subject_name(name)
+    if not normalized_name:
+        return None
+
+    subject_model = apps.get_model("courses", "Subject")
+    queryset = subject_model.objects.filter(tenant=tenant).only("id", "name")
+    if exclude_pk is not None:
+        queryset = queryset.exclude(pk=exclude_pk)
+
+    best_match_name = None
+    best_match_ratio = 0.0
+    for existing_subject in queryset:
+        existing_normalized_name = normalize_subject_name(existing_subject.name)
+        if not existing_normalized_name:
+            continue
+
+        if existing_normalized_name == normalized_name:
+            return existing_subject.name
+
+        similarity_ratio = SequenceMatcher(
+            None, normalized_name, existing_normalized_name
+        ).ratio()
+        if (
+            similarity_ratio >= SUBJECT_NAME_SIMILARITY_THRESHOLD
+            and similarity_ratio > best_match_ratio
+        ):
+            best_match_ratio = similarity_ratio
+            best_match_name = existing_subject.name
+
+    return best_match_name
 
 
 def validate_file_content(file_obj, allowed_types=["csv"]):
