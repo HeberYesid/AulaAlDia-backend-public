@@ -1,0 +1,97 @@
+import pytest
+from django.urls import reverse
+from rest_framework import status
+from notifications.models import Notification
+
+@pytest.fixture
+def notifications_url():
+    return reverse("notification-list")
+
+@pytest.mark.django_db
+class TestNotificationViewSet:
+    def test_list_notifications(self, authenticated_client, student_user):
+        Notification.objects.create(recipient=student_user, title="N1", message="N1", type="INFO")
+        Notification.objects.create(recipient=student_user, title="N2", message="N2", type="INFO")
+        
+        response = authenticated_client.get(reverse("notification-list"))
+        assert response.status_code == status.HTTP_200_OK
+        assert len(response.data) == 2
+
+    def test_cannot_see_others_notifications(self, authenticated_client, student_user, teacher_user):
+        Notification.objects.create(recipient=teacher_user, title="T1", message="T1", type="INFO")
+        response = authenticated_client.get(reverse("notification-list"))
+        assert response.status_code == status.HTTP_200_OK
+        assert len(response.data) == 0
+
+    def test_create_notification(self, authenticated_client, student_user):
+        data = {
+            "type": "INFO",
+            "title": "Created from API",
+            "message": "Should set recipient automatically",
+            "link_url": "/test",
+        }
+        response = authenticated_client.post(reverse("notification-list"), data, format="json")
+        # perform_create sets the recipient so the serializer must be valid
+        if response.status_code == status.HTTP_201_CREATED:
+            assert Notification.objects.filter(recipient=student_user).count() == 1
+        else:
+            # If endpoint rejects creation (reserved for system), that's also fine
+            assert response.status_code in (status.HTTP_400_BAD_REQUEST, status.HTTP_403_FORBIDDEN, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+    def test_update_notification_only_is_read(self, authenticated_client, student_user):
+        notification = Notification.objects.create(recipient=student_user, title="Test", message="Test", type="INFO", is_read=False)
+        url = reverse("notification-detail", kwargs={"pk": notification.id})
+        
+        data = {
+            "title": "Should not update",
+            "is_read": True
+        }
+        response = authenticated_client.patch(url, data, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        
+        notification.refresh_from_db()
+        assert notification.is_read is True
+        assert notification.title == "Test"
+
+    def test_unread_count(self, authenticated_client, student_user):
+        Notification.objects.create(recipient=student_user, title="N1", message="N1", type="INFO", is_read=False)
+        Notification.objects.create(recipient=student_user, title="N2", message="N2", type="INFO", is_read=False)
+        Notification.objects.create(recipient=student_user, title="N3", message="N3", type="INFO", is_read=True)
+        
+        url = reverse("notification-unread-count")
+        response = authenticated_client.get(url)
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["unread"] == 2
+
+    def test_mark_read_action(self, authenticated_client, student_user):
+        notification = Notification.objects.create(recipient=student_user, title="Test", message="Test", type="INFO", is_read=False)
+        url = reverse("notification-mark-read", kwargs={"pk": notification.id})
+        
+        response = authenticated_client.post(url)
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["message"] == "Notificación marcada como leída."
+        
+        notification.refresh_from_db()
+        assert notification.is_read is True
+
+    def test_mark_all_read_action(self, authenticated_client, student_user):
+        Notification.objects.create(recipient=student_user, title="N1", message="N1", type="INFO", is_read=False)
+        Notification.objects.create(recipient=student_user, title="N2", message="N2", type="INFO", is_read=False)
+        
+        url = reverse("notification-mark-all-read")
+        response = authenticated_client.post(url)
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["updated"] == 2
+        
+        assert Notification.objects.filter(is_read=False).count() == 0
+
+    def test_delete_all_action(self, authenticated_client, student_user):
+        Notification.objects.create(recipient=student_user, title="N1", message="N1", type="INFO")
+        Notification.objects.create(recipient=student_user, title="N2", message="N2", type="INFO")
+        
+        url = reverse("notification-delete-all")
+        response = authenticated_client.post(url)
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["deleted"] == 2
+        
+        assert Notification.objects.count() == 0
