@@ -38,7 +38,7 @@ class SubjectSerializer(serializers.ModelSerializer):
     class Meta:
         model = Subject
         fields = ["id", "name", "code", "teacher", "created_at", "enrollments_count"]
-        read_only_fields = ["teacher", "created_at", "enrollments_count"]
+        read_only_fields = ["code", "teacher", "created_at", "enrollments_count"]
 
     def get_enrollments_count(self, obj):
         """Return the number of students enrolled in this subject"""

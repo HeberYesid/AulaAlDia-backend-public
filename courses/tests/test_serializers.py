@@ -64,7 +64,7 @@ class TestSubjectSerializer:
         request = MagicMock()
         request.user = teacher_user
 
-        data = {"name": "Physics", "code": "PHYS101"}
+        data = {"name": "Physics"}
 
         serializer = SubjectSerializer(data=data, context={"request": request})
         assert serializer.is_valid(), serializer.errors
@@ -72,12 +72,12 @@ class TestSubjectSerializer:
         subject = serializer.save()
         assert subject.teacher == teacher_user
         assert subject.name == "Physics"
+        assert subject.code == Subject.build_internal_code(subject.id)
 
     def test_teacher_field_is_read_only(self):
         """Test that teacher field cannot be set directly"""
         data = {
             "name": "Chemistry",
-            "code": "CHEM101",
             "teacher": 999,  # Should be ignored
         }
 
@@ -109,7 +109,7 @@ class TestSubjectSerializer:
         request.headers = {"X-Tenant-ID": str(tenant.public_id)}
         request.query_params = {}
 
-        data = {"name": "Nueva materia", "code": "SUB-002"}
+        data = {"name": "Nueva materia"}
         serializer = SubjectSerializer(data=data, context={"request": request})
         assert serializer.is_valid(), serializer.errors
 

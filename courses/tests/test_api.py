@@ -38,13 +38,13 @@ class TestSubjectAPI:
         url = reverse("subject-list")
         data = {
             "name": "Chemistry",
-            "code": "CHEM101",
             "description": "Basic Chemistry",
         }
         response = teacher_client.post(url, data, format="json")
 
         assert response.status_code == 201
-        assert Subject.objects.filter(code="CHEM101").exists()
+        subject = Subject.objects.get(name="Chemistry")
+        assert subject.code == Subject.build_internal_code(subject.id)
 
     def test_get_subject_detail(self, authenticated_client, teacher_user):
         """Test getting subject detail"""

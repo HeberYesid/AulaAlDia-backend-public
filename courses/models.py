@@ -438,6 +438,22 @@ class Subject(models.Model):
             )
         ]
 
+    @staticmethod
+    def build_internal_code(subject_id: int) -> str:
+        return f"MAT-{subject_id:05d}"
+
+    def save(self, *args, **kwargs):
+        needs_internal_code = not self.code
+        if needs_internal_code:
+            self.code = f"TMP-{uuid.uuid4().hex}"
+
+        super().save(*args, **kwargs)
+
+        if needs_internal_code:
+            generated_code = self.build_internal_code(self.pk)
+            type(self).objects.filter(pk=self.pk).update(code=generated_code)
+            self.code = generated_code
+
     def __str__(self) -> str:
         return f"{self.code} - {self.name}"
 

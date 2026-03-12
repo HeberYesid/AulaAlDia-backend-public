@@ -24,11 +24,9 @@ class TestSubjectModel:
 
     def test_create_subject(self, teacher_user):
         """Test creating a subject"""
-        subject = Subject.objects.create(
-            name="Mathematics", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Mathematics", teacher=teacher_user)
         assert subject.name == "Mathematics"
-        assert subject.code == "MATH101"
+        assert subject.code == Subject.build_internal_code(subject.id)
         assert subject.teacher == teacher_user
 
     def test_subject_str_representation(self, teacher_user):
