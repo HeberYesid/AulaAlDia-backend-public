@@ -57,6 +57,7 @@ from .ai_service import generate_grading_feedback
 from .services import process_enrollments_csv, process_results_csv
 from .validators import validate_file_content
 from accounts.tenant_context import resolve_active_tenant
+from accounts.audit import TenantOperationAuditMixin
 
 User = get_user_model()
 
@@ -138,7 +139,7 @@ def _ensure_grade_period_is_editable(period: AcademicPeriod | None):
         )
 
 
-class SubjectViewSet(viewsets.ModelViewSet):
+class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     serializer_class = SubjectSerializer
     permission_classes = [permissions.IsAuthenticated]
 
@@ -509,7 +510,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=400)
 
 
-class ExerciseViewSet(viewsets.ModelViewSet):
+class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     serializer_class = ExerciseSerializer
     permission_classes = [permissions.IsAuthenticated]
 
@@ -770,7 +771,7 @@ class EnrollmentResultsView(viewsets.ViewSet):
         )
 
 
-class StudentExerciseResultViewSet(viewsets.ModelViewSet):
+class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     """
     ViewSet for managing individual student exercise results.
     Allows teachers and admins to create and update result scores.
@@ -1382,7 +1383,7 @@ class StudentDashboardView(views.APIView):
         )
 
 
-class CalendarViewSet(viewsets.ModelViewSet):
+class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     serializer_class = CalendarEventSerializer
     permission_classes = [permissions.IsAuthenticated]
 
@@ -1504,7 +1505,7 @@ class CalendarViewSet(viewsets.ModelViewSet):
         return colors.get(event_type, "#6c757d")
 
 
-class ObservationViewSet(viewsets.ModelViewSet):
+class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     """ViewSet for managing teacher observations about student behavior."""
 
     serializer_class = ObservationSerializer
@@ -1614,7 +1615,7 @@ class ObservationViewSet(viewsets.ModelViewSet):
         serializer.save()
 
 
-class AbsenceViewSet(viewsets.ModelViewSet):
+class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     """ViewSet for managing student absences (attendance tracking)."""
 
     serializer_class = AbsenceSerializer
@@ -1748,7 +1749,7 @@ class AbsenceViewSet(viewsets.ModelViewSet):
 # ---------------------------------------------------------------------------
 
 
-class AcademicPeriodViewSet(viewsets.ModelViewSet):
+class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     """CRUD for academic periods. Only admins can create/update/delete/close."""
 
     serializer_class = AcademicPeriodSerializer
@@ -1927,7 +1928,7 @@ class AcademicSettingsView(views.APIView):
         return Response(serializer.data)
 
 
-class GradingScaleViewSet(viewsets.ModelViewSet):
+class GradingScaleViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     serializer_class = GradingScaleSerializer
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 

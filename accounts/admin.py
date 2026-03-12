@@ -14,6 +14,7 @@ from .models import (
     Tenant,
     TenantAccessAudit,
     GlobalSupportAccessAudit,
+    TenantOperationAudit,
 )
 from .utils import send_teacher_invitation_email, send_tutor_invitation_email
 from .tenant_context import resolve_active_tenant, is_active_tenant
@@ -501,6 +502,50 @@ class GlobalSupportAccessAuditAdmin(admin.ModelAdmin):
         "reason",
         "previous_expires_at",
         "new_expires_at",
+        "ip_address",
+        "user_agent",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(TenantOperationAudit)
+class TenantOperationAuditAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "created_at",
+        "tenant",
+        "actor_email",
+        "category",
+        "action",
+        "method",
+        "status_code",
+    )
+    list_filter = ("category", "method", "tenant", "created_at")
+    search_fields = (
+        "actor_email",
+        "summary",
+        "action",
+        "path",
+        "tenant__name",
+        "tenant__slug",
+    )
+    readonly_fields = (
+        "created_at",
+        "tenant",
+        "actor",
+        "actor_email",
+        "category",
+        "action",
+        "summary",
+        "method",
+        "path",
+        "view_name",
+        "target_type",
+        "target_id",
+        "status_code",
+        "metadata",
         "ip_address",
         "user_agent",
     )

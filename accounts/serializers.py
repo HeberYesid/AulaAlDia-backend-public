@@ -15,6 +15,7 @@ from .models import (
     TeacherInvitationCode,
     Tenant,
     TenantCommercialAudit,
+    TenantOperationAudit,
     TutorInvitationCode,
 )
 from .tenant_context import (
@@ -788,6 +789,27 @@ class TenantCommercialAuditSerializer(serializers.ModelSerializer):
             "actor_email",
             "previous_data",
             "new_data",
+            "ip_address",
+            "created_at",
+        ]
+
+
+class TenantOperationAuditSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TenantOperationAudit
+        fields = [
+            "id",
+            "category",
+            "action",
+            "summary",
+            "actor_email",
+            "method",
+            "path",
+            "view_name",
+            "target_type",
+            "target_id",
+            "status_code",
+            "metadata",
             "ip_address",
             "created_at",
         ]

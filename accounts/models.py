@@ -445,6 +445,56 @@ class TenantCommercialAudit(models.Model):
         return f"{self.actor.email} -> {self.tenant.slug} ({self.action})"
 
 
+class TenantOperationAudit(models.Model):
+    class Category(models.TextChoices):
+        ACADEMIC = "ACADEMIC", "Académico"
+        USER_MANAGEMENT = "USER_MANAGEMENT", "Gestión de usuarios"
+        ACCESS = "ACCESS", "Accesos y sesiones"
+        CONFIGURATION = "CONFIGURATION", "Configuración"
+        MESSAGING = "MESSAGING", "Mensajería"
+        OTHER = "OTHER", "Otro"
+
+    actor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tenant_operation_audits",
+    )
+    actor_email = models.EmailField(blank=True, default="")
+    tenant = models.ForeignKey(
+        Tenant,
+        on_delete=models.CASCADE,
+        related_name="operation_audits",
+    )
+    category = models.CharField(max_length=30, choices=Category.choices)
+    action = models.CharField(max_length=100)
+    summary = models.CharField(max_length=255)
+    method = models.CharField(max_length=10)
+    path = models.CharField(max_length=255)
+    view_name = models.CharField(max_length=120, blank=True, default="")
+    target_type = models.CharField(max_length=80, blank=True, default="")
+    target_id = models.CharField(max_length=80, blank=True, default="")
+    status_code = models.PositiveSmallIntegerField()
+    metadata = models.JSONField(default=dict, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["tenant", "created_at"]),
+            models.Index(fields=["category", "created_at"]),
+            models.Index(fields=["action", "created_at"]),
+        ]
+        verbose_name = "Auditoría Operativa"
+        verbose_name_plural = "Auditorías Operativas"
+
+    def __str__(self):
+        return f"{self.tenant.slug} :: {self.action} :: {self.actor_email or 'sistema'}"
+
+
 class TeacherInvitationCode(models.Model):
     """
     Código de invitación para registro de profesores.

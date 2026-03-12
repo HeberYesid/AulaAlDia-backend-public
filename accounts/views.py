@@ -2,6 +2,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 import logging
 from django.db import transaction
+from django.db.models import Q
 from django.utils.decorators import method_decorator
 from django.utils.text import slugify
 from datetime import timedelta
@@ -31,6 +32,7 @@ from .models import (
     TenantAccessAudit,
     GlobalSupportAccessAudit,
     TenantCommercialAudit,
+    TenantOperationAudit,
     TutorInvitationCode,
 )
 from .serializers import (
@@ -54,6 +56,7 @@ from .serializers import (
     UpdateTenantBrandingSerializer,
     UpdateTenantCommercialSerializer,
     TenantCommercialAuditSerializer,
+    TenantOperationAuditSerializer,
 )
 from .utils import send_tutor_invitation_email, send_verification_code_email
 from .tenant_context import resolve_invitation_tenant, resolve_request_tenant
@@ -70,6 +73,7 @@ from .ratelimit import (
 from .permissions import IsGlobalAdmin, IsStudent
 from .tenant_context import resolve_active_tenant
 from .jwt_utils import issue_tenant_scoped_tokens
+from .audit import TenantOperationAuditMixin
 
 User = get_user_model()
 audit_logger = logging.getLogger("aulaaldia.audit")
@@ -360,7 +364,7 @@ class ResendCodeView(APIView):
 
 
 @method_decorator(ratelimit_auth, name="post")
-class RegisterTeacherView(APIView):
+class RegisterTeacherView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.AllowAny]
 
     @extend_schema(
@@ -383,7 +387,7 @@ class RegisterTeacherView(APIView):
 
 
 @method_decorator(ratelimit_auth, name="post")
-class RegisterTutorView(APIView):
+class RegisterTutorView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.AllowAny]
 
     @extend_schema(
@@ -441,7 +445,7 @@ class TutorInvitationDetailView(APIView):
         return Response(data)
 
 
-class StudentTutorInvitationView(APIView):
+class StudentTutorInvitationView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.IsAuthenticated, IsStudent]
 
     def get(self, request):
@@ -607,7 +611,7 @@ class MyTenantsView(APIView):
         )
 
 
-class SelectTenantView(APIView):
+class SelectTenantView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
@@ -681,7 +685,7 @@ class SelectTenantView(APIView):
         )
 
 
-class ProfileView(APIView):
+class ProfileView(TenantOperationAuditMixin, APIView):
     """View para obtener y actualizar el perfil del usuario autenticado"""
 
     permission_classes = [permissions.IsAuthenticated]
@@ -1323,7 +1327,7 @@ class TenantProvisionView(APIView):
     apply_ratelimit(key="user_or_ip", rate="20/m", method="PATCH", block=True),
     name="patch",
 )
-class TenantCommercialConfigView(APIView):
+class TenantCommercialConfigView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.IsAuthenticated, IsGlobalAdmin]
 
     @extend_schema(
@@ -1645,11 +1649,216 @@ class TenantCommercialAuditListView(APIView):
         )
 
 
+class TenantOperationAuditListView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        summary="List tenant operation audits (tenant admin)",
+        parameters=[
+            OpenApiParameter(
+                name="limit",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Cantidad máxima de registros (1-100, default 20)",
+            ),
+            OpenApiParameter(
+                name="offset",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Desplazamiento para paginación (>=0)",
+            ),
+            OpenApiParameter(
+                name="actor_email",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filtra por email del actor (contains, case-insensitive)",
+            ),
+            OpenApiParameter(
+                name="category",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filtra por categoría de auditoría",
+            ),
+            OpenApiParameter(
+                name="action",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filtra por acción registrada",
+            ),
+            OpenApiParameter(
+                name="method",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filtra por método HTTP",
+            ),
+            OpenApiParameter(
+                name="search",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Busca por summary, path o view_name",
+            ),
+            OpenApiParameter(
+                name="order",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Orden por fecha: desc (default) o asc",
+            ),
+            OpenApiParameter(
+                name="date_from",
+                type=OpenApiTypes.DATE,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Fecha inicial (YYYY-MM-DD)",
+            ),
+            OpenApiParameter(
+                name="date_to",
+                type=OpenApiTypes.DATE,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Fecha final (YYYY-MM-DD)",
+            ),
+        ],
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def get(self, request):
+        if getattr(request.user, "role", None) != User.Roles.ADMIN:
+            return Response(
+                {"detail": "Esta vista está disponible solo para administradores."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        tenant = resolve_active_tenant(request, request.user)
+        if tenant is None:
+            return Response(
+                {"detail": "No se pudo resolver el tenant activo."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            limit = int(request.query_params.get("limit", 20))
+        except (TypeError, ValueError):
+            return Response(
+                {"limit": ["Debes enviar un número entero válido."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if limit < 1 or limit > 100:
+            return Response(
+                {"limit": ["El límite debe estar entre 1 y 100."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            offset = int(request.query_params.get("offset", 0))
+        except (TypeError, ValueError):
+            return Response(
+                {"offset": ["Debes enviar un número entero válido."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if offset < 0:
+            return Response(
+                {"offset": ["El offset debe ser mayor o igual a 0."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        order = request.query_params.get("order", "desc").strip().lower()
+        if order not in {"asc", "desc"}:
+            return Response(
+                {"order": ["El orden debe ser 'asc' o 'desc'."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        queryset = TenantOperationAudit.objects.select_related(
+            "actor", "tenant"
+        ).filter(tenant=tenant)
+
+        actor_email = request.query_params.get("actor_email", "").strip()
+        if actor_email:
+            queryset = queryset.filter(actor_email__icontains=actor_email)
+
+        category = request.query_params.get("category", "").strip()
+        if category:
+            queryset = queryset.filter(category=category)
+
+        action = request.query_params.get("action", "").strip()
+        if action:
+            queryset = queryset.filter(action=action)
+
+        method = request.query_params.get("method", "").strip().upper()
+        if method:
+            queryset = queryset.filter(method=method)
+
+        search = request.query_params.get("search", "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(summary__icontains=search)
+                | Q(path__icontains=search)
+                | Q(view_name__icontains=search)
+            )
+
+        date_from_raw = request.query_params.get("date_from", "").strip()
+        if date_from_raw:
+            try:
+                date_from = parse_date(date_from_raw)
+            except ValueError:
+                date_from = None
+            if not date_from:
+                return Response(
+                    {"date_from": ["Formato inválido. Usa YYYY-MM-DD."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            queryset = queryset.filter(created_at__date__gte=date_from)
+
+        date_to_raw = request.query_params.get("date_to", "").strip()
+        if date_to_raw:
+            try:
+                date_to = parse_date(date_to_raw)
+            except ValueError:
+                date_to = None
+            if not date_to:
+                return Response(
+                    {"date_to": ["Formato inválido. Usa YYYY-MM-DD."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            queryset = queryset.filter(created_at__date__lte=date_to)
+
+        queryset = queryset.order_by("created_at" if order == "asc" else "-created_at")
+        total_count = queryset.count()
+        page_queryset = queryset[offset : offset + limit]
+        page_count = len(page_queryset)
+        next_offset = offset + limit if (offset + limit) < total_count else None
+        previous_offset = max(0, offset - limit) if offset > 0 else None
+
+        return Response(
+            {
+                "tenant_id": str(tenant.public_id),
+                "count": page_count,
+                "total_count": total_count,
+                "limit": limit,
+                "offset": offset,
+                "next_offset": next_offset,
+                "previous_offset": previous_offset,
+                "results": TenantOperationAuditSerializer(
+                    page_queryset, many=True
+                ).data,
+            }
+        )
+
+
 @method_decorator(
     apply_ratelimit(key="user_or_ip", rate="20/m", method="PATCH", block=True),
     name="patch",
 )
-class TenantBrandingConfigView(APIView):
+class TenantBrandingConfigView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
@@ -1768,7 +1977,7 @@ class TenantBrandingConfigView(APIView):
     apply_ratelimit(key="user_or_ip", rate="10/m", method="POST", block=True),
     name="post",
 )
-class SupportAccessSessionView(APIView):
+class SupportAccessSessionView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.IsAuthenticated, IsGlobalAdmin]
 
     @extend_schema(

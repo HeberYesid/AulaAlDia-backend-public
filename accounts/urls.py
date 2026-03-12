@@ -25,6 +25,7 @@ from .views import (
     SupportAccessSessionView,
     TenantCommercialConfigView,
     TenantCommercialAuditListView,
+    TenantOperationAuditListView,
     TenantBrandingConfigView,
 )
 
@@ -79,6 +80,11 @@ urlpatterns = [
         "tenants/<uuid:tenant_id>/commercial-audits/",
         TenantCommercialAuditListView.as_view(),
         name="tenant-commercial-audits",
+    ),
+    path(
+        "tenant-operation-audits/",
+        TenantOperationAuditListView.as_view(),
+        name="tenant-operation-audits",
     ),
     path(
         "tenants/<uuid:tenant_id>/branding/",
