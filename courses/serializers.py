@@ -556,7 +556,8 @@ class ObservationSerializer(serializers.ModelSerializer):
 class AbsenceSerializer(serializers.ModelSerializer):
     """Serializer for student absences."""
 
-    student_email = serializers.EmailField(write_only=True, required=True)
+    student_id = serializers.IntegerField(write_only=True, required=False)
+    student_email = serializers.EmailField(write_only=True, required=False)
     student_email_display = serializers.EmailField(
         source="enrollment.student.email", read_only=True
     )
@@ -575,6 +576,7 @@ class AbsenceSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "enrollment",
+            "student_id",
             "student_email",
             "student_email_display",
             "student_name",
@@ -599,6 +601,19 @@ class AbsenceSerializer(serializers.ModelSerializer):
             return ""
         return f"{obj.recorded_by.first_name} {obj.recorded_by.last_name}".strip()
 
+    def validate_student_id(self, value):
+        try:
+            student = User.objects.get(id=value)
+        except User.DoesNotExist:
+            raise serializers.ValidationError(
+                f"No se encontró ningún estudiante con id {value}."
+            )
+        if student.role != "STUDENT":
+            raise serializers.ValidationError(
+                f"El usuario con id {value} no es un estudiante."
+            )
+        return value
+
     def validate_student_email(self, value):
         email = value.lower().strip()
         try:
@@ -614,12 +629,22 @@ class AbsenceSerializer(serializers.ModelSerializer):
         return email
 
     def validate(self, attrs):
+        student_id = attrs.get("student_id")
         email = attrs.get("student_email")
         subject_id = attrs.get("subject_id")
         date = attrs.get("date")
 
-        if email and subject_id:
-            student = User.objects.get(email=email)
+        if not student_id and not email:
+            raise serializers.ValidationError(
+                {"detail": "Debes seleccionar un estudiante para registrar la falta."}
+            )
+
+        if subject_id and (student_id or email):
+            if student_id:
+                student = User.objects.get(id=student_id)
+            else:
+                student = User.objects.get(email=email)
+
             try:
                 enrollment = Enrollment.objects.get(
                     student=student, subject_id=subject_id
@@ -660,7 +685,8 @@ class AbsenceSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        validated_data.pop("student_email")
+        validated_data.pop("student_id", None)
+        validated_data.pop("student_email", None)
         validated_data.pop("subject_id")
         enrollment = validated_data.pop("_enrollment")
         request = self.context["request"]
@@ -671,6 +697,7 @@ class AbsenceSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         # Only allow updating justified + reason fields
+        validated_data.pop("student_id", None)
         validated_data.pop("student_email", None)
         validated_data.pop("subject_id", None)
         validated_data.pop("_enrollment", None)

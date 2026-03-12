@@ -2,7 +2,6 @@ import pytest
 from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
-from rest_framework.test import APIClient
 
 from courses.models import Subject, Enrollment, Absence, Notification
 
@@ -228,6 +227,19 @@ class TestAbsenceAPI:
         self, teacher_client, student_user, subject, enrollment
     ):
         payload = {
+            "student_id": student_user.id,
+            "subject_id": subject.id,
+            "date": str(date.today()),
+            "justified": False,
+        }
+        res = teacher_client.post(self.URL, payload)
+        assert res.status_code == 201
+        assert Absence.objects.filter(enrollment=enrollment).count() == 1
+
+    def test_teacher_can_create_absence_with_email_for_compatibility(
+        self, teacher_client, student_user, subject, enrollment
+    ):
+        payload = {
             "student_email": student_user.email,
             "subject_id": subject.id,
             "date": str(date.today()),
@@ -241,7 +253,7 @@ class TestAbsenceAPI:
         self, teacher_client, student_user, subject, enrollment
     ):
         payload = {
-            "student_email": student_user.email,
+            "student_id": student_user.id,
             "subject_id": subject.id,
             "date": str(date.today()),
             "justified": True,
@@ -257,7 +269,7 @@ class TestAbsenceAPI:
         self, authenticated_client, student_user, subject, enrollment
     ):
         payload = {
-            "student_email": student_user.email,
+            "student_id": student_user.id,
             "subject_id": subject.id,
             "date": str(date.today()),
             "justified": False,
@@ -304,7 +316,7 @@ class TestAbsenceAPI:
     ):
         today = str(date.today())
         payload = {
-            "student_email": student_user.email,
+            "student_id": student_user.id,
             "subject_id": subject.id,
             "date": today,
             "justified": False,
@@ -385,7 +397,7 @@ class TestAbsenceAPI:
             role=User.Roles.STUDENT,
         )
         payload = {
-            "student_email": other.email,
+            "student_id": other.id,
             "subject_id": subject.id,
             "date": str(date.today()),
             "justified": False,
