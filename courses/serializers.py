@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework import serializers
 from accounts.tenant_context import resolve_active_tenant
+from accounts.utils import ALLOWED_SUBMISSION_FILE_TYPES
 
 from .models import (
     Subject,
@@ -356,31 +357,7 @@ class StudentExerciseResultSerializer(serializers.ModelSerializer):
     def validate_submission_file(self, value):
         if value:
             # Lista de extensiones permitidas comunes para tareas académicas
-            allowed = [
-                "pdf",
-                "zip",
-                "rar",
-                "tar",
-                "gz",
-                "doc",
-                "docx",
-                "xls",
-                "xlsx",
-                "ppt",
-                "pptx",
-                "jpg",
-                "jpeg",
-                "png",
-                "txt",
-                "py",
-                "js",
-                "html",
-                "css",
-                "java",
-                "c",
-                "cpp",
-            ]
-            validate_file_content(value, allowed_types=allowed)
+            validate_file_content(value, allowed_types=ALLOWED_SUBMISSION_FILE_TYPES)
         return value
 
     def validate(self, attrs):

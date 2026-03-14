@@ -1,3 +1,4 @@
+import logging
 from django.db.models.signals import post_save, pre_save, post_delete
 from django.dispatch import receiver
 from django.contrib.auth import get_user_model
@@ -14,6 +15,7 @@ from notifications.models import Notification
 from .models import Notification as CourseNotification
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 
 @receiver(post_save, sender=User)
@@ -73,7 +75,7 @@ def notify_enrollment_created(sender, instance: Enrollment, created: bool, **kwa
         )
     except Exception as e:
         # Avoid breaking main flow on notification errors
-        print(f"Error creating enrollment notification: {e}")
+        logger.error("Error creating enrollment notification: %s", e, exc_info=True)
 
 
 @receiver(post_save, sender=StudentExerciseResult)
@@ -124,7 +126,7 @@ def notify_result_updated(
                 link_url=f"/subjects/{subject.id}",
             )
     except Exception as e:
-        print(f"Error creating result notification: {e}")
+        logger.error("Error creating result notification: %s", e, exc_info=True)
 
 
 @receiver(post_save, sender=Exercise)
@@ -153,7 +155,7 @@ def notify_exercise_created(sender, instance: Exercise, created: bool, **kwargs)
         if notifications:
             Notification.objects.bulk_create(notifications)
     except Exception as e:
-        print(f"Error creating exercise notification: {e}")
+        logger.error("Error creating exercise notification: %s", e, exc_info=True)
 
 
 @receiver(post_save, sender=Observation)
@@ -191,7 +193,7 @@ def notify_observation_created(sender, instance: Observation, created: bool, **k
                 link="/observer",
             )
     except Exception as e:
-        print(f"Error creating observation notification: {e}")
+        logger.error("Error creating observation notification: %s", e, exc_info=True)
 
 
 @receiver(post_save, sender=Absence)
@@ -236,7 +238,7 @@ def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
                 link="/absences",
             )
     except Exception as e:
-        print(f"Error creating absence notification: {e}")
+        logger.error("Error creating absence notification: %s", e, exc_info=True)
 
 
 @receiver(pre_save, sender=Exercise)

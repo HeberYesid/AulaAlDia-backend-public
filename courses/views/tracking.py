@@ -1,0 +1,262 @@
+"""Student tracking views (observations, absences)."""
+
+from rest_framework import viewsets, permissions, status, decorators, views
+from rest_framework.response import Response
+
+from django.contrib.auth import get_user_model
+from django.db.models import Count, Q
+from rest_framework.exceptions import PermissionDenied
+from accounts.audit import TenantOperationAuditMixin
+
+from courses.models import (
+    Observation,
+    Absence,
+)
+from courses.serializers import (
+    ObservationSerializer,
+    AbsenceSerializer,
+)
+from courses.permissions import (
+    IsTeacherOrAdmin,
+)
+
+from .helpers import (
+    _get_tutor_student_ids,
+    _is_global_support_user,
+    _active_tenant_for_request,
+    _tenant_scope_or_none,
+)
+
+User = get_user_model()
+
+
+class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
+    """ViewSet for managing teacher observations about student behavior."""
+
+    serializer_class = ObservationSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = Observation.objects.select_related("teacher", "student", "subject")
+        qs = _tenant_scope_or_none(qs, "tenant", self.request)
+
+        role = getattr(user, "role", None)
+        if role == "ADMIN" or role == "TEACHER" or _is_global_support_user(user):
+            # Teachers and admins see all observations
+            pass
+        elif role == "TUTOR":
+            student_ids = _get_tutor_student_ids(user)
+            qs = qs.filter(student_id__in=student_ids)
+        else:
+            # Students only see their own observations
+            qs = qs.filter(student=user)
+
+        # Optional query-param filters
+        student_id = self.request.query_params.get("student")
+        if student_id:
+            qs = qs.filter(student_id=student_id)
+
+        category = self.request.query_params.get("category")
+        if category:
+            qs = qs.filter(category=category)
+
+        subject_id = self.request.query_params.get("subject")
+        if subject_id:
+            qs = qs.filter(subject_id=subject_id)
+
+        return qs
+
+    def get_permissions(self):
+        if self.action in ["create", "student_options"]:
+            return [permissions.IsAuthenticated(), IsTeacherOrAdmin()]
+        if self.action in ["update", "partial_update", "destroy"]:
+            return [
+                permissions.IsAuthenticated(),
+                IsTeacherOrAdmin(),
+            ]
+        return super().get_permissions()
+
+    @decorators.action(detail=False, methods=["get"], url_path="student-options")
+    def student_options(self, request):
+        search = request.query_params.get("search", "").strip()
+        if len(search) < 2:
+            return Response([])
+
+        students = User.objects.filter(role="STUDENT")
+        active_tenant = _active_tenant_for_request(request)
+        if active_tenant is not None:
+            students = students.filter(tenant=active_tenant)
+
+        search_terms = [term for term in search.split() if term]
+        if search_terms:
+            query = Q()
+            for term in search_terms:
+                query &= (
+                    Q(first_name__icontains=term)
+                    | Q(last_name__icontains=term)
+                    | Q(email__icontains=term)
+                )
+            students = students.filter(query)
+
+        students = students.order_by("first_name", "last_name", "email")[:10]
+        data = [
+            {
+                "id": student.id,
+                "email": student.email,
+                "full_name": (
+                    f"{student.first_name} {student.last_name}".strip() or student.email
+                ),
+            }
+            for student in students
+        ]
+        return Response(data)
+
+    def perform_destroy(self, instance):
+        """Only the author teacher or an admin can delete."""
+        user = self.request.user
+        if getattr(user, "role", None) != "ADMIN" and instance.teacher_id != user.id:
+            raise PermissionDenied(
+                "Solo el autor o un administrador puede eliminar esta observaci\u00f3n."
+            )
+        instance.delete()
+
+    def perform_update(self, serializer):
+        """Only the author teacher or an admin can update."""
+        user = self.request.user
+        if (
+            getattr(user, "role", None) != "ADMIN"
+            and serializer.instance.teacher_id != user.id
+        ):
+            raise PermissionDenied(
+                "Solo el autor o un administrador puede editar esta observaci\u00f3n."
+            )
+        serializer.save()
+
+
+class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
+    """ViewSet for managing student absences (attendance tracking)."""
+
+    serializer_class = AbsenceSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = Absence.objects.select_related(
+            "enrollment__student",
+            "enrollment__subject",
+            "recorded_by",
+        )
+        qs = _tenant_scope_or_none(qs, "enrollment__tenant", self.request)
+
+        role = getattr(user, "role", None)
+        if role == "ADMIN" or _is_global_support_user(user):
+            pass  # admins see all
+        elif role == "TEACHER":
+            qs = qs.filter(enrollment__subject__teacher=user)
+        elif role == "TUTOR":
+            student_ids = _get_tutor_student_ids(user)
+            qs = qs.filter(enrollment__student_id__in=student_ids)
+        else:
+            # Students only see their own absences
+            qs = qs.filter(enrollment__student=user)
+
+        # Optional query-param filters
+        student_id = self.request.query_params.get("student")
+        if student_id:
+            qs = qs.filter(enrollment__student_id=student_id)
+
+        subject_id = self.request.query_params.get("subject")
+        if subject_id:
+            qs = qs.filter(enrollment__subject_id=subject_id)
+
+        justified = self.request.query_params.get("justified")
+        if justified is not None:
+            qs = qs.filter(justified=justified.lower() == "true")
+
+        date_from = self.request.query_params.get("date_from")
+        if date_from:
+            qs = qs.filter(date__gte=date_from)
+
+        date_to = self.request.query_params.get("date_to")
+        if date_to:
+            qs = qs.filter(date__lte=date_to)
+
+        return qs
+
+    def get_permissions(self):
+        if self.action in ["create"]:
+            return [permissions.IsAuthenticated(), IsTeacherOrAdmin()]
+        if self.action in ["update", "partial_update", "destroy"]:
+            return [permissions.IsAuthenticated(), IsTeacherOrAdmin()]
+        return super().get_permissions()
+
+    def perform_destroy(self, instance):
+        """Only the recording teacher or an admin can delete."""
+        user = self.request.user
+        if (
+            getattr(user, "role", None) != "ADMIN"
+            and instance.recorded_by_id != user.id
+        ):
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied(
+                "Solo quien registr\u00f3 la falta o un administrador puede eliminarla."
+            )
+        instance.delete()
+
+    def perform_update(self, serializer):
+        """Only the recording teacher or an admin can update."""
+        user = self.request.user
+        if (
+            getattr(user, "role", None) != "ADMIN"
+            and serializer.instance.recorded_by_id != user.id
+        ):
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied(
+                "Solo quien registr\u00f3 la falta o un administrador puede editarla."
+            )
+        serializer.save()
+
+    @decorators.action(detail=False, methods=["get"], url_path="summary")
+    def summary(self, request):
+        """Return per-student absence summary for a given subject."""
+        subject_id = request.query_params.get("subject")
+        if not subject_id:
+            return Response(
+                {"detail": "El par\u00e1metro 'subject' es requerido."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        qs = self.get_queryset().filter(enrollment__subject_id=subject_id)
+
+        stats = (
+            qs.values(
+                "enrollment__student__email",
+                "enrollment__student__first_name",
+                "enrollment__student__last_name",
+            )
+            .annotate(
+                total=Count("id"),
+                justified_count=Count("id", filter=Q(justified=True)),
+                unjustified_count=Count("id", filter=Q(justified=False)),
+            )
+            .order_by("enrollment__student__first_name")
+        )
+
+        result = []
+        for s in stats:
+            name = f"{s['enrollment__student__first_name']} {s['enrollment__student__last_name']}".strip()
+            result.append(
+                {
+                    "student_email": s["enrollment__student__email"],
+                    "student_name": name,
+                    "total": s["total"],
+                    "justified": s["justified_count"],
+                    "unjustified": s["unjustified_count"],
+                }
+            )
+
+        return Response(result)
+

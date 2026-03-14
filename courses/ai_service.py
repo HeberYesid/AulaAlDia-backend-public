@@ -1,7 +1,10 @@
+import logging
 import os
 from google import genai
 import pypdf
 import docx
+
+logger = logging.getLogger(__name__)
 
 
 def extract_text_from_file(file_obj, file_name):
@@ -28,7 +31,7 @@ def extract_text_from_file(file_obj, file_name):
 
         return text.strip()[:2000]  # Limit to first 2000 chars to avoid token limits
     except Exception as e:
-        print(f"Error extracting text from {file_name}: {e}")
+        logger.error("Error extracting text from %s: %s", file_name, e, exc_info=True)
         return None
 
 
@@ -174,7 +177,7 @@ def grade_submission(
 
         return result
     except Exception as e:
-        print(f"AI Grading Error: {e}")
+        logger.error("AI Grading Error: %s", e, exc_info=True)
         return {
             "score": 3.0,
             "feedback": "No se pudo calificar automáticamente. Por favor revisa manualmente.",

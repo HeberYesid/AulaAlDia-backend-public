@@ -1,0 +1,308 @@
+"""Academic period and bulletin views."""
+
+from django.utils import timezone
+from django.shortcuts import get_object_or_404
+
+from rest_framework import viewsets, permissions, status, decorators, views
+from rest_framework.response import Response
+
+from accounts.audit import TenantOperationAuditMixin
+from courses.models import (
+    AcademicPeriod,
+    StudentExerciseResult,
+    Enrollment,
+    Bulletin,
+    Observation,
+    BulletinEntry,
+    GradingScale,
+    get_academic_settings_for_tenant,
+)
+from notifications.models import Notification as NotifModel
+from courses.serializers import (
+    AcademicPeriodSerializer,
+    AcademicSettingsDetailSerializer,
+    GradingScaleSerializer,
+    BulletinListSerializer,
+    BulletinSerializer,
+)
+from courses.permissions import IsAdmin
+
+from .helpers import (
+    _get_tutor_student_ids,
+    _is_global_support_user,
+    _active_tenant_for_request,
+    _tenant_scope_or_none,
+)
+
+
+class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
+    """CRUD for academic periods. Only admins can create/update/delete/close."""
+
+    serializer_class = AcademicPeriodSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    queryset = AcademicPeriod.objects.all()
+
+    def get_permissions(self):
+        if self.action in ["create", "update", "partial_update", "destroy", "close"]:
+            return [permissions.IsAuthenticated(), IsAdmin()]
+        return super().get_permissions()
+
+    def get_queryset(self):
+        qs = _tenant_scope_or_none(AcademicPeriod.objects.all(), "tenant", self.request)
+        is_closed = self.request.query_params.get("is_closed")
+        if is_closed is not None:
+            qs = qs.filter(is_closed=is_closed.lower() == "true")
+        year = self.request.query_params.get("year")
+        if year is not None:
+            qs = qs.filter(year=year)
+        active_only = self.request.query_params.get("active")
+        if active_only is not None and active_only.lower() == "true":
+            today = timezone.localdate()
+            qs = qs.filter(start_date__lte=today, end_date__gte=today)
+        return qs
+
+    @decorators.action(detail=True, methods=["post"], url_path="close")
+    def close(self, request, pk=None):
+        """Close an academic period and generate bulletins for all students."""
+        period = self.get_object()
+        active_tenant = _active_tenant_for_request(request)
+
+        if period.is_closed:
+            return Response(
+                {"detail": "Este periodo ya fue cerrado."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        period.is_closed = True
+        period.closed_at = timezone.now()
+        period.save(update_fields=["is_closed", "closed_at"])
+
+        # Gather all enrollments that have exercises in this period
+        results_qs = StudentExerciseResult.objects.filter(
+            exercise__academic_period=period
+        )
+        if active_tenant:
+            results_qs = results_qs.filter(tenant=active_tenant)
+        elif not _is_global_support_user(request.user):
+            results_qs = results_qs.filter(tenant__isnull=True)
+
+        enrollment_ids = results_qs.values_list("enrollment_id", flat=True).distinct()
+        enrollments = Enrollment.objects.filter(id__in=enrollment_ids).select_related(
+            "student", "subject"
+        )
+
+        bulletins_created = 0
+
+        for enrollment in enrollments:
+            student = enrollment.student
+            # Create or get bulletin for this student + period
+            bulletin, created = Bulletin.objects.get_or_create(
+                student=student,
+                academic_period=period,
+                defaults={"tenant": enrollment.tenant},
+            )
+
+            if not created:
+                # Bulletin already exists — skip to avoid overwriting
+                continue
+
+            # Compute period-scoped stats
+            period_stats = enrollment.stats(academic_period=period)
+
+            # Compile observations for this student + subject during the period
+            obs_qs = Observation.objects.filter(
+                student=student,
+                subject=enrollment.subject,
+                created_at__gte=period.created_at,
+                created_at__lte=period.closed_at,
+            ).order_by("created_at")
+
+            obs_lines = []
+            for obs in obs_qs:
+                obs_lines.append(
+                    f"[{obs.get_category_display()}] {obs.title}: {obs.description}"
+                )
+            observations_summary = "\n".join(obs_lines)
+
+            BulletinEntry.objects.create(
+                tenant=enrollment.tenant,
+                bulletin=bulletin,
+                enrollment=enrollment,
+                grade=period_stats["grade"],
+                average_score=period_stats["average_score"],
+                graded_count=period_stats["graded_count"],
+                submitted_count=period_stats["submitted_count"],
+                total_exercises=period_stats["total_exercises"],
+                observations_summary=observations_summary,
+                absence_count=period_stats.get("total_absences", 0),
+                unjustified_absence_count=period_stats.get("unjustified_absences", 0),
+            )
+
+            bulletins_created += 1
+
+        # Send REPORT_READY notifications to all students who got a bulletin
+        bulletin_qs = Bulletin.objects.filter(academic_period=period)
+        if active_tenant:
+            bulletin_qs = bulletin_qs.filter(tenant=active_tenant)
+        elif not _is_global_support_user(request.user):
+            bulletin_qs = bulletin_qs.filter(tenant__isnull=True)
+
+        student_ids = bulletin_qs.values_list("student_id", flat=True).distinct()
+        notifs = [
+            NotifModel(
+                recipient_id=sid,
+                type=NotifModel.Type.REPORT_READY,
+                title=f"\U0001f4cb Bolet\u00edn {period} disponible",
+                message=f"Tu bolet\u00edn para {period} ya est\u00e1 disponible. Revisa tus notas.",
+                link_url="/my-bulletins",
+            )
+            for sid in student_ids
+        ]
+        if notifs:
+            NotifModel.objects.bulk_create(notifs)
+
+        return Response(
+            {
+                "detail": f"Periodo cerrado. Se generaron {bulletins_created} boletines.",
+                "bulletins_created": bulletins_created,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class AcademicSettingsView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get(self, request):
+        tenant = _active_tenant_for_request(request)
+        if tenant is None:
+            return Response(
+                {
+                    "detail": "No hay un tenant activo para cargar configuración académica."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        settings = get_academic_settings_for_tenant(tenant)
+        serializer = AcademicSettingsDetailSerializer(
+            settings, context={"request": request}
+        )
+        return Response(serializer.data)
+
+    def patch(self, request):
+        tenant = _active_tenant_for_request(request)
+        if tenant is None:
+            return Response(
+                {
+                    "detail": "No hay un tenant activo para actualizar configuración académica."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        settings = get_academic_settings_for_tenant(tenant)
+        serializer = AcademicSettingsDetailSerializer(
+            settings,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class GradingScaleViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
+    serializer_class = GradingScaleSerializer
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get_queryset(self):
+        return _tenant_scope_or_none(
+            GradingScale.objects.prefetch_related("ranges"),
+            "tenant",
+            self.request,
+        )
+
+
+class MyBulletinsView(views.APIView):
+    """List bulletins for the authenticated student (or tutor's students)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        role = getattr(user, "role", None)
+        active_tenant = _active_tenant_for_request(request)
+
+        tenant_filter = {}
+        if active_tenant:
+            tenant_filter = {"tenant": active_tenant}
+        elif not _is_global_support_user(user):
+            tenant_filter = {"tenant__isnull": True}
+
+        if role == "STUDENT":
+            qs = Bulletin.objects.filter(student=user, **tenant_filter)
+        elif role == "TUTOR":
+            student_ids = _get_tutor_student_ids(user)
+            qs = Bulletin.objects.filter(student_id__in=student_ids, **tenant_filter)
+        elif role in ("ADMIN", "TEACHER") or _is_global_support_user(user):
+            qs = Bulletin.objects.filter(**tenant_filter)
+        else:
+            qs = Bulletin.objects.none()
+
+        qs = qs.distinct()
+
+        qs = qs.select_related("student", "academic_period").prefetch_related(
+            "entries__enrollment__subject"
+        )
+
+        # Optional year filter
+        year = request.query_params.get("year")
+        if year:
+            qs = qs.filter(academic_period__year=year)
+
+        serializer = BulletinListSerializer(qs, many=True)
+        return Response({"bulletins": serializer.data})
+
+
+class BulletinDetailView(views.APIView):
+    """Retrieve a single bulletin with all entries."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        active_tenant = _active_tenant_for_request(request)
+        tenant_filter = {}
+        if active_tenant:
+            tenant_filter = {"tenant": active_tenant}
+        elif not _is_global_support_user(request.user):
+            tenant_filter = {"tenant__isnull": True}
+
+        bulletin = get_object_or_404(
+            Bulletin.objects.select_related(
+                "student", "academic_period"
+            ).prefetch_related(
+                "entries__enrollment__subject", "entries__enrollment__student"
+            ),
+            **tenant_filter,
+            pk=pk,
+        )
+
+        user = request.user
+        role = getattr(user, "role", None)
+
+        # Permission check: only owner student, their tutor, or admin/teacher
+        if role == "STUDENT" and bulletin.student_id != user.id:
+            return Response(
+                {"detail": "No tienes permiso para ver este bolet\u00edn."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if role == "TUTOR":
+            student_ids = list(_get_tutor_student_ids(user))
+            if bulletin.student_id not in student_ids:
+                return Response(
+                    {"detail": "No tienes permiso para ver este bolet\u00edn."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        serializer = BulletinSerializer(bulletin)
+        return Response(serializer.data)

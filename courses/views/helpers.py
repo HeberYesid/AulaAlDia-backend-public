@@ -1,0 +1,90 @@
+"""Shared helper functions for courses views."""
+
+import os
+from urllib.parse import parse_qs, urlparse
+
+from django.http import HttpResponseRedirect
+from django.contrib.auth import get_user_model
+from rest_framework import serializers
+
+from accounts.tenant_context import resolve_active_tenant
+from courses.models import AcademicPeriod
+
+User = get_user_model()
+
+
+def _file_belongs_to_tenant(file_name: str, tenant_public_id: str) -> bool:
+    prefix = f"tenants/{tenant_public_id}/"
+    return file_name.startswith(prefix)
+
+
+def _build_signed_download_redirect(field_file):
+    """Return a redirect response only for externally signed URLs."""
+    if not field_file or not getattr(field_file, "name", None):
+        return None
+
+    try:
+        direct_url = field_file.storage.url(field_file.name)
+    except Exception:
+        return None
+
+    if not direct_url:
+        return None
+
+    parsed = urlparse(direct_url)
+    if not parsed.scheme or not parsed.netloc:
+        return None
+
+    query = parse_qs(parsed.query)
+    query_keys = {key.lower() for key in query.keys()}
+    has_short_lived_signature = (
+        "x-amz-signature" in query_keys
+        or "x-amz-expires" in query_keys
+        or "signature" in query_keys
+        or "expires" in query_keys
+    )
+    if not has_short_lived_signature:
+        return None
+
+    return HttpResponseRedirect(direct_url)
+
+
+def _is_tutor(user):
+    return getattr(user, "role", None) == "TUTOR"
+
+
+def _get_tutor_student_ids(user):
+    return User.objects.filter(role="STUDENT", tutor=user).values_list("id", flat=True)
+
+
+def _is_global_support_user(user):
+    return bool(
+        user
+        and getattr(user, "is_global_admin", False)
+        and user.has_active_support_access()
+    )
+
+
+def _active_tenant_for_request(request):
+    return resolve_active_tenant(request, request.user)
+
+
+def _tenant_scope_or_none(queryset, tenant_lookup, request):
+    active_tenant = _active_tenant_for_request(request)
+    if active_tenant:
+        return queryset.filter(**{tenant_lookup: active_tenant})
+    if _is_global_support_user(request.user):
+        return queryset
+    return queryset.filter(**{f"{tenant_lookup}__isnull": True})
+
+
+def _ensure_grade_period_is_editable(period: AcademicPeriod | None):
+    if period and period.is_grade_locked():
+        raise serializers.ValidationError(
+            {
+                "detail": (
+                    "Este periodo ya no permite edición de notas porque está cerrado "
+                    "o superó la fecha límite configurada."
+                )
+            }
+        )
