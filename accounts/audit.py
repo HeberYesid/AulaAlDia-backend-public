@@ -4,6 +4,7 @@ from uuid import UUID
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from .models import Tenant, TenantOperationAudit
+from .utils import get_client_ip
 from .tenant_context import (
     is_active_tenant,
     resolve_active_tenant,
@@ -87,11 +88,8 @@ def _safe_uuid(value):
 
 
 def _request_ip_address(request):
-    request = _raw_request(request)
-    forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR")
+    """Extract client IP, unwrapping DRF request if needed."""
+    return get_client_ip(_raw_request(request))
 
 
 def get_authenticated_user(request):

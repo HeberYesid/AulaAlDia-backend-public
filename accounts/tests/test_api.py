@@ -114,7 +114,7 @@ class TestRegistrationAPI:
         assert not User.objects.filter(email="tutor-public@example.com").exists()
         assert "role" in response.data
 
-    @patch("accounts.views.id_token.verify_oauth2_token")
+    @patch("accounts.views.auth.id_token.verify_oauth2_token")
     def test_google_login_new_user_requires_active_tenant(
         self, mock_verify_google, api_client, settings
     ):
@@ -134,7 +134,7 @@ class TestRegistrationAPI:
         assert response.status_code == 400
         assert not User.objects.filter(email="google-new@example.com").exists()
 
-    @patch("accounts.views.id_token.verify_oauth2_token")
+    @patch("accounts.views.auth.id_token.verify_oauth2_token")
     def test_google_login_new_user_assigns_request_tenant(
         self, mock_verify_google, api_client, settings
     ):
@@ -488,7 +488,7 @@ class TestTeacherRegistrationAPI:
         assert student_user.tutor == google_user
         assert invitation.used is True
 
-    @patch("accounts.views.send_tutor_invitation_email")
+    @patch("accounts.views.invitations.send_tutor_invitation_email")
     def test_student_can_create_tutor_invitation(
         self,
         mock_send_tutor_invitation_email,

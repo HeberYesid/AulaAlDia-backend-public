@@ -9,6 +9,25 @@ from .tenant_context import resolve_invitation_tenant
 
 logger = logging.getLogger(__name__)
 
+
+def get_client_ip(request) -> str | None:
+    """Extract client IP from request, handling proxied requests."""
+    if request is None:
+        return None
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.META.get("REMOTE_ADDR")
+
+
+# Allowed file extensions for student submissions (academic documents, code, etc.)
+ALLOWED_SUBMISSION_FILE_TYPES = [
+    "pdf", "zip", "rar", "tar", "gz",
+    "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+    "jpg", "jpeg", "png",
+    "txt", "py", "js", "html", "css", "java", "c", "cpp",
+]
+
 # SendGrid imports
 try:
     from sendgrid import SendGridAPIClient

@@ -10,7 +10,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.exceptions import InvalidToken
 
-from .utils import send_verification_code_email, verify_turnstile_token
+from .utils import send_verification_code_email, verify_turnstile_token, get_client_ip
 from .models import (
     TeacherInvitationCode,
     Tenant,
@@ -25,33 +25,25 @@ from .tenant_context import (
 )
 from .jwt_utils import issue_tenant_scoped_tokens, tenant_claim_value, NULL_TENANT_CLAIM
 from .ratelimit import clear_failed_login_attempts
+from .validators import validate_password_strength
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 audit_logger = logging.getLogger("aulaaldia.audit")
 
 
-def _request_ip_address(request):
-    if request is None:
-        return None
-
-    remote_ip = request.META.get("HTTP_X_FORWARDED_FOR")
-    if remote_ip:
-        return remote_ip.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR")
-
-
 def _validate_turnstile_for_email(email, turnstile_token, request):
-    remote_ip = _request_ip_address(request)
+    remote_ip = get_client_ip(request)
     preview = (turnstile_token or "")[:20]
-    print(f"🔍 Validando Turnstile - Token: {preview}... | IP: {remote_ip}")
+    logger.debug("Validando Turnstile - Token: %s... | IP: %s", preview, remote_ip)
 
     if not verify_turnstile_token(turnstile_token, remote_ip):
-        print(f"❌ Turnstile falló para {email}")
+        logger.warning("Turnstile falló para %s", email)
         raise serializers.ValidationError(
             {"turnstile_token": "Verificación de seguridad fallida. Intenta de nuevo."}
         )
 
-    print(f"✅ Turnstile validado correctamente para {email}")
+    logger.debug("Turnstile validado correctamente para %s", email)
 
 
 def _validate_tenant_scoped_registration(attrs, request):
@@ -256,7 +248,7 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class RegisterSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=8)
+    password = serializers.CharField(write_only=True, validators=[validate_password_strength])
     role = serializers.ChoiceField(
         choices=[User.Roles.STUDENT], default=User.Roles.STUDENT
     )
@@ -464,7 +456,7 @@ class ResendCodeSerializer(serializers.Serializer):
 
 
 class RegisterTeacherSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=8)
+    password = serializers.CharField(write_only=True, validators=[validate_password_strength])
     invitation_code = serializers.CharField(write_only=True, required=True)
     turnstile_token = serializers.CharField(write_only=True, required=True)
 
@@ -488,7 +480,7 @@ class RegisterTeacherSerializer(serializers.ModelSerializer):
 
 
 class RegisterTutorSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=8)
+    password = serializers.CharField(write_only=True, validators=[validate_password_strength])
     invitation_code = serializers.CharField(write_only=True, required=True)
     turnstile_token = serializers.CharField(write_only=True, required=True)
 
