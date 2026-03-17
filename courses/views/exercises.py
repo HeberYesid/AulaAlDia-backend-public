@@ -59,13 +59,18 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         qs = Exercise.objects.select_related("subject", "subject__teacher")
         qs = _tenant_scope_or_none(qs, "tenant", self.request)
 
+        from django.db.models import Q
+
         if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
             filtered_qs = qs
         elif getattr(user, "role", None) == "TEACHER":
-            filtered_qs = qs.filter(subject__teacher=user)
+            filtered_qs = qs.filter(
+                Q(subject__teacher=user) | Q(subject__enrollments__student=user)
+            ).distinct()
         elif _is_tutor(user):
             filtered_qs = qs.filter(
-                subject__enrollments__student__tutor=user
+                Q(subject__enrollments__student__tutor=user)
+                | Q(subject__enrollments__student=user)
             ).distinct()
         else:
             filtered_qs = qs.filter(subject__enrollments__student=user).distinct()
@@ -142,7 +147,9 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if submission_file:
             # Validate magic bytes
             try:
-                validate_file_content(submission_file, allowed_types=ALLOWED_SUBMISSION_FILE_TYPES)
+                validate_file_content(
+                    submission_file, allowed_types=ALLOWED_SUBMISSION_FILE_TYPES
+                )
             except Exception as e:
                 # Check if e is ValidationError (has .detail) or not
                 if hasattr(e, "detail"):
@@ -312,12 +319,18 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             qs = qs.filter(enrollment__subject_id=subject_id)
 
         # Permission filtering
+        from django.db.models import Q
+
         if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
             return qs
         if getattr(user, "role", None) == "TEACHER":
-            return qs.filter(enrollment__subject__teacher=user)
+            return qs.filter(
+                Q(enrollment__subject__teacher=user) | Q(enrollment__student=user)
+            )
         if _is_tutor(user):
-            return qs.filter(enrollment__student__tutor=user)
+            return qs.filter(
+                Q(enrollment__student__tutor=user) | Q(enrollment__student=user)
+            )
         # Students can only see their own results
         return qs.filter(enrollment__student=user)
 

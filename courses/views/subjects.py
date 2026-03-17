@@ -53,12 +53,16 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         qs = Subject.objects.select_related("teacher").prefetch_related("enrollments")
         qs = _tenant_scope_or_none(qs, "tenant", self.request)
 
+        from django.db.models import Q
+
         if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
             return qs
         if getattr(user, "role", None) == "TEACHER":
-            return qs.filter(teacher=user)
+            return qs.filter(Q(teacher=user) | Q(enrollments__student=user)).distinct()
         if _is_tutor(user):
-            return qs.filter(enrollments__student__tutor=user).distinct()
+            return qs.filter(
+                Q(enrollments__student__tutor=user) | Q(enrollments__student=user)
+            ).distinct()
         # Students: subjects where enrolled
         return qs.filter(enrollments__student=user).distinct()
 

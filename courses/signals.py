@@ -20,31 +20,40 @@ logger = logging.getLogger(__name__)
 
 @receiver(post_save, sender=User)
 def enroll_new_student_in_demo(sender, instance, created, **kwargs):
-    """Enroll new students in a demo subject automatically"""
-    if created and instance.role == "STUDENT":
+    """Enroll all new users in a demo subject automatically"""
+    if created:
         # Find or create Demo subject
         demo_subject = Subject.objects.filter(code="DEMO-101").first()
 
         if not demo_subject:
-            # Try to find a teacher or admin to own the subject
-            teacher = User.objects.filter(role__in=["TEACHER", "ADMIN"]).first()
-            if teacher:
-                demo_subject = Subject.objects.create(
-                    name="Materia de Demostración", code="DEMO-101", teacher=teacher
-                )
-                # Create some demo exercises
-                Exercise.objects.create(
-                    subject=demo_subject,
-                    name="Ejercicio 1: Bienvenida",
-                    order=1,
-                    description="¡Bienvenido a AulaAlDía! Este es un ejercicio de ejemplo para que conozcas la plataforma.",
-                )
-                Exercise.objects.create(
-                    subject=demo_subject,
-                    name="Ejercicio 2: Tu primer entregable",
-                    order=2,
-                    description="Este es otro ejercicio de ejemplo. En una materia real, aquí verías los detalles de la tarea.",
-                )
+            # Create a specific mock teacher instead of taking from DB
+            teacher, _ = User.objects.get_or_create(
+                email="profesor.demostracion@aulaaldia.com",
+                defaults={
+                    "first_name": "Profesor",
+                    "last_name": "X (Demostración)",
+                    "role": "TEACHER",
+                    "is_active": True,
+                    "password": "none",
+                },
+            )
+
+            demo_subject = Subject.objects.create(
+                name="Materia de Demostración", code="DEMO-101", teacher=teacher
+            )
+            # Create some demo exercises
+            Exercise.objects.create(
+                subject=demo_subject,
+                name="Ejercicio 1: Bienvenida",
+                order=1,
+                description="¡Bienvenido a AulaAlDía! Este es un ejercicio de ejemplo para que conozcas la plataforma.",
+            )
+            Exercise.objects.create(
+                subject=demo_subject,
+                name="Ejercicio 2: Tu primer entregable",
+                order=2,
+                description="Este es otro ejercicio de ejemplo. En una materia real, aquí verías los detalles de la tarea.",
+            )
 
         if demo_subject:
             Enrollment.objects.get_or_create(student=instance, subject=demo_subject)

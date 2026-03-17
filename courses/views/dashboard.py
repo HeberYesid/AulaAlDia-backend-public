@@ -92,11 +92,13 @@ class StudentDashboardView(views.APIView):
         """
         user = request.user
 
-        if user.role != "STUDENT":
-            return Response(
-                {"detail": "Esta sección es exclusiva para estudiantes."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+        # Permitir a todos los usuarios ver el dashboard de estudiante
+        # para propósitos de prueba de la plataforma
+        # if user.role != "STUDENT":
+        #     return Response(
+        #         {"detail": "Esta sección es exclusiva para estudiantes."},
+        #         status=status.HTTP_403_FORBIDDEN,
+        #     )
 
         active_tenant = _active_tenant_for_request(request)
         tenant_filter = (

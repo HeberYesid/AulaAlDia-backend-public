@@ -31,12 +31,19 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         qs = CalendarEvent.objects.all()
         qs = _tenant_scope_or_none(qs, "tenant", self.request)
 
+        from django.db.models import Q
+
         if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
             return qs
         if getattr(user, "role", None) == "TEACHER":
-            return qs.filter(subject__teacher=user)
+            return qs.filter(
+                Q(subject__teacher=user) | Q(subject__enrollments__student=user)
+            ).distinct()
         if _is_tutor(user):
-            return qs.filter(subject__enrollments__student__tutor=user).distinct()
+            return qs.filter(
+                Q(subject__enrollments__student__tutor=user)
+                | Q(subject__enrollments__student=user)
+            ).distinct()
         # Students: events for enrolled subjects
         return qs.filter(subject__enrollments__student=user).distinct()
 
@@ -142,4 +149,3 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             "OTHER": "#6c757d",  # Grey
         }
         return colors.get(event_type, "#6c757d")
-
