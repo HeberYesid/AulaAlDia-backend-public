@@ -101,23 +101,23 @@ class StudentDashboardView(views.APIView):
         #     )
 
         active_tenant = _active_tenant_for_request(request)
-        tenant_filter = (
-            {"tenant": active_tenant} if active_tenant else {"tenant__isnull": True}
-        )
-        results_tenant_filter = (
-            {"tenant": active_tenant} if active_tenant else {"tenant__isnull": True}
-        )
+        from django.db.models import Q
+
+        if active_tenant:
+            tenant_q = Q(tenant=active_tenant) | Q(tenant__isnull=True)
+        else:
+            tenant_q = Q(tenant__isnull=True)
 
         # Obtener todas las inscripciones del estudiante
         enrollments = Enrollment.objects.filter(
+            tenant_q,
             student=user,
-            **tenant_filter,
         ).select_related("subject")
 
         # Resumen general
         all_results = StudentExerciseResult.objects.filter(
+            tenant_q,
             enrollment__student=user,
-            **results_tenant_filter,
         )
         total_results = all_results.count()
         graded_count = all_results.filter(score__isnull=False).count()

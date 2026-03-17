@@ -71,8 +71,13 @@ def _active_tenant_for_request(request):
 
 def _tenant_scope_or_none(queryset, tenant_lookup, request):
     active_tenant = _active_tenant_for_request(request)
+    from django.db.models import Q
+
     if active_tenant:
-        return queryset.filter(**{tenant_lookup: active_tenant})
+        return queryset.filter(
+            Q(**{tenant_lookup: active_tenant})
+            | Q(**{f"{tenant_lookup}__isnull": True})
+        ).distinct()
     if _is_global_support_user(request.user):
         return queryset
     return queryset.filter(**{f"{tenant_lookup}__isnull": True})
