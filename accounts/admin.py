@@ -18,8 +18,13 @@ from .models import (
 )
 from .utils import send_teacher_invitation_email, send_tutor_invitation_email
 from .tenant_context import resolve_active_tenant, is_active_tenant
+from django.contrib.auth.models import Group
 
 # Ocultar el modelo Group del admin ya que no se usa en este proyecto
+try:
+    admin.site.unregister(Group)
+except admin.sites.NotRegistered:
+    pass
 
 # Personalizar títulos del admin
 admin.site.site_header = "AulaAlDía - Panel de Administración"
