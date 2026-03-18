@@ -14,6 +14,7 @@ from .models import (
     Tenant,
     TenantAccessAudit,
     GlobalSupportAccessAudit,
+    TenantCommercialAudit,
     TenantOperationAudit,
 )
 from .utils import send_teacher_invitation_email, send_tutor_invitation_email
@@ -510,6 +511,39 @@ class GlobalSupportAccessAuditAdmin(admin.ModelAdmin):
         "ip_address",
         "user_agent",
     )
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(TenantCommercialAudit)
+class TenantCommercialAuditAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "created_at",
+        "tenant",
+        "action",
+        "get_actor_email",
+    )
+    list_filter = ("action", "created_at")
+    search_fields = ("tenant__name", "tenant__slug", "actor__email", "reason")
+    readonly_fields = (
+        "id",
+        "tenant",
+        "action",
+        "reason",
+        "previous_data",
+        "new_data",
+        "actor",
+        "ip_address",
+        "user_agent",
+        "created_at",
+    )
+
+    def get_actor_email(self, obj):
+        return obj.actor.email if obj.actor else None
+
+    get_actor_email.short_description = "Actor"
 
     def has_add_permission(self, request):
         return False
