@@ -3,6 +3,7 @@
 from .auth import (
     RegisterView,
     LoginView,
+    LogoutView,
     VerifyCodeView,
     ResendCodeView,
     RegisterTeacherView,
@@ -42,6 +43,7 @@ from .tenant import (
 __all__ = [
     "RegisterView",
     "LoginView",
+    "LogoutView",
     "VerifyCodeView",
     "ResendCodeView",
     "RegisterTeacherView",

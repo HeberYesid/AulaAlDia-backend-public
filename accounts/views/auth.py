@@ -116,6 +116,40 @@ class LoginView(APIView):
         return Response(serializer.validated_data, status=status.HTTP_200_OK)
 
 
+class LogoutView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        summary="Logout",
+        description="Records a logout event in the audit trail. On the client side, tokens should be discarded.",
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        user = request.user
+        tenant = request.user.active_tenant
+
+        if tenant:
+            TenantAccessAudit.objects.create(
+                user=user,
+                tenant=tenant,
+                action=TenantAccessAudit.Action.LOGOUT,
+                ip_address=get_client_ip(request),
+                user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000],
+            )
+
+            audit_logger.info(
+                "logout_success",
+                extra={
+                    "event": "logout_success",
+                    "user_id": user.id,
+                    "tenant_id": str(tenant.public_id),
+                    "ip": get_client_ip(request),
+                },
+            )
+
+        return Response({"message": "Logout exitoso."}, status=status.HTTP_200_OK)
+
+
 @method_decorator(ratelimit_strict_auth, name="post")
 class VerifyCodeView(APIView):
     permission_classes = [permissions.AllowAny]
