@@ -379,8 +379,8 @@ class TenantAccessAudit(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        verbose_name = "Auditoría de Acceso a Institución"
-        verbose_name_plural = "Auditorías de Acceso a Instituciones"
+        verbose_name = "Auditoría de Acceso (Login y Sesiones)"
+        verbose_name_plural = "Auditorías de Accesos (Logins y Sesiones)"
 
     def __str__(self):
         return f"{self.user.email} -> {self.tenant.slug} ({self.action})"
@@ -407,8 +407,8 @@ class GlobalSupportAccessAudit(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        verbose_name = "Auditoría de Soporte Global"
-        verbose_name_plural = "Auditorías de Soporte Global"
+        verbose_name = "Auditoría de Soporte Técnico (Pase Libre/Superadmin)"
+        verbose_name_plural = "Auditorías de Soporte Técnico (Pase Libre/Superadmin)"
 
     def __str__(self):
         return f"{self.user.email} ({self.action})"
@@ -438,8 +438,8 @@ class TenantCommercialAudit(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        verbose_name = "Auditoría Comercial"
-        verbose_name_plural = "Auditorías Comerciales"
+        verbose_name = "Auditoría Comercial (Cambios de Plan y Cuotas)"
+        verbose_name_plural = "Auditorías Comerciales (Cambios de Plan y Cuotas)"
 
     def __str__(self):
         return f"{self.actor.email} -> {self.tenant.slug} ({self.action})"
@@ -488,8 +488,8 @@ class TenantOperationAudit(models.Model):
             models.Index(fields=["category", "created_at"]),
             models.Index(fields=["action", "created_at"]),
         ]
-        verbose_name = "Auditoría Operativa"
-        verbose_name_plural = "Auditorías Operativas"
+        verbose_name = "Auditoría de Actividad (Operaciones de Usuarios)"
+        verbose_name_plural = "Auditorías de Actividad (Operaciones de Usuarios)"
 
     def __str__(self):
         return f"{self.tenant.slug} :: {self.action} :: {self.actor_email or 'sistema'}"
