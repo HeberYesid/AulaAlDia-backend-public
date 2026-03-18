@@ -360,7 +360,6 @@ class Tenant(models.Model):
 
 class TenantAccessAudit(models.Model):
     class Action(models.TextChoices):
-        TENANT_SWITCH = "TENANT_SWITCH", "Cambio de tenant"
         LOGIN = "LOGIN", "Inicio de sesión"
         LOGOUT = "LOGOUT", "Cierre de sesión"
 

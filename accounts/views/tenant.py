@@ -1,4 +1,5 @@
 """Tenant views (provisioning, commercial, audit, branding, selection)."""
+
 import logging
 from datetime import timedelta
 
@@ -118,7 +119,7 @@ class SelectTenantView(TenantOperationAuditMixin, APIView):
         TenantAccessAudit.objects.create(
             user=request.user,
             tenant=tenant,
-            action=TenantAccessAudit.Action.TENANT_SWITCH,
+            action=TenantAccessAudit.Action.LOGIN,
             ip_address=ip_address,
             user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000],
         )
@@ -995,4 +996,3 @@ class SupportAccessSessionView(TenantOperationAuditMixin, APIView):
                 "is_global_admin": request.user.is_global_admin,
             }
         )
-
