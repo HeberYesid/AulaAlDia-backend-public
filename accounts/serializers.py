@@ -16,6 +16,7 @@ from .models import (
     Tenant,
     TenantCommercialAudit,
     TenantOperationAudit,
+    TenantAccessAudit,
     TutorInvitationCode,
 )
 from .tenant_context import (
@@ -248,7 +249,9 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class RegisterSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, validators=[validate_password_strength])
+    password = serializers.CharField(
+        write_only=True, validators=[validate_password_strength]
+    )
     role = serializers.ChoiceField(
         choices=[User.Roles.STUDENT], default=User.Roles.STUDENT
     )
@@ -359,6 +362,18 @@ class LoginSerializer(serializers.Serializer):
                 "ip": client_ip,
             },
         )
+
+        if active_tenant:
+            TenantAccessAudit.objects.create(
+                user=user,
+                tenant=active_tenant,
+                action=TenantAccessAudit.Action.LOGIN,
+                ip_address=client_ip,
+                user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000]
+                if request
+                else "",
+            )
+
         token_data = issue_tenant_scoped_tokens(user, active_tenant)
         data: dict[str, Any] = {
             "refresh": token_data["refresh"],
@@ -456,7 +471,9 @@ class ResendCodeSerializer(serializers.Serializer):
 
 
 class RegisterTeacherSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, validators=[validate_password_strength])
+    password = serializers.CharField(
+        write_only=True, validators=[validate_password_strength]
+    )
     invitation_code = serializers.CharField(write_only=True, required=True)
     turnstile_token = serializers.CharField(write_only=True, required=True)
 
@@ -480,7 +497,9 @@ class RegisterTeacherSerializer(serializers.ModelSerializer):
 
 
 class RegisterTutorSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, validators=[validate_password_strength])
+    password = serializers.CharField(
+        write_only=True, validators=[validate_password_strength]
+    )
     invitation_code = serializers.CharField(write_only=True, required=True)
     turnstile_token = serializers.CharField(write_only=True, required=True)
 

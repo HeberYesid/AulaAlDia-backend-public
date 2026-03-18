@@ -1,4 +1,5 @@
 """Authentication views: register, login, verify, password reset, Google OAuth."""
+
 import logging
 
 from django.utils import timezone
@@ -18,7 +19,7 @@ from google.auth.transport import requests as google_requests
 
 from drf_spectacular.utils import extend_schema, OpenApiTypes
 
-from accounts.models import EmailVerificationCode
+from accounts.models import EmailVerificationCode, TenantAccessAudit
 from courses.models import Notification
 from accounts.serializers import (
     RegisterSerializer,
@@ -140,7 +141,8 @@ class VerifyCodeView(APIView):
 
         logger.info(
             "Usuario %s verificado exitosamente con código %s",
-            user.email, verification_code.code,
+            user.email,
+            verification_code.code,
         )
 
         return Response(
@@ -254,6 +256,7 @@ class ChangePasswordView(APIView):
         # Validar nueva contraseña
         try:
             from accounts.validators import validate_password_strength
+
             validate_password_strength(new_password)
         except ValidationError as e:
             return Response(
@@ -340,10 +343,15 @@ class ResetPasswordView(APIView):
         # Validar longitud de contraseña
         try:
             from accounts.validators import validate_password_strength
+
             validate_password_strength(new_password)
         except ValidationError as e:
             return Response(
-                {"detail": str(e.detail[0]) if isinstance(e.detail, list) else str(e.detail)},
+                {
+                    "detail": str(e.detail[0])
+                    if isinstance(e.detail, list)
+                    else str(e.detail)
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -479,6 +487,18 @@ class GoogleLoginView(APIView):
             user.save(update_fields=["last_login", "last_login_ip"])
 
             active_tenant = resolve_active_tenant(request, user)
+
+            if active_tenant:
+                TenantAccessAudit.objects.create(
+                    user=user,
+                    tenant=active_tenant,
+                    action=TenantAccessAudit.Action.LOGIN,
+                    ip_address=client_ip,
+                    user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000]
+                    if request
+                    else "",
+                )
+
             token_data = issue_tenant_scoped_tokens(user, active_tenant)
 
             return Response(
