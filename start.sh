@@ -4,10 +4,10 @@
 set -o errexit
 
 echo "Running database migrations..."
-python manage.py migrate --noinput
+uv run python manage.py migrate --noinput
 
 echo "Creating superuser if it doesn't exist..."
-python -c "
+uv run python -c "
 import os
 import django
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
@@ -38,4 +38,4 @@ else:
 " || echo "⚠️ Superuser creation skipped"
 
 echo "Starting Gunicorn server..."
-exec gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
+exec uv run gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
