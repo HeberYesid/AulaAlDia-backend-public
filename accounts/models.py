@@ -139,17 +139,16 @@ class EmailVerificationCode(models.Model):
     Modelo para códigos de verificación de 6 dígitos enviados por email
     """
 
-    CODE_TYPES = (
-        ("EMAIL_VERIFICATION", "Verificación de Email"),
-        ("PASSWORD_RESET", "Recuperación de Contraseña"),
-    )
+    class CodeType(models.TextChoices):
+        EMAIL_VERIFICATION = "EMAIL_VERIFICATION", "Verificación de Email"
+        PASSWORD_RESET = "PASSWORD_RESET", "Recuperación de Contraseña"
 
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="verification_codes"
     )
     code = models.CharField(max_length=6)
     code_type = models.CharField(
-        max_length=20, choices=CODE_TYPES, default="EMAIL_VERIFICATION"
+        max_length=20, choices=CodeType.choices, default=CodeType.EMAIL_VERIFICATION
     )
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
@@ -636,20 +635,19 @@ class ContactMessage(models.Model):
     Modelo para almacenar mensajes de contacto del formulario público
     """
 
-    SUBJECT_CHOICES = (
-        ("soporte", "Soporte Técnico"),
-        ("registro", "Problema con Registro"),
-        ("calificaciones", "Consulta sobre Calificaciones"),
-        ("profesor", "Solicitud de Acceso como Profesor"),
-        ("bug", "Reportar un Error"),
-        ("sugerencia", "Sugerencia o Mejora"),
-        ("otro", "Otro"),
-    )
+    class Subject(models.TextChoices):
+        SOPORTE = "soporte", "Soporte Técnico"
+        REGISTRO = "registro", "Problema con Registro"
+        CALIFICACIONES = "calificaciones", "Consulta sobre Calificaciones"
+        PROFESOR = "profesor", "Solicitud de Acceso como Profesor"
+        BUG = "bug", "Reportar un Error"
+        SUGERENCIA = "sugerencia", "Sugerencia o Mejora"
+        OTRO = "otro", "Otro"
 
     name = models.CharField(max_length=200, help_text="Nombre completo del remitente")
     email = models.EmailField(help_text="Email de contacto")
     subject = models.CharField(
-        max_length=50, choices=SUBJECT_CHOICES, help_text="Asunto del mensaje"
+        max_length=50, choices=Subject.choices, help_text="Asunto del mensaje"
     )
     message = models.TextField(help_text="Contenido del mensaje")
     created_at = models.DateTimeField(auto_now_add=True)
