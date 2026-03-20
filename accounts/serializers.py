@@ -12,6 +12,7 @@ from rest_framework_simplejwt.exceptions import InvalidToken
 
 from .utils import send_verification_code_email, verify_turnstile_token, get_client_ip
 from .models import (
+    ContactMessage,
     TeacherInvitationCode,
     Tenant,
     TenantCommercialAudit,
@@ -543,15 +544,7 @@ class ContactMessageSerializer(serializers.Serializer):
         },
     )
     subject = serializers.ChoiceField(
-        choices=[
-            "soporte",
-            "registro",
-            "calificaciones",
-            "profesor",
-            "bug",
-            "sugerencia",
-            "otro",
-        ],
+        choices=ContactMessage.Subject.choices,
         required=True,
         error_messages={
             "required": "Debes seleccionar un asunto",
