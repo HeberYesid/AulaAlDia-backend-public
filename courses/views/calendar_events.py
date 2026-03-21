@@ -41,17 +41,20 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             return qs
         if getattr(user, "role", None) == "TEACHER":
             return qs.filter(
-                Q(subject__isnull=True) |
-                Q(subject__teacher=user) | Q(subject__enrollments__student=user)
+                Q(subject__isnull=True)
+                | Q(subject__teacher=user)
+                | Q(subject__enrollments__student=user)
             ).distinct()
         if _is_tutor(user):
             return qs.filter(
-                Q(subject__isnull=True) |
-                Q(subject__enrollments__student__tutor=user)
+                Q(subject__isnull=True)
+                | Q(subject__enrollments__student__tutor=user)
                 | Q(subject__enrollments__student=user)
             ).distinct()
         # Students: events for enrolled subjects + institutional
-        return qs.filter(Q(subject__isnull=True) | Q(subject__enrollments__student=user)).distinct()
+        return qs.filter(
+            Q(subject__isnull=True) | Q(subject__enrollments__student=user)
+        ).distinct()
 
     def get_permissions(self):
         if self.action in ["create", "update", "partial_update", "destroy"]:
@@ -67,14 +70,18 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         user = self.request.user
         if user.role not in ["ADMIN", "TEACHER"]:
             raise permissions.PermissionDenied("No tienes permisos para crear eventos.")
-        
+
         if subject is None:
             if user.role != "ADMIN":
-                raise permissions.PermissionDenied("Solo los administradores pueden crear eventos institucionales.")
+                raise permissions.PermissionDenied(
+                    "Solo los administradores pueden crear eventos institucionales."
+                )
         else:
             if user.role == "TEACHER" and subject.teacher != user:
-                raise permissions.PermissionDenied("No puedes crear eventos para materias que no enseñas.")
-        
+                raise permissions.PermissionDenied(
+                    "No puedes crear eventos para materias que no enseñas."
+                )
+
         serializer.save()
 
     @decorators.action(detail=False, methods=["get"])
@@ -129,7 +136,7 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                     "end": event.end_time,
                     "allDay": False,
                     "type": event.event_type,
-                    "subject": event.subject.name,
+                    "subject": event.subject.name if event.subject else None,
                     "color": self._get_color(event.event_type),
                     "description": event.description,
                 }
@@ -175,17 +182,23 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         if getattr(self.request.user, "role", None) != "ADMIN":
-            raise permissions.PermissionDenied("Solo los administradores pueden crear anuncios.")
-        
+            raise permissions.PermissionDenied(
+                "Solo los administradores pueden crear anuncios."
+            )
+
         t = getattr(self.request, "tenant", None)
         serializer.save(tenant_id=t.id if t else None)
 
     def perform_update(self, serializer):
         if getattr(self.request.user, "role", None) != "ADMIN":
-            raise permissions.PermissionDenied("Solo los administradores pueden modificar anuncios.")
+            raise permissions.PermissionDenied(
+                "Solo los administradores pueden modificar anuncios."
+            )
         serializer.save()
 
     def perform_destroy(self, instance):
         if getattr(self.request.user, "role", None) != "ADMIN":
-            raise permissions.PermissionDenied("Solo los administradores pueden eliminar anuncios.")
+            raise permissions.PermissionDenied(
+                "Solo los administradores pueden eliminar anuncios."
+            )
         instance.delete()
