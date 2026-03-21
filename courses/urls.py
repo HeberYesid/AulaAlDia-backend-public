@@ -10,6 +10,7 @@ from .views import (
     NotificationViewSet,
     StudentDashboardView,
     CalendarViewSet,
+    AnnouncementViewSet,
     ObservationViewSet,
     AbsenceViewSet,
     AcademicPeriodViewSet,
@@ -25,6 +26,7 @@ router.register(r"exercises", ExerciseViewSet, basename="exercise")
 router.register(r"results", StudentExerciseResultViewSet, basename="result")
 router.register(r"notifications", NotificationViewSet, basename="notification")
 router.register(r"calendar", CalendarViewSet, basename="calendar")
+router.register(r"announcements", AnnouncementViewSet, basename="announcement")
 router.register(r"observations", ObservationViewSet, basename="observation")
 router.register(r"absences", AbsenceViewSet, basename="absence")
 router.register(r"academic-periods", AcademicPeriodViewSet, basename="academic-period")

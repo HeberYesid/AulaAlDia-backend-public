@@ -803,7 +803,8 @@ class CalendarEvent(models.Model):
         related_name="calendar_events",
     )
     subject = models.ForeignKey(
-        Subject, on_delete=models.CASCADE, related_name="events"
+        Subject, on_delete=models.CASCADE, related_name="events",
+        null=True, blank=True
     )
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True, null=True)
@@ -829,6 +830,29 @@ class CalendarEvent(models.Model):
         if self.tenant_id is None and self.subject_id and self.subject.tenant_id:
             self.tenant = self.subject.tenant
         super().save(*args, **kwargs)
+
+
+class Announcement(models.Model):
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="announcements",
+    )
+    title = models.CharField(max_length=200)
+    content = models.TextField()
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Anuncio General"
+        verbose_name_plural = "Anuncios Generales"
+
+    def __str__(self):
+        return self.title
 
 
 class Observation(models.Model):

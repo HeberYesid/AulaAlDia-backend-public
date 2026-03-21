@@ -21,6 +21,7 @@ from .dashboard import (
 
 from .calendar_events import (
     CalendarViewSet,
+    AnnouncementViewSet,
 )
 
 from .tracking import (
@@ -45,6 +46,7 @@ __all__ = [
     "NotificationViewSet",
     "StudentDashboardView",
     "CalendarViewSet",
+    "AnnouncementViewSet",
     "ObservationViewSet",
     "AbsenceViewSet",
     "AcademicPeriodViewSet",

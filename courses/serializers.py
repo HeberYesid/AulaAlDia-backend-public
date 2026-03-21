@@ -10,6 +10,7 @@ from .models import (
     Exercise,
     StudentExerciseResult,
     CalendarEvent,
+    Announcement,
     Observation,
     Absence,
     AcademicPeriod,
@@ -471,6 +472,20 @@ class CalendarEventSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = ["created_at"]
+
+
+class AnnouncementSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Announcement
+        fields = [
+            "id",
+            "title",
+            "content",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
 
 
 class ObservationSerializer(serializers.ModelSerializer):

@@ -8,8 +8,12 @@ from accounts.audit import TenantOperationAuditMixin
 from courses.models import (
     CalendarEvent,
     Exercise,
+    Announcement,
 )
-from courses.serializers import CalendarEventSerializer
+from courses.serializers import (
+    CalendarEventSerializer,
+    AnnouncementSerializer,
+)
 from courses.permissions import (
     IsOwnerTeacherOrAdmin,
     IsTeacherOrAdmin,
@@ -37,15 +41,17 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             return qs
         if getattr(user, "role", None) == "TEACHER":
             return qs.filter(
+                Q(subject__isnull=True) |
                 Q(subject__teacher=user) | Q(subject__enrollments__student=user)
             ).distinct()
         if _is_tutor(user):
             return qs.filter(
+                Q(subject__isnull=True) |
                 Q(subject__enrollments__student__tutor=user)
                 | Q(subject__enrollments__student=user)
             ).distinct()
-        # Students: events for enrolled subjects
-        return qs.filter(subject__enrollments__student=user).distinct()
+        # Students: events for enrolled subjects + institutional
+        return qs.filter(Q(subject__isnull=True) | Q(subject__enrollments__student=user)).distinct()
 
     def get_permissions(self):
         if self.action in ["create", "update", "partial_update", "destroy"]:
@@ -57,14 +63,18 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         return super().get_permissions()
 
     def perform_create(self, serializer):
-        # Ensure teacher owns the subject
-        subject = serializer.validated_data["subject"]
-        if self.request.user.role not in ["ADMIN", "TEACHER"]:
+        subject = serializer.validated_data.get("subject", None)
+        user = self.request.user
+        if user.role not in ["ADMIN", "TEACHER"]:
             raise permissions.PermissionDenied("No tienes permisos para crear eventos.")
-        if self.request.user.role == "TEACHER" and subject.teacher != self.request.user:
-            raise permissions.PermissionDenied(
-                "No puedes crear eventos para materias que no enseñas."
-            )
+        
+        if subject is None:
+            if user.role != "ADMIN":
+                raise permissions.PermissionDenied("Solo los administradores pueden crear eventos institucionales.")
+        else:
+            if user.role == "TEACHER" and subject.teacher != user:
+                raise permissions.PermissionDenied("No puedes crear eventos para materias que no enseñas.")
+        
         serializer.save()
 
     @decorators.action(detail=False, methods=["get"])
@@ -149,3 +159,33 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             "OTHER": "#6c757d",  # Grey
         }
         return colors.get(event_type, "#6c757d")
+
+
+class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
+    serializer_class = AnnouncementSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = Announcement.objects.all()
+        qs = _tenant_scope_or_none(qs, "tenant", self.request)
+        return qs
+
+    def get_permissions(self):
+        return super().get_permissions()
+
+    def perform_create(self, serializer):
+        if getattr(self.request.user, "role", None) != "ADMIN":
+            raise permissions.PermissionDenied("Solo los administradores pueden crear anuncios.")
+        
+        t = getattr(self.request, "tenant", None)
+        serializer.save(tenant_id=t.id if t else None)
+
+    def perform_update(self, serializer):
+        if getattr(self.request.user, "role", None) != "ADMIN":
+            raise permissions.PermissionDenied("Solo los administradores pueden modificar anuncios.")
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if getattr(self.request.user, "role", None) != "ADMIN":
+            raise permissions.PermissionDenied("Solo los administradores pueden eliminar anuncios.")
+        instance.delete()
