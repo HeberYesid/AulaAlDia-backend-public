@@ -179,7 +179,6 @@ class Tenant(models.Model):
         SUSPENDED = "SUSPENDED", "Suspendido"
 
     class Plan(models.TextChoices):
-        FREE = "FREE", "Free"
         SCHOOL = "SCHOOL", "School"
         ENTERPRISE = "ENTERPRISE", "Enterprise"
 
@@ -227,7 +226,7 @@ class Tenant(models.Model):
     plan = models.CharField(
         max_length=20,
         choices=Plan.choices,
-        default=Plan.FREE,
+        default=Plan.SCHOOL,
     )
     max_subjects = models.PositiveIntegerField(
         null=True,
@@ -280,12 +279,6 @@ class Tenant(models.Model):
     @classmethod
     def plan_quota_defaults(cls, plan: str) -> dict[str, int | None]:
         defaults = {
-            cls.Plan.FREE: {
-                "max_subjects": 10,
-                "max_students": 200,
-                "max_teachers": 5,
-                "max_members": 250,
-            },
             cls.Plan.SCHOOL: {
                 "max_subjects": 80,
                 "max_students": 2000,
@@ -299,7 +292,7 @@ class Tenant(models.Model):
                 "max_members": None,
             },
         }
-        return defaults.get(plan, defaults[cls.Plan.FREE]).copy()
+        return defaults.get(plan, defaults[cls.Plan.SCHOOL]).copy()
 
     def apply_plan_defaults(self, plan: str | None = None):
         effective_plan = plan or self.plan

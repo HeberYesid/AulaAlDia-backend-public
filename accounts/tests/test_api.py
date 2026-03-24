@@ -743,11 +743,11 @@ class TestTenantCommercialConfigAPI:
         tenant = Tenant.objects.create(
             name="Tenant Commercial API",
             slug="tenant-commercial-api",
-            plan=Tenant.Plan.FREE,
-            max_subjects=10,
-            max_students=200,
-            max_teachers=5,
-            max_members=250,
+            plan=Tenant.Plan.SCHOOL,
+            max_subjects=80,
+            max_students=2000,
+            max_teachers=120,
+            max_members=2300,
         )
 
         response = api_client.patch(
@@ -772,7 +772,7 @@ class TestTenantCommercialConfigAPI:
         audit = TenantCommercialAudit.objects.filter(tenant=tenant).latest("id")
         assert audit.actor == admin_user
         assert audit.action == TenantCommercialAudit.Action.UPDATE
-        assert audit.previous_data["plan"] == Tenant.Plan.FREE
+        assert audit.previous_data["plan"] == Tenant.Plan.SCHOOL
         assert audit.new_data["plan"] == Tenant.Plan.SCHOOL
 
     def test_requires_active_support_session(self, api_client, admin_user):
@@ -922,7 +922,7 @@ class TestTenantCommercialConfigAPI:
             tenant=tenant,
             action=TenantCommercialAudit.Action.UPDATE,
             reason="Cambio A",
-            previous_data={"plan": "FREE"},
+            previous_data={"plan": "SCHOOL"},
             new_data={"plan": "SCHOOL"},
         )
         TenantCommercialAudit.objects.create(
@@ -994,7 +994,7 @@ class TestTenantCommercialConfigAPI:
             tenant=tenant,
             action=TenantCommercialAudit.Action.UPDATE,
             reason="Cambio admin principal",
-            previous_data={"plan": "FREE"},
+            previous_data={"plan": "SCHOOL"},
             new_data={"plan": "SCHOOL"},
         )
         TenantCommercialAudit.objects.create(
@@ -1027,7 +1027,7 @@ class TestTenantCommercialConfigAPI:
             tenant=tenant,
             action=TenantCommercialAudit.Action.UPDATE,
             reason="Cambio histórico",
-            previous_data={"plan": "FREE"},
+            previous_data={"plan": "SCHOOL"},
             new_data={"plan": "SCHOOL"},
         )
         recent_audit = TenantCommercialAudit.objects.create(
@@ -1083,7 +1083,7 @@ class TestTenantCommercialConfigAPI:
             tenant=tenant,
             action=TenantCommercialAudit.Action.UPDATE,
             reason="Cambio 1",
-            previous_data={"plan": "FREE"},
+            previous_data={"plan": "SCHOOL"},
             new_data={"plan": "SCHOOL"},
         )
         second = TenantCommercialAudit.objects.create(
@@ -1145,7 +1145,7 @@ class TestTenantCommercialConfigAPI:
             tenant=tenant,
             action=TenantCommercialAudit.Action.UPDATE,
             reason="Cambio antiguo",
-            previous_data={"plan": "FREE"},
+            previous_data={"plan": "SCHOOL"},
             new_data={"plan": "SCHOOL"},
         )
         newer = TenantCommercialAudit.objects.create(
