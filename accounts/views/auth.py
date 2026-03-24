@@ -60,6 +60,7 @@ from .helpers import (
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
+audit_logger = logging.getLogger("aulaaldia.audit")
 
 
 @method_decorator(ratelimit_auth, name="post")
