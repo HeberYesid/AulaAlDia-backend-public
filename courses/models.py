@@ -572,9 +572,9 @@ class Enrollment(models.Model):
         ordering = ["student__first_name", "student__last_name", "student__email"]
 
     def __str__(self) -> str:
-        if self.course_subject_id:
-            return f"{self.student.email} in {self.course_subject.name}"
-        if self.subject_id:
+        if self.course_subject_id and self.course_subject:
+            return f"{self.student.email} in {self.course_subject.code}"
+        if self.subject_id and self.subject:
             return f"{self.student.email} in {self.subject.code}"
         return f"{self.student.email} - Unknown Subject"
 
@@ -1060,9 +1060,15 @@ class Absence(models.Model):
 
     def __str__(self) -> str:
         status = "Justificada" if self.justified else "Injustificada"
+        if self.enrollment.course_subject_id and self.enrollment.course_subject:
+            source_code = self.enrollment.course_subject.code
+        elif self.enrollment.subject_id and self.enrollment.subject:
+            source_code = self.enrollment.subject.code
+        else:
+            source_code = "SIN_MATERIA"
         return (
             f"{self.enrollment.student.email} - "
-            f"{self.enrollment.subject.code} - {self.date} ({status})"
+            f"{source_code} - {self.date} ({status})"
         )
 
     def save(self, *args, **kwargs):
