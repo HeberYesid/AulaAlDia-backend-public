@@ -880,7 +880,13 @@ class CalendarEvent(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.subject.code} - {self.title}"
+        if self.subject_id and self.subject:
+            source_code = self.subject.code
+        elif self.course_subject_id and self.course_subject:
+            source_code = self.course_subject.code
+        else:
+            source_code = "SIN_MATERIA"
+        return f"{source_code} - {self.title}"
 
     def save(self, *args, **kwargs):
         if self.tenant_id is None:
