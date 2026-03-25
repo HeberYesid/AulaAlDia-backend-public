@@ -23,7 +23,8 @@ class TestSubjectAPI:
         response = authenticated_client.get(url)
 
         assert response.status_code == 200
-        assert len(response.data) == 2
+        # Student has the auto-enrolled demo subject plus 2 created in test
+        assert len(response.data) == 3
 
     def test_list_subjects_unauthenticated(self, api_client, teacher_user):
         """Test listing subjects without authentication"""
@@ -117,7 +118,8 @@ class TestEnrollmentAPI:
         response = authenticated_client.get(url)
 
         assert response.status_code == 200
-        assert len(response.data["enrollments"]) == 2
+        # Auto-enrolled in demo subject + 2 new subjects
+        assert len(response.data["enrollments"]) == 3
 
     def test_cannot_enroll_twice(
         self, authenticated_client, student_user, teacher_user

@@ -1,24 +1,28 @@
 from __future__ import annotations
 import csv
 import io
-from typing import Dict, Any
+from typing import Dict, Any, Union
 from django.contrib.auth import get_user_model
 from rest_framework.exceptions import ValidationError
-
+import csv
+import io
 from .models import (
-    Subject,
     Enrollment,
     Exercise,
     StudentExerciseResult,
     get_grade_bounds_for_tenant,
+    Subject,
+    CourseSubject,
 )
 
 User = get_user_model()
 
 
-def process_enrollments_csv(subject: Subject, file_obj) -> Dict[str, Any]:
+def process_enrollments_csv(
+    subject_or_course_subject: Union[Subject, CourseSubject], file_obj
+) -> Dict[str, Any]:
     """
-    Process CSV file to enroll students in a subject.
+    Process CSV file to enroll students in a subject or course_subject.
     CSV format: email, [first_name], [last_name]
     """
     decoded = file_obj.read().decode("utf-8", errors="ignore")
@@ -69,9 +73,13 @@ def process_enrollments_csv(subject: Subject, file_obj) -> Dict[str, Any]:
             student.save(update_fields=update_fields)
 
         # Create enrollment
-        _, was_created = Enrollment.objects.get_or_create(
-            subject=subject, student=student
-        )
+        enrollment_kwargs = {"student": student}
+        if isinstance(subject_or_course_subject, CourseSubject):
+            enrollment_kwargs["course_subject"] = subject_or_course_subject
+        else:
+            enrollment_kwargs["subject"] = subject_or_course_subject
+
+        _, was_created = Enrollment.objects.get_or_create(**enrollment_kwargs)
         if was_created:
             created += 1
         else:
@@ -80,7 +88,9 @@ def process_enrollments_csv(subject: Subject, file_obj) -> Dict[str, Any]:
     return {"created": created, "existed": existed, "errors": errors}
 
 
-def normalize_result_score(val: str, subject: Subject) -> float | None:
+def normalize_result_score(
+    val: str, subject_or_course_subject: Union[Subject, CourseSubject]
+) -> float | None:
     """Normalize score string to float within the tenant grade range."""
     raw = (val or "").strip().replace(",", ".")
     if not raw:
@@ -89,13 +99,21 @@ def normalize_result_score(val: str, subject: Subject) -> float | None:
         score = float(raw)
     except ValueError:
         return None
-    min_grade, max_grade = get_grade_bounds_for_tenant(subject.tenant)
+
+    tenant = (
+        subject_or_course_subject.tenant
+        if hasattr(subject_or_course_subject, "tenant")
+        else subject_or_course_subject.course.tenant
+    )
+    min_grade, max_grade = get_grade_bounds_for_tenant(tenant)
     if float(min_grade) <= score <= float(max_grade):
         return round(score, 2)
     return None
 
 
-def process_results_csv(subject: Subject, file_obj) -> Dict[str, Any]:
+def process_results_csv(
+    subject_or_course_subject: Union[Subject, CourseSubject], file_obj
+) -> Dict[str, Any]:
     """
     Process CSV file to upload student results.
     CSV format: student_email, exercise_name, score
@@ -116,13 +134,20 @@ def process_results_csv(subject: Subject, file_obj) -> Dict[str, Any]:
 
     # Pre-fetch exercises to minimize DB hits
     exercise_cache: Dict[str, Exercise] = {
-        ex.name.lower(): ex for ex in subject.exercises.all()
+        ex.name.lower(): ex for ex in subject_or_course_subject.exercises.all()
     }
+
+    is_course_subject = isinstance(subject_or_course_subject, CourseSubject)
+    tenant = (
+        subject_or_course_subject.course.tenant
+        if is_course_subject
+        else subject_or_course_subject.tenant
+    )
 
     for i, row in enumerate(reader, start=2):
         email = (row.get("student_email") or "").strip().lower()
         ex_name = (row.get("exercise_name") or "").strip()
-        score_val = normalize_result_score(row.get("score"), subject)
+        score_val = normalize_result_score(row.get("score"), subject_or_course_subject)
         comment = (row.get("comment") or "").strip()
 
         if not email or not ex_name or score_val is None:
@@ -136,7 +161,14 @@ def process_results_csv(subject: Subject, file_obj) -> Dict[str, Any]:
             continue
 
         try:
-            enrollment = Enrollment.objects.get(subject=subject, student=student)
+            if is_course_subject:
+                enrollment = Enrollment.objects.get(
+                    course_subject=subject_or_course_subject, student=student
+                )
+            else:
+                enrollment = Enrollment.objects.get(
+                    subject=subject_or_course_subject, student=student
+                )
         except Enrollment.DoesNotExist:
             errors.append(
                 {"row": i, "error": f"Estudiante no inscrito en la materia: {email}"}
@@ -146,12 +178,17 @@ def process_results_csv(subject: Subject, file_obj) -> Dict[str, Any]:
         # Get or create exercise
         exercise = exercise_cache.get(ex_name.lower())
         if not exercise:
-            exercise = Exercise.objects.create(
-                tenant=subject.tenant,
-                subject=subject,
-                name=ex_name,
-                order=subject.exercises.count(),
-            )
+            exercise_kwargs = {
+                "tenant": tenant,
+                "name": ex_name,
+                "order": subject_or_course_subject.exercises.count(),
+            }
+            if is_course_subject:
+                exercise_kwargs["course_subject"] = subject_or_course_subject
+            else:
+                exercise_kwargs["subject"] = subject_or_course_subject
+
+            exercise = Exercise.objects.create(**exercise_kwargs)
             exercise_cache[ex_name.lower()] = exercise
 
         # Update or create result

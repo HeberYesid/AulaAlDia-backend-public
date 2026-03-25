@@ -115,6 +115,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                     },
                     "manual_final_grade": e.manual_final_grade,
                     "created_at": e.created_at,
+                    "course_subject_id": e.course_subject_id,
                 }
                 for e in enrollments
             ]

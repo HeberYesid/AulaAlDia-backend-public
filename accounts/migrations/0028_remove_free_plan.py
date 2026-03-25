@@ -8,7 +8,7 @@ def migrate_free_to_school(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0027_tenantcommercialaudit"),
+        ("accounts", "0025_alter_tenantaccessaudit_action"),
     ]
 
     operations = [

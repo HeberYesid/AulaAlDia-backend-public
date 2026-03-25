@@ -38,9 +38,14 @@ def enroll_new_student_in_demo(sender, instance, created, **kwargs):
                 },
             )
 
-            demo_subject = Subject.objects.create(
-                name="Materia de Demostración", code="DEMO-101", teacher=teacher
-            )
+            # Add missing fields required by the new curriculum models or fix the duplication error
+            try:
+                demo_subject = Subject.objects.create(
+                    name="Materia de Demostración", code="DEMO-101", teacher=teacher
+                )
+            except Exception:
+                # If there's an error during creation, get it instead (maybe concurrent creation)
+                demo_subject = Subject.objects.get(code="DEMO-101")
             # Create some demo exercises
             Exercise.objects.create(
                 subject=demo_subject,

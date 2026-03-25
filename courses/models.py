@@ -16,6 +16,15 @@ from .validators import (
     normalize_subject_name,
 )
 
+from .models_curriculum import (
+    GradeLevel,
+    CourseSection,
+    Course,
+    Curriculum,
+    CurriculumSubject,
+    CourseSubject,
+)
+
 User = get_user_model()
 
 DEFAULT_MIN_GRADE = Decimal("1.00")
@@ -41,9 +50,18 @@ def _resolve_tenant_from_instance(instance):
     if (
         hasattr(instance, "subject")
         and instance.subject
-        and instance.subject.teacher_id
+        and getattr(instance.subject, "teacher_id", None)
     ):
         teacher_tenant = getattr(instance.subject.teacher, "tenant", None)
+        if teacher_tenant:
+            return teacher_tenant
+
+    if (
+        hasattr(instance, "course_subject")
+        and instance.course_subject
+        and getattr(instance.course_subject, "teacher_id", None)
+    ):
+        teacher_tenant = getattr(instance.course_subject.teacher, "tenant", None)
         if teacher_tenant:
             return teacher_tenant
 
@@ -504,7 +522,18 @@ class Enrollment(models.Model):
         related_name="enrollments",
     )
     subject = models.ForeignKey(
-        Subject, on_delete=models.CASCADE, related_name="enrollments"
+        Subject,
+        on_delete=models.CASCADE,
+        related_name="enrollments",
+        null=True,
+        blank=True,
+    )
+    course_subject = models.ForeignKey(
+        CourseSubject,
+        on_delete=models.CASCADE,
+        related_name="enrollments",
+        null=True,
+        blank=True,
     )
     student = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="enrollments"
@@ -543,11 +572,18 @@ class Enrollment(models.Model):
         ordering = ["student__first_name", "student__last_name", "student__email"]
 
     def __str__(self) -> str:
-        return f"{self.student.email} in {self.subject.code}"
+        if self.course_subject_id:
+            return f"{self.student.email} in {self.course_subject.name}"
+        if self.subject_id:
+            return f"{self.student.email} in {self.subject.code}"
+        return f"{self.student.email} - Unknown Subject"
 
     def save(self, *args, **kwargs):
-        if self.tenant_id is None and self.subject_id and self.subject.tenant_id:
-            self.tenant = self.subject.tenant
+        if self.tenant_id is None:
+            if self.course_subject_id and self.course_subject.tenant_id:
+                self.tenant = self.course_subject.tenant
+            elif self.subject_id and self.subject.tenant_id:
+                self.tenant = self.subject.tenant
         super().save(*args, **kwargs)
 
     # Statistics and grade calculation
@@ -629,7 +665,18 @@ class Exercise(models.Model):
         related_name="exercises",
     )
     subject = models.ForeignKey(
-        Subject, on_delete=models.CASCADE, related_name="exercises"
+        Subject,
+        on_delete=models.CASCADE,
+        related_name="exercises",
+        null=True,
+        blank=True,
+    )
+    course_subject = models.ForeignKey(
+        CourseSubject,
+        on_delete=models.CASCADE,
+        related_name="exercises",
+        null=True,
+        blank=True,
     )
     academic_period = models.ForeignKey(
         AcademicPeriod,
@@ -671,8 +718,11 @@ class Exercise(models.Model):
         return f"{self.subject.code} - {self.name}"
 
     def save(self, *args, **kwargs):
-        if self.tenant_id is None and self.subject_id and self.subject.tenant_id:
-            self.tenant = self.subject.tenant
+        if self.tenant_id is None:
+            if self.course_subject_id and self.course_subject.tenant_id:
+                self.tenant = self.course_subject.tenant
+            elif self.subject_id and self.subject.tenant_id:
+                self.tenant = self.subject.tenant
         super().save(*args, **kwargs)
 
     def is_overdue(self):
@@ -803,8 +853,14 @@ class CalendarEvent(models.Model):
         related_name="calendar_events",
     )
     subject = models.ForeignKey(
-        Subject, on_delete=models.CASCADE, related_name="events",
-        null=True, blank=True
+        Subject, on_delete=models.CASCADE, related_name="events", null=True, blank=True
+    )
+    course_subject = models.ForeignKey(
+        CourseSubject,
+        on_delete=models.CASCADE,
+        related_name="events",
+        null=True,
+        blank=True,
     )
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True, null=True)
@@ -827,8 +883,11 @@ class CalendarEvent(models.Model):
         return f"{self.subject.code} - {self.title}"
 
     def save(self, *args, **kwargs):
-        if self.tenant_id is None and self.subject_id and self.subject.tenant_id:
-            self.tenant = self.subject.tenant
+        if self.tenant_id is None:
+            if self.course_subject_id and self.course_subject.tenant_id:
+                self.tenant = self.course_subject.tenant
+            elif self.subject_id and self.subject.tenant_id:
+                self.tenant = self.subject.tenant
         super().save(*args, **kwargs)
 
 
@@ -895,7 +954,15 @@ class Observation(models.Model):
         null=True,
         blank=True,
         related_name="observations",
-        help_text="Materia asociada (opcional)",
+        help_text="Materia asociada (legacy)",
+    )
+    course_subject = models.ForeignKey(
+        CourseSubject,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="observations",
+        help_text="Materia de curso asociada (opcional)",
     )
     category = models.CharField(
         max_length=15,
@@ -920,8 +987,11 @@ class Observation(models.Model):
         return f"{self.student.email} - {self.get_category_display()} - {self.title}"
 
     def save(self, *args, **kwargs):
-        if self.tenant_id is None and self.subject_id and self.subject.tenant_id:
-            self.tenant = self.subject.tenant
+        if self.tenant_id is None:
+            if self.course_subject_id and self.course_subject.tenant_id:
+                self.tenant = self.course_subject.tenant
+            elif self.subject_id and self.subject.tenant_id:
+                self.tenant = self.subject.tenant
         super().save(*args, **kwargs)
 
 
@@ -1160,10 +1230,12 @@ class BulletinEntry(models.Model):
         ]
 
     def __str__(self) -> str:
-        return (
-            f"{self.bulletin.student.email} - "
-            f"{self.enrollment.subject.code}: {self.grade}"
+        subject_identifier = (
+            self.enrollment.course_subject.name
+            if self.enrollment.course_subject_id
+            else self.enrollment.subject.code
         )
+        return f"{self.bulletin.student.email} - {subject_identifier}: {self.grade}"
 
     def save(self, *args, **kwargs):
         if self.tenant_id is None:
