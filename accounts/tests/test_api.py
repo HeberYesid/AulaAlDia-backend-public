@@ -1185,3 +1185,227 @@ class TestTenantCommercialConfigAPI:
 
         assert response.status_code == 400
         assert "order" in response.data
+
+
+@pytest.mark.django_db
+class TestTenantUsersManagementAPI:
+    def test_admin_can_list_only_users_in_own_tenant(
+        self, api_client, admin_user, create_user, assign_user_to_tenant
+    ):
+        tenant_a = Tenant.objects.create(name="Colegio A", slug="colegio-a")
+        tenant_b = Tenant.objects.create(name="Colegio B", slug="colegio-b")
+
+        assign_user_to_tenant(admin_user, tenant_a)
+        teacher_a = create_user(
+            email="teacher-a@example.com",
+            username="teacher-a@example.com",
+            role=User.Roles.TEACHER,
+        )
+        assign_user_to_tenant(teacher_a, tenant_a)
+
+        teacher_b = create_user(
+            email="teacher-b@example.com",
+            username="teacher-b@example.com",
+            role=User.Roles.TEACHER,
+        )
+        assign_user_to_tenant(teacher_b, tenant_b)
+
+        api_client.force_authenticate(user=admin_user)
+        response = api_client.get(
+            reverse("tenant-users-list"),
+            HTTP_X_TENANT_ID=str(tenant_a.public_id),
+        )
+
+        assert response.status_code == 200
+        response_emails = {item["email"] for item in response.data}
+        assert admin_user.email in response_emails
+        assert teacher_a.email in response_emails
+        assert teacher_b.email not in response_emails
+
+    @patch("accounts.serializers.send_verification_code_email")
+    def test_admin_can_create_tenant_user(
+        self, mock_send_verification, api_client, admin_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Alta", slug="colegio-alta")
+        assign_user_to_tenant(admin_user, tenant)
+        api_client.force_authenticate(user=admin_user)
+
+        response = api_client.post(
+            reverse("tenant-users-list"),
+            {
+                "email": "new-teacher@example.com",
+                "password": "SecurePass123!",
+                "first_name": "New",
+                "last_name": "Teacher",
+                "role": User.Roles.TEACHER,
+            },
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 201
+        created = User.objects.get(email="new-teacher@example.com")
+        assert created.tenant_id == tenant.id
+        assert created.active_tenant_id == tenant.id
+        assert created.role == User.Roles.TEACHER
+        assert created.is_active is True
+        mock_send_verification.assert_called_once_with(created)
+
+    def test_admin_create_rejects_disallowed_role(
+        self, api_client, admin_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Roles", slug="colegio-roles")
+        assign_user_to_tenant(admin_user, tenant)
+        api_client.force_authenticate(user=admin_user)
+
+        response = api_client.post(
+            reverse("tenant-users-list"),
+            {
+                "email": "another-admin@example.com",
+                "password": "SecurePass123!",
+                "first_name": "Admin",
+                "last_name": "Two",
+                "role": User.Roles.ADMIN,
+            },
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 400
+        assert not User.objects.filter(email="another-admin@example.com").exists()
+
+    def test_admin_create_rejects_when_member_limit_reached(
+        self, api_client, admin_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Lleno",
+            slug="colegio-lleno",
+            max_members=1,
+            max_teachers=5,
+        )
+        assign_user_to_tenant(admin_user, tenant)
+        api_client.force_authenticate(user=admin_user)
+
+        response = api_client.post(
+            reverse("tenant-users-list"),
+            {
+                "email": "overflow@example.com",
+                "password": "SecurePass123!",
+                "first_name": "Overflow",
+                "last_name": "Member",
+                "role": User.Roles.STUDENT,
+            },
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 400
+        assert "detail" in response.data
+
+    def test_admin_can_enable_disable_user(
+        self, api_client, admin_user, create_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Estado", slug="colegio-estado")
+        assign_user_to_tenant(admin_user, tenant)
+        target = create_user(
+            email="toggle-user@example.com",
+            username="toggle-user@example.com",
+            role=User.Roles.STUDENT,
+        )
+        assign_user_to_tenant(target, tenant)
+        target.is_active = False
+        target.save(update_fields=["is_active"])
+        api_client.force_authenticate(user=admin_user)
+
+        enable_response = api_client.patch(
+            reverse("tenant-users-detail", kwargs={"user_id": target.id}),
+            {"is_active": True},
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+        assert enable_response.status_code == 200
+        target.refresh_from_db()
+        assert target.is_active is True
+
+        disable_response = api_client.patch(
+            reverse("tenant-users-detail", kwargs={"user_id": target.id}),
+            {"is_active": False},
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+        assert disable_response.status_code == 200
+        target.refresh_from_db()
+        assert target.is_active is False
+
+    def test_admin_cannot_toggle_user_from_another_tenant(
+        self, api_client, admin_user, create_user, assign_user_to_tenant
+    ):
+        tenant_a = Tenant.objects.create(name="Colegio Toggle A", slug="colegio-toggle-a")
+        tenant_b = Tenant.objects.create(name="Colegio Toggle B", slug="colegio-toggle-b")
+
+        assign_user_to_tenant(admin_user, tenant_a)
+        target = create_user(
+            email="outside-user@example.com",
+            username="outside-user@example.com",
+            role=User.Roles.STUDENT,
+        )
+        assign_user_to_tenant(target, tenant_b)
+        api_client.force_authenticate(user=admin_user)
+
+        response = api_client.patch(
+            reverse("tenant-users-detail", kwargs={"user_id": target.id}),
+            {"is_active": False},
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant_a.public_id),
+        )
+
+        assert response.status_code == 404
+
+    def test_admin_can_delete_user_in_own_tenant(
+        self, api_client, admin_user, create_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Delete", slug="colegio-delete")
+        assign_user_to_tenant(admin_user, tenant)
+        target = create_user(
+            email="delete-user@example.com",
+            username="delete-user@example.com",
+            role=User.Roles.TUTOR,
+        )
+        assign_user_to_tenant(target, tenant)
+        api_client.force_authenticate(user=admin_user)
+
+        response = api_client.delete(
+            reverse("tenant-users-detail", kwargs={"user_id": target.id}),
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 204
+        assert not User.objects.filter(id=target.id).exists()
+
+    def test_admin_cannot_delete_own_user(
+        self, api_client, admin_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Self", slug="colegio-self")
+        assign_user_to_tenant(admin_user, tenant)
+        api_client.force_authenticate(user=admin_user)
+
+        response = api_client.delete(
+            reverse("tenant-users-detail", kwargs={"user_id": admin_user.id}),
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 400
+
+    def test_non_admin_cannot_manage_users(
+        self, api_client, teacher_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Permisos", slug="colegio-permisos")
+        assign_user_to_tenant(teacher_user, tenant)
+        api_client.force_authenticate(user=teacher_user)
+
+        response = api_client.get(
+            reverse("tenant-users-list"),
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 403

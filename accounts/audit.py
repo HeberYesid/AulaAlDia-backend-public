@@ -46,6 +46,7 @@ RESOURCE_LABELS = {
     "select-tenant": ("tenant", "Cambio de tenant"),
     "support-access-session": ("support_session", "Sesión de soporte"),
     "student-tutor-invitation": ("student_tutor_invitation", "Invitación de acudiente"),
+    "tenant-users": ("user", "Usuario"),
 }
 RESOURCE_CATEGORIES = {
     "subject": TenantOperationAudit.Category.ACADEMIC,
@@ -63,6 +64,7 @@ RESOURCE_CATEGORIES = {
     "register-teacher": TenantOperationAudit.Category.USER_MANAGEMENT,
     "register-tutor": TenantOperationAudit.Category.USER_MANAGEMENT,
     "student-tutor-invitation": TenantOperationAudit.Category.USER_MANAGEMENT,
+    "tenant-users": TenantOperationAudit.Category.USER_MANAGEMENT,
     "select-tenant": TenantOperationAudit.Category.ACCESS,
     "support-access-session": TenantOperationAudit.Category.ACCESS,
     "tenant-commercial-config": TenantOperationAudit.Category.CONFIGURATION,
@@ -303,6 +305,21 @@ def _build_operation_descriptor(request, payload):
         summary = "Actualizó una matrícula"
         category = TenantOperationAudit.Category.ACADEMIC
         target_type = "enrollment"
+    elif view_name in {"tenant-users-list", "tenant-users-detail"}:
+        category = TenantOperationAudit.Category.USER_MANAGEMENT
+        target_type = "user"
+        if method == "POST":
+            action = "USER_CREATED"
+            summary = "Creó un usuario"
+        elif method == "PATCH":
+            action = "USER_STATUS_UPDATED"
+            summary = "Actualizó el estado de un usuario"
+        elif method == "DELETE":
+            action = "USER_DELETED"
+            summary = "Eliminó un usuario"
+        else:
+            action = "USER_EXECUTED"
+            summary = "Ejecutó una operación de usuarios"
     else:
         verb = {
             "POST": "EXECUTED",

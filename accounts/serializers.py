@@ -32,6 +32,38 @@ from .validators import validate_password_strength
 User = get_user_model()
 logger = logging.getLogger(__name__)
 audit_logger = logging.getLogger("aulaaldia.audit")
+ADMIN_MANAGED_USER_ROLES = (
+    User.Roles.TEACHER,
+    User.Roles.TUTOR,
+    User.Roles.STUDENT,
+)
+
+
+def _validate_admin_managed_user_limits(tenant, role):
+    if tenant is None:
+        raise serializers.ValidationError(
+            {"tenant": "No se pudo resolver una institución activa para la operación."}
+        )
+
+    if tenant.is_member_limit_reached():
+        raise serializers.ValidationError(
+            {
+                "detail": (
+                    "No se pueden crear o habilitar más usuarios porque la institución "
+                    "alcanzó su límite de miembros activos."
+                )
+            }
+        )
+
+    if role == User.Roles.TEACHER and tenant.is_teacher_limit_reached():
+        raise serializers.ValidationError(
+            {
+                "detail": (
+                    "No se pueden crear o habilitar más docentes porque la institución "
+                    "alcanzó su límite de docentes activos."
+                )
+            }
+        )
 
 
 def _validate_turnstile_for_email(email, turnstile_token, request):
@@ -863,3 +895,98 @@ class SupportAccessSessionSerializer(serializers.Serializer):
 
 class SelectTenantSerializer(serializers.Serializer):
     tenant_id = serializers.UUIDField(required=True)
+
+
+class TenantManagedUserSerializer(serializers.ModelSerializer):
+    full_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "email",
+            "first_name",
+            "last_name",
+            "full_name",
+            "role",
+            "is_active",
+            "is_email_verified",
+            "date_joined",
+            "last_login",
+        ]
+
+    def get_full_name(self, obj):
+        full_name = f"{obj.first_name} {obj.last_name}".strip()
+        return full_name or obj.email
+
+
+class TenantManagedUserCreateSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField(
+        write_only=True,
+        validators=[validate_password_strength],
+    )
+    first_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    last_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    role = serializers.ChoiceField(choices=ADMIN_MANAGED_USER_ROLES)
+
+    def validate_email(self, value):
+        normalized_email = value.lower().strip()
+        if User.objects.filter(email=normalized_email).exists():
+            raise serializers.ValidationError("Este email ya está registrado.")
+        return normalized_email
+
+    def validate_first_name(self, value):
+        return value.strip()
+
+    def validate_last_name(self, value):
+        return value.strip()
+
+    def validate_role(self, value):
+        if value not in ADMIN_MANAGED_USER_ROLES:
+            raise serializers.ValidationError(
+                "Solo puedes crear docentes, acudientes y estudiantes."
+            )
+        return value
+
+    def validate(self, attrs):
+        tenant = self.context.get("tenant")
+        _validate_admin_managed_user_limits(tenant, attrs.get("role"))
+        return attrs
+
+    def create(self, validated_data):
+        tenant = self.context["tenant"]
+        email = validated_data["email"]
+        password = validated_data.pop("password")
+
+        user = User(
+            username=email,
+            email=email,
+            first_name=validated_data.get("first_name", ""),
+            last_name=validated_data.get("last_name", ""),
+            role=validated_data["role"],
+            tenant=tenant,
+            active_tenant=tenant,
+            is_active=True,
+            is_email_verified=False,
+        )
+        user.set_password(password)
+        user.save()
+
+        send_verification_code_email(user)
+        return user
+
+
+class TenantManagedUserStatusSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["is_active"]
+
+    def validate(self, attrs):
+        tenant = self.context.get("tenant")
+        next_is_active = attrs.get("is_active")
+
+        if next_is_active and self.instance and not self.instance.is_active:
+            _validate_admin_managed_user_limits(tenant, self.instance.role)
+
+        return attrs

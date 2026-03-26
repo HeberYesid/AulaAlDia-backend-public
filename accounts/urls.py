@@ -28,6 +28,8 @@ from .views import (
     TenantCommercialAuditListView,
     TenantOperationAuditListView,
     TenantBrandingConfigView,
+    TenantUsersListCreateView,
+    TenantUsersDetailView,
 )
 
 urlpatterns = [
@@ -92,6 +94,16 @@ urlpatterns = [
         "tenants/<uuid:tenant_id>/branding/",
         TenantBrandingConfigView.as_view(),
         name="tenant-branding-config",
+    ),
+    path(
+        "tenant-users/",
+        TenantUsersListCreateView.as_view(),
+        name="tenant-users-list",
+    ),
+    path(
+        "tenant-users/<int:user_id>/",
+        TenantUsersDetailView.as_view(),
+        name="tenant-users-detail",
     ),
     path("tenants/create/", TenantProvisionView.as_view(), name="tenant-create"),
     path("token/refresh/", TenantTokenRefreshView.as_view(), name="token_refresh"),
