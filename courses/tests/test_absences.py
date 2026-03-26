@@ -2,6 +2,7 @@ import pytest
 from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
+from accounts.models import Tenant
 
 from courses.models import Subject, Enrollment, Absence, Notification
 
@@ -290,6 +291,12 @@ class TestAbsenceAPI:
         assert len(res.data) == 1
 
     def test_teacher_can_list_absences(self, teacher_client, enrollment, teacher_user):
+        tenant = Tenant.objects.create(name="Ausencias A", slug="ausencias-a")
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         Absence.objects.create(
             enrollment=enrollment,
             date=date.today(),
@@ -300,8 +307,17 @@ class TestAbsenceAPI:
         assert len(res.data) == 1
 
     def test_tutor_can_see_student_absences(
-        self, tutor_client, enrollment_with_tutor, teacher_user
+        self, tutor_client, tutor_user, enrollment_with_tutor, teacher_user
     ):
+        tenant = Tenant.objects.create(name="Ausencias B", slug="ausencias-b")
+        tutor_user.tenant = tenant
+        tutor_user.active_tenant = tenant
+        tutor_user.save(update_fields=["tenant", "active_tenant"])
+        enrollment_with_tutor.student.tenant = tenant
+        enrollment_with_tutor.student.active_tenant = tenant
+        enrollment_with_tutor.student.save(update_fields=["tenant", "active_tenant"])
+        tutor_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         Absence.objects.create(
             enrollment=enrollment_with_tutor,
             date=date.today(),
@@ -339,6 +355,12 @@ class TestAbsenceAPI:
         assert Absence.objects.count() == 0
 
     def test_filter_by_subject(self, teacher_client, enrollment, teacher_user, subject):
+        tenant = Tenant.objects.create(name="Ausencias C", slug="ausencias-c")
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         Absence.objects.create(
             enrollment=enrollment,
             date=date.today(),
@@ -349,6 +371,12 @@ class TestAbsenceAPI:
         assert len(res.data) == 1
 
     def test_filter_by_justified(self, teacher_client, enrollment, teacher_user):
+        tenant = Tenant.objects.create(name="Ausencias D", slug="ausencias-d")
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         Absence.objects.create(
             enrollment=enrollment,
             date=date.today(),
@@ -367,6 +395,12 @@ class TestAbsenceAPI:
         assert res.data[0]["justified"] is True
 
     def test_summary_endpoint(self, teacher_client, enrollment, teacher_user, subject):
+        tenant = Tenant.objects.create(name="Ausencias E", slug="ausencias-e")
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         Absence.objects.create(
             enrollment=enrollment,
             date=date.today(),
@@ -386,9 +420,27 @@ class TestAbsenceAPI:
         assert res.data[0]["justified"] == 1
         assert res.data[0]["unjustified"] == 1
 
-    def test_summary_requires_subject(self, teacher_client):
+    def test_summary_requires_subject(self, teacher_client, teacher_user):
+        tenant = Tenant.objects.create(name="Ausencias F", slug="ausencias-f")
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         res = teacher_client.get(f"{self.URL}summary/")
         assert res.status_code == 400
+
+    def test_teacher_list_requires_active_tenant(self, teacher_client, enrollment, teacher_user):
+        Absence.objects.create(
+            enrollment=enrollment,
+            date=date.today(),
+            recorded_by=teacher_user,
+        )
+
+        res = teacher_client.get(self.URL)
+
+        assert res.status_code == 403
+        assert "Access denied" in str(res.data.get("detail", ""))
 
     def test_not_enrolled_student_rejected(self, teacher_client, create_user, subject):
         other = create_user(

@@ -38,10 +38,18 @@ class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        qs = Observation.objects.select_related("teacher", "student", "subject")
-        qs = _tenant_scope_or_none(qs, "tenant", self.request)
-
         role = getattr(user, "role", None)
+        require_active_tenant = (
+            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
+        )
+        qs = Observation.objects.select_related("teacher", "student", "subject")
+        qs = _tenant_scope_or_none(
+            qs,
+            "tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+        )
+
         if role == "ADMIN" or role == "TEACHER" or _is_global_support_user(user):
             # Teachers and admins see all observations
             pass
@@ -83,8 +91,13 @@ class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if len(search) < 2:
             return Response([])
 
-        students = User.objects.filter(role="STUDENT")
         active_tenant = _active_tenant_for_request(request)
+        if active_tenant is None and not _is_global_support_user(request.user):
+            raise PermissionDenied(
+                "Access denied. You do not have access to this institution."
+            )
+
+        students = User.objects.filter(role="STUDENT")
         if active_tenant is not None:
             students = students.filter(tenant=active_tenant)
 
@@ -142,14 +155,23 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
+        role = getattr(user, "role", None)
+        require_active_tenant = (
+            role in {"TEACHER", "ADMIN", "TUTOR"}
+            and self.action in {"list", "summary"}
+        )
         qs = Absence.objects.select_related(
             "enrollment__student",
             "enrollment__subject",
             "recorded_by",
         )
-        qs = _tenant_scope_or_none(qs, "enrollment__tenant", self.request)
+        qs = _tenant_scope_or_none(
+            qs,
+            "enrollment__tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+        )
 
-        role = getattr(user, "role", None)
         if role == "ADMIN" or _is_global_support_user(user):
             pass  # admins see all
         elif role == "TEACHER":

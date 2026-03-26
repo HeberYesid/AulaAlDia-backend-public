@@ -321,6 +321,16 @@ class TestObservationAPI:
         assert response.data[0]["student_email_display"] == student_user.email
 
     def test_teacher_sees_all_observations(self, teacher_client, student_user, subject):
+        tenant = Tenant.objects.create(name="Observaciones A", slug="observaciones-a")
+        teacher_user = subject.teacher
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        student_user.tenant = tenant
+        student_user.active_tenant = tenant
+        student_user.save(update_fields=["tenant", "active_tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         # Create two observations
         teacher_client.post(
             self.URL,
@@ -338,6 +348,8 @@ class TestObservationAPI:
             role="STUDENT",
             is_active=True,
             is_email_verified=True,
+            tenant=tenant,
+            active_tenant=tenant,
         )
         teacher_client.post(
             self.URL,
@@ -355,10 +367,18 @@ class TestObservationAPI:
     def test_tutor_sees_only_their_students_observations(
         self, teacher_user, tutor_user, student_with_tutor, student_user, subject
     ):
+        tenant = Tenant.objects.create(name="Observaciones B", slug="observaciones-b")
+        for current_user in [teacher_user, tutor_user, student_with_tutor, student_user]:
+            current_user.tenant = tenant
+            current_user.active_tenant = tenant
+            current_user.save(update_fields=["tenant", "active_tenant"])
+
         teacher_cli = APIClient()
         teacher_cli.force_authenticate(user=teacher_user)
+        teacher_cli.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
         tutor_cli = APIClient()
         tutor_cli.force_authenticate(user=tutor_user)
+        tutor_cli.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         # Observation for tutor's student
         teacher_cli.post(
@@ -469,18 +489,30 @@ class TestObservationAPI:
         assert "category" in response.data
 
     def test_teacher_can_search_student_options_by_name(
-        self, teacher_client, student_user, create_user
+        self, teacher_client, teacher_user, student_user, create_user
     ):
+        tenant = Tenant.objects.create(name="Observaciones C", slug="observaciones-c")
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        student_user.tenant = tenant
+        student_user.active_tenant = tenant
+        student_user.save(update_fields=["tenant", "active_tenant"])
+
         student_user.first_name = "Carlos"
         student_user.last_name = "Ramirez"
-        student_user.save(update_fields=["first_name", "last_name"])
+        student_user.save(update_fields=["first_name", "last_name", "tenant", "active_tenant"])
         create_user(
             email="ana@example.com",
             username="ana@example.com",
             role=User.Roles.STUDENT,
             first_name="Ana",
             last_name="Lopez",
+            tenant=tenant,
+            active_tenant=tenant,
         )
+
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         response = teacher_client.get(f"{self.URL}student-options/?search=car")
 
@@ -493,13 +525,45 @@ class TestObservationAPI:
             }
         ]
 
-    def test_student_options_requires_minimum_search_length(self, teacher_client):
+    def test_student_options_requires_minimum_search_length(self, teacher_client, teacher_user):
+        tenant = Tenant.objects.create(name="Observaciones D", slug="observaciones-d")
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         response = teacher_client.get(f"{self.URL}student-options/?search=a")
 
         assert response.status_code == 200
         assert response.data == []
 
-    def test_filter_by_category(self, teacher_client, student_user, subject):
+    def test_teacher_list_requires_active_tenant(self, teacher_client, student_user, subject):
+        teacher_client.post(
+            self.URL,
+            {
+                "student_email": student_user.email,
+                "subject": subject.id,
+                "category": "OTHER",
+                "title": "Sin tenant activo",
+                "description": "Debe bloquear el listado.",
+            },
+        )
+
+        response = teacher_client.get(self.URL)
+
+        assert response.status_code == 403
+        assert "Access denied" in str(response.data.get("detail", ""))
+
+    def test_filter_by_category(self, teacher_client, teacher_user, student_user, subject):
+        tenant = Tenant.objects.create(name="Observaciones E", slug="observaciones-e")
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        student_user.tenant = tenant
+        student_user.active_tenant = tenant
+        student_user.save(update_fields=["tenant", "active_tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         teacher_client.post(
             self.URL,
             {
@@ -523,7 +587,16 @@ class TestObservationAPI:
         assert len(response.data) == 1
         assert response.data[0]["category"] == "OTHER"
 
-    def test_filter_by_subject(self, teacher_client, student_user, subject):
+    def test_filter_by_subject(self, teacher_client, teacher_user, student_user, subject):
+        tenant = Tenant.objects.create(name="Observaciones F", slug="observaciones-f")
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        student_user.tenant = tenant
+        student_user.active_tenant = tenant
+        student_user.save(update_fields=["tenant", "active_tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         teacher_client.post(
             self.URL,
             {
