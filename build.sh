@@ -8,7 +8,7 @@ python --version
 
 echo "Installing Python dependencies..."
 python -m pip install --upgrade uv
-uv sync --frozen
+uv sync --frozen --no-dev
 
 echo "Verifying database adapters..."
 uv run python -m pip list | grep psyc
