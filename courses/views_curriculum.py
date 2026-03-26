@@ -19,6 +19,7 @@ from .serializers_curriculum import (
     CourseSubjectSerializer,
 )
 from .serializers import EnrollmentSerializer
+from .models import Enrollment, validate_grade_value_for_tenant
 from .views.helpers import _is_tutor
 
 
@@ -160,8 +161,6 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
 
             try:
                 enrollment = course_subject.enrollments.get(id=enrollment_id)
-                from courses.models import validate_grade_value_for_tenant
-
                 validate_grade_value_for_tenant(
                     manual_final_grade, course_subject.course.tenant
                 )
