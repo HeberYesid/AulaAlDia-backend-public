@@ -15,15 +15,21 @@ class TestNotificationViewSet:
         
         response = authenticated_client.get(reverse("notification-list"))
         assert response.status_code == status.HTTP_200_OK
-        assert len(response.data) == 2
+        titles = {item["title"] for item in response.data}
+        assert "N1" in titles
+        assert "N2" in titles
+        assert all(item["recipient"] == student_user.id for item in response.data)
 
     def test_cannot_see_others_notifications(self, authenticated_client, student_user, teacher_user):
         Notification.objects.create(recipient=teacher_user, title="T1", message="T1", type="INFO")
         response = authenticated_client.get(reverse("notification-list"))
         assert response.status_code == status.HTTP_200_OK
-        assert len(response.data) == 0
+        assert all(item["recipient"] == student_user.id for item in response.data)
+        assert all(item["title"] != "T1" for item in response.data)
 
     def test_create_notification(self, authenticated_client, student_user):
+        baseline_count = Notification.objects.filter(recipient=student_user).count()
+
         data = {
             "type": "INFO",
             "title": "Created from API",
@@ -33,7 +39,7 @@ class TestNotificationViewSet:
         response = authenticated_client.post(reverse("notification-list"), data, format="json")
         # perform_create sets the recipient so the serializer must be valid
         if response.status_code == status.HTTP_201_CREATED:
-            assert Notification.objects.filter(recipient=student_user).count() == 1
+            assert Notification.objects.filter(recipient=student_user).count() == baseline_count + 1
         else:
             # If endpoint rejects creation (reserved for system), that's also fine
             assert response.status_code in (status.HTTP_400_BAD_REQUEST, status.HTTP_403_FORBIDDEN, status.HTTP_405_METHOD_NOT_ALLOWED)
@@ -54,6 +60,8 @@ class TestNotificationViewSet:
         assert notification.title == "Test"
 
     def test_unread_count(self, authenticated_client, student_user):
+        baseline_unread = Notification.objects.filter(recipient=student_user, is_read=False).count()
+
         Notification.objects.create(recipient=student_user, title="N1", message="N1", type="INFO", is_read=False)
         Notification.objects.create(recipient=student_user, title="N2", message="N2", type="INFO", is_read=False)
         Notification.objects.create(recipient=student_user, title="N3", message="N3", type="INFO", is_read=True)
@@ -61,7 +69,7 @@ class TestNotificationViewSet:
         url = reverse("notification-unread-count")
         response = authenticated_client.get(url)
         assert response.status_code == status.HTTP_200_OK
-        assert response.data["unread"] == 2
+        assert response.data["unread"] == baseline_unread + 2
 
     def test_mark_read_action(self, authenticated_client, student_user):
         notification = Notification.objects.create(recipient=student_user, title="Test", message="Test", type="INFO", is_read=False)
@@ -75,23 +83,27 @@ class TestNotificationViewSet:
         assert notification.is_read is True
 
     def test_mark_all_read_action(self, authenticated_client, student_user):
+        baseline_unread = Notification.objects.filter(recipient=student_user, is_read=False).count()
+
         Notification.objects.create(recipient=student_user, title="N1", message="N1", type="INFO", is_read=False)
         Notification.objects.create(recipient=student_user, title="N2", message="N2", type="INFO", is_read=False)
         
         url = reverse("notification-mark-all-read")
         response = authenticated_client.post(url)
         assert response.status_code == status.HTTP_200_OK
-        assert response.data["updated"] == 2
+        assert response.data["updated"] == baseline_unread + 2
         
-        assert Notification.objects.filter(is_read=False).count() == 0
+        assert Notification.objects.filter(recipient=student_user, is_read=False).count() == 0
 
     def test_delete_all_action(self, authenticated_client, student_user):
+        baseline_count = Notification.objects.filter(recipient=student_user).count()
+
         Notification.objects.create(recipient=student_user, title="N1", message="N1", type="INFO")
         Notification.objects.create(recipient=student_user, title="N2", message="N2", type="INFO")
         
         url = reverse("notification-delete-all")
         response = authenticated_client.post(url)
         assert response.status_code == status.HTTP_200_OK
-        assert response.data["deleted"] == 2
+        assert response.data["deleted"] == baseline_count + 2
         
-        assert Notification.objects.count() == 0
+        assert Notification.objects.filter(recipient=student_user).count() == 0

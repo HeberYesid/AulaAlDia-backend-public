@@ -53,13 +53,18 @@ class TestNotificationModel:
             Notification.Type.REPORT_READY,
             Notification.Type.GENERAL
         ]
+
+        created_ids = []
         
         for notif_type in types:
-            Notification.objects.create(
+            notification = Notification.objects.create(
                 recipient=student_user,
                 title=f'{notif_type} Notification',
                 message='Test',
                 type=notif_type
             )
+            created_ids.append(notification.id)
         
-        assert Notification.objects.filter(recipient=student_user).count() == len(types)
+        created_notifications = Notification.objects.filter(id__in=created_ids)
+        assert created_notifications.count() == len(types)
+        assert set(created_notifications.values_list('type', flat=True)) == set(types)

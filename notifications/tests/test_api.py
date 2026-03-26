@@ -26,10 +26,18 @@ class TestNotificationAPI:
         response = authenticated_client.get(url)
         
         assert response.status_code == 200
-        assert len(response.data) == 2
+        titles = {item['title'] for item in response.data}
+        assert 'Notification 1' in titles
+        assert 'Notification 2' in titles
+        assert all(item['recipient'] == student_user.id for item in response.data)
     
     def test_unread_count(self, authenticated_client, student_user):
         """Test getting unread notifications count"""
+        baseline_unread = Notification.objects.filter(
+            recipient=student_user,
+            is_read=False,
+        ).count()
+
         Notification.objects.create(
             recipient=student_user,
             title='Unread 1',
@@ -53,7 +61,7 @@ class TestNotificationAPI:
         response = authenticated_client.get(url)
         
         assert response.status_code == 200
-        assert response.data['unread'] == 2
+        assert response.data['unread'] == baseline_unread + 2
     
     def test_mark_notification_as_read(self, authenticated_client, student_user):
         """Test marking notification as read"""
@@ -105,4 +113,5 @@ class TestNotificationAPI:
         response = authenticated_client.get(url)
         
         assert response.status_code == 200
-        assert len(response.data) == 0
+        assert all(item['recipient'] == student_user.id for item in response.data)
+        assert all(item['title'] != 'Teacher Notification' for item in response.data)

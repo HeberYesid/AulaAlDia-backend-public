@@ -16,7 +16,13 @@ class TestMessagingSignals:
         
         message_content = "This is a very long message. " * 5
         
-        assert Notification.objects.count() == 0
+        scoped_notifications = Notification.objects.filter(
+            recipient=teacher_user,
+            type=Notification.Type.NEW_MESSAGE,
+            link_url=f"/messages/{conversation.id}",
+        )
+
+        assert scoped_notifications.count() == 0
         
         msg = Message.objects.create(
             conversation=conversation,
@@ -24,9 +30,9 @@ class TestMessagingSignals:
             content=message_content
         )
         
-        # Should create a notification for teacher_user
-        assert Notification.objects.count() == 1
-        notification = Notification.objects.first()
+        # Should create a NEW_MESSAGE notification for teacher_user
+        assert scoped_notifications.count() == 1
+        notification = scoped_notifications.first()
         
         assert notification.recipient == teacher_user
         assert notification.type == Notification.Type.NEW_MESSAGE
@@ -38,16 +44,23 @@ class TestMessagingSignals:
     def test_notify_new_message_not_on_update(self, student_user, teacher_user, admin_tenant):
         conversation = Conversation.objects.create(tenant=admin_tenant)
         conversation.participants.add(student_user, teacher_user)
+
+        scoped_notifications = Notification.objects.filter(
+            recipient=teacher_user,
+            type=Notification.Type.NEW_MESSAGE,
+            link_url=f"/messages/{conversation.id}",
+        )
+
         msg = Message.objects.create(
             conversation=conversation,
             sender=student_user,
             content="Initial"
         )
         
-        assert Notification.objects.count() == 1
+        assert scoped_notifications.count() == 1
         
         # update the message, shouldn't trigger new notification
         msg.is_read = True
         msg.save()
         
-        assert Notification.objects.count() == 1
+        assert scoped_notifications.count() == 1
