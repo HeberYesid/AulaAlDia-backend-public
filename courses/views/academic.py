@@ -52,7 +52,16 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         return super().get_permissions()
 
     def get_queryset(self):
-        qs = _tenant_scope_or_none(AcademicPeriod.objects.all(), "tenant", self.request)
+        role = getattr(self.request.user, "role", None)
+        require_active_tenant = (
+            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
+        )
+        qs = _tenant_scope_or_none(
+            AcademicPeriod.objects.all(),
+            "tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+        )
         is_closed = self.request.query_params.get("is_closed")
         if is_closed is not None:
             qs = qs.filter(is_closed=is_closed.lower() == "true")
@@ -180,10 +189,12 @@ class SchoolYearViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     queryset = SchoolYear.objects.all()
 
     def get_queryset(self):
+        require_active_tenant = self.action == "list"
         qs = _tenant_scope_or_none(
             SchoolYear.objects.select_related("created_by", "tenant"),
             "tenant",
             self.request,
+            require_active_tenant=require_active_tenant,
         )
 
         is_active = self.request.query_params.get("is_active")
@@ -296,10 +307,12 @@ class GradingScaleViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 
     def get_queryset(self):
+        require_active_tenant = self.action == "list"
         return _tenant_scope_or_none(
             GradingScale.objects.prefetch_related("ranges"),
             "tenant",
             self.request,
+            require_active_tenant=require_active_tenant,
         )
 
 

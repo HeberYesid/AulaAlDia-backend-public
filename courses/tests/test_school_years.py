@@ -97,6 +97,12 @@ class TestSchoolYearAPI:
         assert list_response.status_code == 403
         assert create_response.status_code == 403
 
+    def test_admin_list_requires_active_tenant(self, admin_client, admin_user):
+        response = admin_client.get(reverse("school-year-list"))
+
+        assert response.status_code == 403
+        assert "Access denied" in str(response.data.get("detail", ""))
+
     def test_create_active_year_deactivates_previous_active(
         self, admin_client, admin_user, assign_user_to_tenant
     ):

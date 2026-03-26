@@ -56,14 +56,23 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
+        role = getattr(user, "role", None)
+        require_active_tenant = (
+            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
+        )
         qs = Exercise.objects.select_related("subject", "subject__teacher")
-        qs = _tenant_scope_or_none(qs, "tenant", self.request)
+        qs = _tenant_scope_or_none(
+            qs,
+            "tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+        )
 
         from django.db.models import Q
 
-        if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
+        if role == "ADMIN" or _is_global_support_user(user):
             filtered_qs = qs
-        elif getattr(user, "role", None) == "TEACHER":
+        elif role == "TEACHER":
             filtered_qs = qs.filter(
                 Q(subject__teacher=user) | Q(subject__enrollments__student=user)
             ).distinct()
@@ -305,13 +314,22 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
 
     def get_queryset(self):
         user = self.request.user
+        role = getattr(user, "role", None)
+        require_active_tenant = (
+            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
+        )
         qs = StudentExerciseResult.objects.select_related(
             "enrollment__student",
             "enrollment__subject",
             "enrollment__subject__teacher",
             "exercise",
         )
-        qs = _tenant_scope_or_none(qs, "tenant", self.request)
+        qs = _tenant_scope_or_none(
+            qs,
+            "tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+        )
 
         # Filter by subject if provided
         subject_id = self.request.query_params.get("subject")
@@ -321,9 +339,9 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         # Permission filtering
         from django.db.models import Q
 
-        if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
+        if role == "ADMIN" or _is_global_support_user(user):
             return qs
-        if getattr(user, "role", None) == "TEACHER":
+        if role == "TEACHER":
             return qs.filter(
                 Q(enrollment__subject__teacher=user) | Q(enrollment__student=user)
             )

@@ -32,14 +32,24 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
+        role = getattr(user, "role", None)
+        require_active_tenant = (
+            role in {"TEACHER", "ADMIN", "TUTOR"}
+            and self.action in {"list", "all_events"}
+        )
         qs = CalendarEvent.objects.all()
-        qs = _tenant_scope_or_none(qs, "tenant", self.request)
+        qs = _tenant_scope_or_none(
+            qs,
+            "tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+        )
 
         from django.db.models import Q
 
-        if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
+        if role == "ADMIN" or _is_global_support_user(user):
             return qs
-        if getattr(user, "role", None) == "TEACHER":
+        if role == "TEACHER":
             return qs.filter(
                 Q(subject__isnull=True)
                 | Q(subject__teacher=user)
@@ -107,14 +117,21 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         exercises_qs = Exercise.objects.filter(deadline__isnull=False).select_related(
             "subject"
         )
-        exercises_qs = _tenant_scope_or_none(exercises_qs, "tenant", request)
-        if getattr(user, "role", None) == "TEACHER":
+        role = getattr(user, "role", None)
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"}
+        exercises_qs = _tenant_scope_or_none(
+            exercises_qs,
+            "tenant",
+            request,
+            require_active_tenant=require_active_tenant,
+        )
+        if role == "TEACHER":
             exercises_qs = exercises_qs.filter(subject__teacher=user)
         elif _is_tutor(user):
             exercises_qs = exercises_qs.filter(
                 subject__enrollments__student__tutor=user
             ).distinct()
-        elif getattr(user, "role", None) == "STUDENT":
+        elif role == "STUDENT":
             exercises_qs = exercises_qs.filter(subject__enrollments__student=user)
 
         if start_date:
@@ -173,8 +190,17 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
+        role = getattr(self.request.user, "role", None)
+        require_active_tenant = (
+            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
+        )
         qs = Announcement.objects.all()
-        qs = _tenant_scope_or_none(qs, "tenant", self.request)
+        qs = _tenant_scope_or_none(
+            qs,
+            "tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+        )
         return qs
 
     def get_permissions(self):

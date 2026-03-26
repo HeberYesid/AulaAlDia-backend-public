@@ -483,6 +483,18 @@ class TestExerciseViewSet:
 
         assert response.status_code == 403
 
+    def test_teacher_list_requires_active_tenant(self, teacher_client, teacher_user):
+        """Teacher list should deny access when there is no active tenant context."""
+        subject = Subject.objects.create(
+            name="Math", code="MATH101", teacher=teacher_user
+        )
+        Exercise.objects.create(subject=subject, name="Homework 1", order=1)
+
+        response = teacher_client.get(reverse("exercise-list"))
+
+        assert response.status_code == 403
+        assert "Access denied" in str(response.data.get("detail", ""))
+
 
 @pytest.mark.django_db
 class TestTutorReadOnlyScope:
@@ -631,6 +643,32 @@ class TestStudentExerciseResultViewSet:
 
         assert response.status_code == 200
         assert len(response.data) == 2
+
+    def test_teacher_result_list_requires_active_tenant(
+        self, teacher_client, teacher_user, create_user
+    ):
+        """Teacher result list should deny access without active tenant context."""
+        subject = Subject.objects.create(
+            name="Math", code="MATH101", teacher=teacher_user
+        )
+        exercise = Exercise.objects.create(subject=subject, name="Ex 1", order=1)
+        student = create_user(
+            email="student-tenant@test.com",
+            username="student-tenant@test.com",
+            role=User.Roles.STUDENT,
+        )
+        enrollment = Enrollment.objects.create(subject=subject, student=student)
+        StudentExerciseResult.objects.create(
+            enrollment=enrollment,
+            exercise=exercise,
+            score=4.0,
+            status=None,
+        )
+
+        response = teacher_client.get(reverse("result-list"))
+
+        assert response.status_code == 403
+        assert "Access denied" in str(response.data.get("detail", ""))
 
 
 @pytest.mark.django_db

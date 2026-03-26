@@ -29,8 +29,19 @@ class NotificationViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         """Return notifications for the current user"""
+        role = getattr(self.request.user, "role", None)
+        require_active_tenant = (
+            role in {"TEACHER", "ADMIN", "TUTOR"}
+            and self.action
+            in {"list", "mark_all_read", "mark_read", "unread_count", "delete_all"}
+        )
         qs = Notification.objects.filter(user=self.request.user)
-        qs = _tenant_scope_or_none(qs, "tenant", self.request)
+        qs = _tenant_scope_or_none(
+            qs,
+            "tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+        )
         return qs.order_by("-created_at")
 
     def get_permissions(self):
