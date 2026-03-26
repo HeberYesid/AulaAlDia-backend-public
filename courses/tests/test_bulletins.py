@@ -2,6 +2,7 @@ import pytest
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import Tenant
 from courses.models import (
     AcademicPeriod,
     Bulletin,
@@ -112,8 +113,28 @@ class TestEnrollmentStatsWithPeriod:
 class TestAcademicPeriodAPI:
     """Tests for AcademicPeriod API endpoints."""
 
+    @pytest.fixture(autouse=True)
+    def _tenant_context(
+        self,
+        authenticated_client,
+        admin_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Periodos", slug="colegio-periodos")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        authenticated_client.force_authenticate(user=student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+        self.tenant = tenant
+
     def test_list_periods_authenticated(self, authenticated_client, admin_user):
-        AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
+        AcademicPeriod.objects.create(
+            tenant=self.tenant,
+            year=2026,
+            period_number=1,
+            created_by=admin_user,
+        )
         url = reverse("academic-period-list")
         response = authenticated_client.get(url)
         assert response.status_code == 200
@@ -160,22 +181,48 @@ class TestAcademicPeriodAPI:
 class TestClosePeriodAPI:
     """Tests for the close period action that generates bulletins."""
 
+    @pytest.fixture(autouse=True)
+    def _tenant_context(
+        self,
+        admin_user,
+        teacher_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Cierre", slug="colegio-cierre")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        self.tenant = tenant
+
     def _setup(self, admin_user, teacher_user, student_user):
         """Create period, subject, enrollment, exercise, and result."""
         period = AcademicPeriod.objects.create(
-            year=2026, period_number=1, created_by=admin_user
+            tenant=self.tenant,
+            year=2026,
+            period_number=1,
+            created_by=admin_user,
         )
         subject = Subject.objects.create(
-            name="Chemistry", code="CHEM-T", teacher=teacher_user
+            tenant=self.tenant,
+            name="Chemistry",
+            code="CHEM-T",
+            teacher=teacher_user,
         )
-        enrollment = Enrollment.objects.create(student=student_user, subject=subject)
+        enrollment = Enrollment.objects.create(
+            tenant=self.tenant,
+            student=student_user,
+            subject=subject,
+        )
         exercise = Exercise.objects.create(
+            tenant=self.tenant,
             subject=subject,
             name="Ex1",
             order=1,
             academic_period=period,
         )
         StudentExerciseResult.objects.create(
+            tenant=self.tenant,
             enrollment=enrollment, exercise=exercise, score=4.8, status=None
         )
         enrollment.manual_final_grade = 5.0
@@ -185,6 +232,8 @@ class TestClosePeriodAPI:
     def test_close_generates_bulletins(
         self, admin_client, admin_user, teacher_user, student_user
     ):
+        admin_client.force_authenticate(user=admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
         period, subject, enrollment = self._setup(
             admin_user, teacher_user, student_user
         )
@@ -211,6 +260,8 @@ class TestClosePeriodAPI:
     def test_close_already_closed_returns_error(
         self, admin_client, admin_user, teacher_user, student_user
     ):
+        admin_client.force_authenticate(user=admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
         period, _, _ = self._setup(admin_user, teacher_user, student_user)
         url = reverse("academic-period-close", kwargs={"pk": period.pk})
 
@@ -224,6 +275,8 @@ class TestClosePeriodAPI:
     def test_close_as_student_forbidden(
         self, authenticated_client, admin_user, teacher_user, student_user
     ):
+        authenticated_client.force_authenticate(user=student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
         period, _, _ = self._setup(admin_user, teacher_user, student_user)
         url = reverse("academic-period-close", kwargs={"pk": period.pk})
         response = authenticated_client.post(url)
@@ -232,11 +285,14 @@ class TestClosePeriodAPI:
     def test_close_includes_observations(
         self, admin_client, admin_user, teacher_user, student_user
     ):
+        admin_client.force_authenticate(user=admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
         period, subject, enrollment = self._setup(
             admin_user, teacher_user, student_user
         )
         # Add an observation
         Observation.objects.create(
+            tenant=self.tenant,
             teacher=teacher_user,
             student=student_user,
             subject=subject,
@@ -258,6 +314,8 @@ class TestClosePeriodAPI:
     ):
         from notifications.models import Notification
 
+        admin_client.force_authenticate(user=admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
         period, _, _ = self._setup(admin_user, teacher_user, student_user)
         url = reverse("academic-period-close", kwargs={"pk": period.pk})
         admin_client.post(url)
@@ -273,13 +331,46 @@ class TestClosePeriodAPI:
 class TestMyBulletinsAPI:
     """Tests for the my-bulletins endpoint."""
 
+    @pytest.fixture(autouse=True)
+    def _tenant_context(
+        self,
+        authenticated_client,
+        admin_user,
+        teacher_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Boletines", slug="colegio-boletines")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        authenticated_client.force_authenticate(user=student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+        self.tenant = tenant
+
     def _create_bulletin(self, admin_user, teacher_user, student_user):
         period = AcademicPeriod.objects.create(
-            year=2026, period_number=1, created_by=admin_user
+            tenant=self.tenant,
+            year=2026,
+            period_number=1,
+            created_by=admin_user,
         )
-        subject = Subject.objects.create(name="Bio", code="BIO-T", teacher=teacher_user)
-        enrollment = Enrollment.objects.create(student=student_user, subject=subject)
-        bulletin = Bulletin.objects.create(student=student_user, academic_period=period)
+        subject = Subject.objects.create(
+            tenant=self.tenant,
+            name="Bio",
+            code="BIO-T",
+            teacher=teacher_user,
+        )
+        enrollment = Enrollment.objects.create(
+            tenant=self.tenant,
+            student=student_user,
+            subject=subject,
+        )
+        bulletin = Bulletin.objects.create(
+            tenant=self.tenant,
+            student=student_user,
+            academic_period=period,
+        )
         BulletinEntry.objects.create(
             bulletin=bulletin,
             enrollment=enrollment,
@@ -303,13 +394,19 @@ class TestMyBulletinsAPI:
         assert response.data["bulletins"][0]["year"] == 2026
 
     def test_student_cannot_see_other_bulletins(
-        self, authenticated_client, admin_user, teacher_user, create_user
+        self,
+        authenticated_client,
+        admin_user,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
     ):
         other_student = create_user(
             email="other@example.com",
             username="other@example.com",
             role="STUDENT",
         )
+        assign_user_to_tenant(other_student, self.tenant)
         self._create_bulletin(admin_user, teacher_user, other_student)
         url = reverse("my-bulletins")
         response = authenticated_client.get(url)
@@ -336,15 +433,50 @@ class TestMyBulletinsAPI:
 class TestBulletinDetailAPI:
     """Tests for the bulletin detail endpoint."""
 
+    @pytest.fixture(autouse=True)
+    def _tenant_context(
+        self,
+        admin_user,
+        teacher_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Detalle Boletin",
+            slug="colegio-detalle-boletin",
+        )
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        self.tenant = tenant
+
     def test_student_can_view_own_bulletin(
         self, authenticated_client, admin_user, teacher_user, student_user
     ):
+        authenticated_client.force_authenticate(user=student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
         period = AcademicPeriod.objects.create(
-            year=2026, period_number=1, created_by=admin_user
+            tenant=self.tenant,
+            year=2026,
+            period_number=1,
+            created_by=admin_user,
         )
-        subject = Subject.objects.create(name="Art", code="ART-T", teacher=teacher_user)
-        enrollment = Enrollment.objects.create(student=student_user, subject=subject)
-        bulletin = Bulletin.objects.create(student=student_user, academic_period=period)
+        subject = Subject.objects.create(
+            tenant=self.tenant,
+            name="Art",
+            code="ART-T",
+            teacher=teacher_user,
+        )
+        enrollment = Enrollment.objects.create(
+            tenant=self.tenant,
+            student=student_user,
+            subject=subject,
+        )
+        bulletin = Bulletin.objects.create(
+            tenant=self.tenant,
+            student=student_user,
+            academic_period=period,
+        )
         BulletinEntry.objects.create(
             bulletin=bulletin,
             enrollment=enrollment,
@@ -368,22 +500,43 @@ class TestBulletinDetailAPI:
         )
 
     def test_student_cannot_view_other_bulletin(
-        self, authenticated_client, admin_user, teacher_user, create_user
+        self,
+        authenticated_client,
+        student_user,
+        admin_user,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
     ):
+        authenticated_client.force_authenticate(user=student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
         other_student = create_user(
             email="other2@example.com",
             username="other2@example.com",
             role="STUDENT",
         )
+        assign_user_to_tenant(other_student, self.tenant)
         period = AcademicPeriod.objects.create(
-            year=2026, period_number=2, created_by=admin_user
+            tenant=self.tenant,
+            year=2026,
+            period_number=2,
+            created_by=admin_user,
         )
         subject = Subject.objects.create(
-            name="Music", code="MUS-T", teacher=teacher_user
+            tenant=self.tenant,
+            name="Music",
+            code="MUS-T",
+            teacher=teacher_user,
         )
-        enrollment = Enrollment.objects.create(student=other_student, subject=subject)
+        enrollment = Enrollment.objects.create(
+            tenant=self.tenant,
+            student=other_student,
+            subject=subject,
+        )
         bulletin = Bulletin.objects.create(
-            student=other_student, academic_period=period
+            tenant=self.tenant,
+            student=other_student,
+            academic_period=period,
         )
         BulletinEntry.objects.create(
             bulletin=bulletin,
@@ -403,12 +556,30 @@ class TestBulletinDetailAPI:
     def test_admin_can_view_any_bulletin(
         self, admin_client, admin_user, teacher_user, student_user
     ):
+        admin_client.force_authenticate(user=admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
         period = AcademicPeriod.objects.create(
-            year=2026, period_number=3, created_by=admin_user
+            tenant=self.tenant,
+            year=2026,
+            period_number=3,
+            created_by=admin_user,
         )
-        subject = Subject.objects.create(name="PE", code="PE-T", teacher=teacher_user)
-        enrollment = Enrollment.objects.create(student=student_user, subject=subject)
-        bulletin = Bulletin.objects.create(student=student_user, academic_period=period)
+        subject = Subject.objects.create(
+            tenant=self.tenant,
+            name="PE",
+            code="PE-T",
+            teacher=teacher_user,
+        )
+        enrollment = Enrollment.objects.create(
+            tenant=self.tenant,
+            student=student_user,
+            subject=subject,
+        )
+        bulletin = Bulletin.objects.create(
+            tenant=self.tenant,
+            student=student_user,
+            academic_period=period,
+        )
         BulletinEntry.objects.create(
             bulletin=bulletin,
             enrollment=enrollment,

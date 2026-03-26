@@ -117,7 +117,7 @@ class StudentDashboardView(views.APIView):
         if active_tenant:
             tenant_q = Q(tenant=active_tenant) | Q(tenant__isnull=True)
         else:
-            tenant_q = Q(tenant__isnull=True)
+            tenant_q = Q(pk__in=[])
 
         # Obtener todas las inscripciones del estudiante
         enrollments = Enrollment.objects.filter(

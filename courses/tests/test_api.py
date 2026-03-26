@@ -9,15 +9,34 @@ class TestSubjectAPI:
     """Tests for Subject API endpoints"""
 
     def test_list_subjects_as_student(
-        self, authenticated_client, teacher_user, student_user
+        self,
+        authenticated_client,
+        teacher_user,
+        student_user,
+        assign_user_to_tenant,
     ):
         """Test listing subjects as student"""
-        s1 = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
-        s2 = Subject.objects.create(name="Physics", code="PHY101", teacher=teacher_user)
+        tenant = Tenant.objects.create(name="Colegio Subjects", slug="colegio-subjects")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        s1 = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
+        )
+        s2 = Subject.objects.create(
+            tenant=tenant,
+            name="Physics",
+            code="PHY101",
+            teacher=teacher_user,
+        )
 
         # Enroll student in both
-        Enrollment.objects.create(student=student_user, subject=s1)
-        Enrollment.objects.create(student=student_user, subject=s2)
+        Enrollment.objects.create(tenant=tenant, student=student_user, subject=s1)
+        Enrollment.objects.create(tenant=tenant, student=student_user, subject=s2)
 
         url = reverse("subject-list")
         response = authenticated_client.get(url)
@@ -76,8 +95,17 @@ class TestSubjectAPI:
 
     def test_get_subject_detail(self, authenticated_client, teacher_user):
         """Test getting subject detail"""
+        tenant = Tenant.objects.create(name="Colegio Detail", slug="colegio-detail")
+        teacher_user.tenant = tenant
+        teacher_user.active_tenant = tenant
+        teacher_user.save(update_fields=["tenant", "active_tenant"])
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Biology", code="BIO101", teacher=teacher_user
+            tenant=tenant,
+            name="Biology",
+            code="BIO101",
+            teacher=teacher_user,
         )
 
         authenticated_client.force_authenticate(user=teacher_user)
@@ -92,14 +120,28 @@ class TestSubjectAPI:
 class TestEnrollmentAPI:
     """Tests for Enrollment API endpoints"""
 
-    def test_enroll_in_subject(self, authenticated_client, student_user, teacher_user):
+    def test_enroll_in_subject(
+        self,
+        authenticated_client,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
         """Test enrolling in a subject (by Teacher)"""
+        tenant = Tenant.objects.create(name="Colegio Enroll", slug="colegio-enroll")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         # Authenticate as teacher because only teachers can enroll
         authenticated_client.force_authenticate(user=teacher_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         url = reverse("subject-enrollments", args=[subject.id])
         data = {"student_email": student_user.email}
@@ -110,40 +152,70 @@ class TestEnrollmentAPI:
         assert Enrollment.objects.filter(student=student_user, subject=subject).exists()
 
     def test_list_my_enrollments(
-        self, authenticated_client, student_user, teacher_user
+        self,
+        authenticated_client,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
     ):
         """Test listing student's enrollments"""
+        tenant = Tenant.objects.create(
+            name="Colegio Enrollments", slug="colegio-enrollments"
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
         subject1 = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
         subject2 = Subject.objects.create(
-            name="Physics", code="PHY101", teacher=teacher_user
+            tenant=tenant,
+            name="Physics",
+            code="PHY101",
+            teacher=teacher_user,
         )
 
-        Enrollment.objects.create(student=student_user, subject=subject1)
-        Enrollment.objects.create(student=student_user, subject=subject2)
+        Enrollment.objects.create(tenant=tenant, student=student_user, subject=subject1)
+        Enrollment.objects.create(tenant=tenant, student=student_user, subject=subject2)
 
         # Authenticate as student
         authenticated_client.force_authenticate(user=student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         url = reverse("my-enrollments")
         response = authenticated_client.get(url)
 
         assert response.status_code == 200
-        # Auto-enrolled in demo subject + 2 new subjects
-        assert len(response.data["enrollments"]) == 3
+        assert len(response.data["enrollments"]) == 2
 
     def test_cannot_enroll_twice(
-        self, authenticated_client, student_user, teacher_user
+        self,
+        authenticated_client,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
     ):
         """Test that student cannot be enrolled twice in same subject"""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+        tenant = Tenant.objects.create(
+            name="Colegio Enroll Twice", slug="colegio-enroll-twice"
         )
-        Enrollment.objects.create(student=student_user, subject=subject)
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
+        )
+        Enrollment.objects.create(tenant=tenant, student=student_user, subject=subject)
 
         # Authenticate as teacher
         authenticated_client.force_authenticate(user=teacher_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         url = reverse("subject-enrollments", args=[subject.id])
         data = {"student_email": student_user.email}
@@ -151,6 +223,14 @@ class TestEnrollmentAPI:
         response = authenticated_client.post(url, data, format="json")
         # Expect 400 because student already enrolled
         assert response.status_code == 400
+
+    def test_list_my_enrollments_without_active_tenant_returns_empty(
+        self, authenticated_client
+    ):
+        response = authenticated_client.get(reverse("my-enrollments"))
+
+        assert response.status_code == 200
+        assert response.data["enrollments"] == []
 
 
 @pytest.mark.django_db

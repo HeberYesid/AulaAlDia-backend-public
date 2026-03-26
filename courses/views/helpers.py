@@ -89,7 +89,8 @@ def _tenant_scope_or_none(
             "Access denied. You do not have access to this institution."
         )
 
-    return queryset.filter(**{f"{tenant_lookup}__isnull": True})
+    # No active tenant means no scoped data for regular users.
+    return queryset.none()
 
 
 def _ensure_grade_period_is_editable(period: AcademicPeriod | None):

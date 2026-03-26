@@ -436,9 +436,10 @@ class MyEnrollmentsView(views.APIView):
         if getattr(user, "role", None) not in ["STUDENT", "TUTOR"]:
             return Response({"detail": "No autorizado."}, status=403)
         active_tenant = _active_tenant_for_request(request)
-        tenant_filter = (
-            {"tenant": active_tenant} if active_tenant else {"tenant__isnull": True}
-        )
+        if active_tenant is None:
+            return Response({"enrollments": []})
+
+        tenant_filter = {"tenant": active_tenant}
 
         if getattr(user, "role", None) == "TUTOR":
             enrollments = Enrollment.objects.filter(

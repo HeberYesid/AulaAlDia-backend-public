@@ -1,15 +1,28 @@
 import pytest
 from rest_framework.test import APIClient
 
+from accounts.models import Tenant
 from courses.models import Notification, Subject
 
 
 @pytest.mark.django_db
 class TestCoursesNotificationsAPI:
     def test_list_uses_course_notifications_model_and_maps_fields(
-        self, authenticated_client, student_user, teacher_user
+        self,
+        authenticated_client,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(
+            name="Colegio Notifications", slug="colegio-notifications"
+        )
+        assign_user_to_tenant(student_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         Notification.objects.create(
+            tenant=tenant,
             user=student_user,
             notification_type=Notification.NotificationType.GENERAL,
             title="Boletín listo",
@@ -18,6 +31,7 @@ class TestCoursesNotificationsAPI:
             is_read=False,
         )
         Notification.objects.create(
+            tenant=tenant,
             user=teacher_user,
             notification_type=Notification.NotificationType.GENERAL,
             title="Solo profesor",
@@ -38,9 +52,21 @@ class TestCoursesNotificationsAPI:
         assert "time_ago" in item
 
     def test_unread_count_and_mark_all_read_filter_by_recipient(
-        self, authenticated_client, student_user, teacher_user
+        self,
+        authenticated_client,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(
+            name="Colegio Notification Read", slug="colegio-notification-read"
+        )
+        assign_user_to_tenant(student_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         Notification.objects.create(
+            tenant=tenant,
             user=student_user,
             notification_type=Notification.NotificationType.GENERAL,
             title="N1",
@@ -48,6 +74,7 @@ class TestCoursesNotificationsAPI:
             is_read=False,
         )
         Notification.objects.create(
+            tenant=tenant,
             user=student_user,
             notification_type=Notification.NotificationType.GENERAL,
             title="N2",
@@ -55,6 +82,7 @@ class TestCoursesNotificationsAPI:
             is_read=True,
         )
         Notification.objects.create(
+            tenant=tenant,
             user=teacher_user,
             notification_type=Notification.NotificationType.GENERAL,
             title="N3",
@@ -82,14 +110,26 @@ class TestCoursesNotificationsAPI:
         )
 
     def test_student_sees_observation_notification_created_by_teacher(
-        self, teacher_user, student_user
+        self,
+        teacher_user,
+        student_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(
+            name="Colegio Observation", slug="colegio-observation"
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
         teacher_client = APIClient()
         teacher_client.force_authenticate(user=teacher_user)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
         student_client = APIClient()
         student_client.force_authenticate(user=student_user)
+        student_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         subject = Subject.objects.create(
+            tenant=tenant,
             name="Matemáticas",
             code="MAT101",
             teacher=teacher_user,
@@ -120,3 +160,19 @@ class TestCoursesNotificationsAPI:
         assert item["title"] == "📋 Nueva observación: Mal comportamiento"
         assert "Interrumpe la clase" in item["message"]
         assert item["link"] == "/observer"
+
+    def test_list_notifications_without_active_tenant_returns_empty(
+        self, authenticated_client, student_user
+    ):
+        Notification.objects.create(
+            user=student_user,
+            notification_type=Notification.NotificationType.GENERAL,
+            title="Sin tenant",
+            message="No debe listarse sin tenant activo.",
+            is_read=False,
+        )
+
+        response = authenticated_client.get("/api/v1/courses/notifications/")
+
+        assert response.status_code == 200
+        assert response.data == []

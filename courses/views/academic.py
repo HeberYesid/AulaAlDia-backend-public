@@ -97,7 +97,7 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if active_tenant:
             results_qs = results_qs.filter(tenant=active_tenant)
         elif not _is_global_support_user(request.user):
-            results_qs = results_qs.filter(tenant__isnull=True)
+            results_qs = results_qs.none()
 
         enrollment_ids = results_qs.values_list("enrollment_id", flat=True).distinct()
         enrollments = Enrollment.objects.filter(id__in=enrollment_ids).select_related(
@@ -158,7 +158,7 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if active_tenant:
             bulletin_qs = bulletin_qs.filter(tenant=active_tenant)
         elif not _is_global_support_user(request.user):
-            bulletin_qs = bulletin_qs.filter(tenant__isnull=True)
+            bulletin_qs = bulletin_qs.none()
 
         student_ids = bulletin_qs.values_list("student_id", flat=True).distinct()
         notifs = [
@@ -326,11 +326,12 @@ class MyBulletinsView(views.APIView):
         role = getattr(user, "role", None)
         active_tenant = _active_tenant_for_request(request)
 
-        tenant_filter = {}
-        if active_tenant:
+        if _is_global_support_user(user):
+            tenant_filter = {}
+        elif active_tenant:
             tenant_filter = {"tenant": active_tenant}
-        elif not _is_global_support_user(user):
-            tenant_filter = {"tenant__isnull": True}
+        else:
+            return Response({"bulletins": []})
 
         if role == "STUDENT":
             qs = Bulletin.objects.filter(student=user, **tenant_filter)
@@ -364,21 +365,17 @@ class BulletinDetailView(views.APIView):
 
     def get(self, request, pk):
         active_tenant = _active_tenant_for_request(request)
-        tenant_filter = {}
-        if active_tenant:
-            tenant_filter = {"tenant": active_tenant}
-        elif not _is_global_support_user(request.user):
-            tenant_filter = {"tenant__isnull": True}
+        bulletin_queryset = Bulletin.objects.select_related(
+            "student", "academic_period"
+        ).prefetch_related("entries__enrollment__subject", "entries__enrollment__student")
+        if _is_global_support_user(request.user):
+            pass
+        elif active_tenant:
+            bulletin_queryset = bulletin_queryset.filter(tenant=active_tenant)
+        else:
+            bulletin_queryset = bulletin_queryset.none()
 
-        bulletin = get_object_or_404(
-            Bulletin.objects.select_related(
-                "student", "academic_period"
-            ).prefetch_related(
-                "entries__enrollment__subject", "entries__enrollment__student"
-            ),
-            **tenant_filter,
-            pk=pk,
-        )
+        bulletin = get_object_or_404(bulletin_queryset, pk=pk)
 
         user = request.user
         role = getattr(user, "role", None)
