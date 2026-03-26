@@ -2,12 +2,15 @@
 
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
+from django.db import transaction
 
 from rest_framework import viewsets, permissions, status, decorators, views
 from rest_framework.response import Response
+from rest_framework.exceptions import ValidationError
 
 from accounts.audit import TenantOperationAuditMixin
 from courses.models import (
+    SchoolYear,
     AcademicPeriod,
     StudentExerciseResult,
     Enrollment,
@@ -19,6 +22,7 @@ from courses.models import (
 )
 from notifications.models import Notification as NotifModel
 from courses.serializers import (
+    SchoolYearSerializer,
     AcademicPeriodSerializer,
     AcademicSettingsDetailSerializer,
     GradingScaleSerializer,
@@ -168,6 +172,82 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class SchoolYearViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
+    serializer_class = SchoolYearSerializer
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+    queryset = SchoolYear.objects.all()
+
+    def get_queryset(self):
+        qs = _tenant_scope_or_none(
+            SchoolYear.objects.select_related("created_by", "tenant"),
+            "tenant",
+            self.request,
+        )
+
+        is_active = self.request.query_params.get("is_active")
+        if is_active is not None:
+            qs = qs.filter(is_active=is_active.lower() == "true")
+
+        year = self.request.query_params.get("year")
+        if year:
+            qs = qs.filter(start_date__year=year)
+
+        return qs
+
+    def _deactivate_other_active_years(self, school_year):
+        SchoolYear.objects.filter(tenant=school_year.tenant, is_active=True).exclude(
+            pk=school_year.pk
+        ).update(is_active=False, updated_at=timezone.now())
+
+    def perform_create(self, serializer):
+        tenant = _active_tenant_for_request(self.request)
+        if tenant is None:
+            raise ValidationError(
+                {"detail": "No hay un tenant activo para crear años escolares."}
+            )
+
+        if serializer.validated_data.get("is_active"):
+            SchoolYear.objects.filter(tenant=tenant, is_active=True).update(
+                is_active=False,
+                updated_at=timezone.now(),
+            )
+
+        serializer.save()
+
+    def perform_update(self, serializer):
+        if serializer.validated_data.get("is_active"):
+            SchoolYear.objects.filter(
+                tenant=serializer.instance.tenant,
+                is_active=True,
+            ).exclude(pk=serializer.instance.pk).update(
+                is_active=False,
+                updated_at=timezone.now(),
+            )
+        serializer.save()
+
+    @decorators.action(detail=True, methods=["post"], url_path="activate")
+    def activate(self, request, pk=None):
+        school_year = self.get_object()
+        with transaction.atomic():
+            self._deactivate_other_active_years(school_year)
+            if not school_year.is_active:
+                school_year.is_active = True
+                school_year.save(update_fields=["is_active", "updated_at"])
+
+        serializer = self.get_serializer(school_year)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @decorators.action(detail=True, methods=["post"], url_path="deactivate")
+    def deactivate(self, request, pk=None):
+        school_year = self.get_object()
+        if school_year.is_active:
+            school_year.is_active = False
+            school_year.save(update_fields=["is_active", "updated_at"])
+
+        serializer = self.get_serializer(school_year)
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class AcademicSettingsView(views.APIView):

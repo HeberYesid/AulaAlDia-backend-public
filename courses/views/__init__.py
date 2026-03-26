@@ -30,6 +30,7 @@ from .tracking import (
 )
 
 from .academic import (
+    SchoolYearViewSet,
     AcademicPeriodViewSet,
     AcademicSettingsView,
     GradingScaleViewSet,
@@ -49,6 +50,7 @@ __all__ = [
     "AnnouncementViewSet",
     "ObservationViewSet",
     "AbsenceViewSet",
+    "SchoolYearViewSet",
     "AcademicPeriodViewSet",
     "AcademicSettingsView",
     "GradingScaleViewSet",

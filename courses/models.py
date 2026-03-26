@@ -119,6 +119,91 @@ def validate_grade_value_for_tenant(value, tenant):
         )
 
 
+class SchoolYear(models.Model):
+    class EvaluationType(models.TextChoices):
+        TRIMESTER = "TRIMESTER", "Trimestral"
+        SEMESTER = "SEMESTER", "Semestral"
+        CYCLES = "CYCLES", "Por ciclos"
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="school_years",
+    )
+    start_date = models.DateField(help_text="Fecha de inicio del año escolar")
+    end_date = models.DateField(help_text="Fecha de fin del año escolar")
+    enrollment_open_date = models.DateField(
+        help_text="Fecha de apertura de matrículas"
+    )
+    enrollment_close_date = models.DateField(
+        help_text="Fecha de cierre de matrículas"
+    )
+    evaluation_type = models.CharField(
+        max_length=20,
+        choices=EvaluationType.choices,
+        default=EvaluationType.TRIMESTER,
+    )
+    is_active = models.BooleanField(default=False)
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_school_years",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-start_date", "-id"]
+        verbose_name = "Año Escolar"
+        verbose_name_plural = "Años Escolares"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "start_date", "end_date"],
+                name="courses_schoolyear_unique_tenant_date_range",
+            ),
+            models.UniqueConstraint(
+                fields=["tenant"],
+                condition=models.Q(is_active=True),
+                name="courses_schoolyear_single_active_per_tenant",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "start_date", "end_date"]),
+            models.Index(fields=["tenant", "is_active"]),
+        ]
+
+    def clean(self):
+        if self.start_date > self.end_date:
+            raise ValidationError(
+                {"end_date": "La fecha fin debe ser posterior o igual a la fecha inicio."}
+            )
+
+        if self.enrollment_open_date > self.enrollment_close_date:
+            raise ValidationError(
+                {
+                    "enrollment_close_date": (
+                        "El cierre de matrícula debe ser posterior o igual a la apertura."
+                    )
+                }
+            )
+
+    @property
+    def label(self) -> str:
+        if self.start_date.year == self.end_date.year:
+            return str(self.start_date.year)
+        return f"{self.start_date.year}-{self.end_date.year}"
+
+    def __str__(self) -> str:
+        status = " (Activo)" if self.is_active else ""
+        return f"{self.label}{status}"
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+
 class AcademicPeriod(models.Model):
     """
     Represents an academic period within a year (e.g. Year=2026, Period=1).

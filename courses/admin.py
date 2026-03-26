@@ -1,5 +1,6 @@
 from django.contrib import admin
 from .models import (
+    SchoolYear,
     Subject,
     Enrollment,
     Exercise,
@@ -110,6 +111,26 @@ class AcademicPeriodAdmin(admin.ModelAdmin):
     search_fields = ("year",)
     list_filter = ("year", "is_closed")
     readonly_fields = ("created_at",)
+    list_per_page = 50
+
+
+@admin.register(SchoolYear)
+class SchoolYearAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "tenant",
+        "start_date",
+        "end_date",
+        "enrollment_open_date",
+        "enrollment_close_date",
+        "evaluation_type",
+        "is_active",
+        "created_by",
+        "created_at",
+    )
+    search_fields = ("tenant__name", "created_by__email")
+    list_filter = ("evaluation_type", "is_active", "tenant")
+    readonly_fields = ("created_at", "updated_at")
     list_per_page = 50
 
 

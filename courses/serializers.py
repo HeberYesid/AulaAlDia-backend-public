@@ -5,6 +5,7 @@ from accounts.tenant_context import resolve_active_tenant
 from accounts.utils import ALLOWED_SUBMISSION_FILE_TYPES
 
 from .models import (
+    SchoolYear,
     AcademicPeriod,
     AcademicSettings,
     Subject,
@@ -996,6 +997,105 @@ class AbsenceSerializer(serializers.ModelSerializer):
 # ---------------------------------------------------------------------------
 # Academic Period & Bulletin serializers
 # ---------------------------------------------------------------------------
+
+
+class SchoolYearSerializer(serializers.ModelSerializer):
+    label = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = SchoolYear
+        fields = [
+            "id",
+            "tenant",
+            "start_date",
+            "end_date",
+            "enrollment_open_date",
+            "enrollment_close_date",
+            "evaluation_type",
+            "is_active",
+            "created_by",
+            "created_at",
+            "updated_at",
+            "label",
+        ]
+        read_only_fields = [
+            "tenant",
+            "created_by",
+            "created_at",
+            "updated_at",
+            "label",
+        ]
+
+    def _resolved_tenant(self):
+        request = self.context.get("request")
+        if request and request.user:
+            return resolve_active_tenant(request, request.user)
+        if self.instance is not None:
+            return self.instance.tenant
+        return None
+
+    def validate(self, attrs):
+        tenant = self._resolved_tenant()
+        if tenant is None:
+            raise serializers.ValidationError(
+                {"detail": "No hay un tenant activo para gestionar años escolares."}
+            )
+
+        start_date = attrs.get("start_date", getattr(self.instance, "start_date", None))
+        end_date = attrs.get("end_date", getattr(self.instance, "end_date", None))
+        enrollment_open_date = attrs.get(
+            "enrollment_open_date", getattr(self.instance, "enrollment_open_date", None)
+        )
+        enrollment_close_date = attrs.get(
+            "enrollment_close_date",
+            getattr(self.instance, "enrollment_close_date", None),
+        )
+
+        if start_date and end_date and start_date > end_date:
+            raise serializers.ValidationError(
+                {
+                    "end_date": "La fecha fin debe ser posterior o igual a la fecha inicio."
+                }
+            )
+
+        if (
+            enrollment_open_date
+            and enrollment_close_date
+            and enrollment_open_date > enrollment_close_date
+        ):
+            raise serializers.ValidationError(
+                {
+                    "enrollment_close_date": (
+                        "El cierre de matrícula debe ser posterior o igual a la apertura."
+                    )
+                }
+            )
+
+        if start_date and end_date:
+            overlap_qs = SchoolYear.objects.filter(
+                tenant=tenant,
+                start_date__lte=end_date,
+                end_date__gte=start_date,
+            )
+            if self.instance is not None:
+                overlap_qs = overlap_qs.exclude(pk=self.instance.pk)
+            if overlap_qs.exists():
+                raise serializers.ValidationError(
+                    {
+                        "start_date": (
+                            "El rango de fechas se solapa con otro año escolar existente."
+                        )
+                    }
+                )
+
+        return attrs
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+        if request and request.user:
+            validated_data["tenant"] = resolve_active_tenant(request, request.user)
+            validated_data["created_by"] = request.user
+        return super().create(validated_data)
 
 
 class AcademicPeriodSerializer(serializers.ModelSerializer):

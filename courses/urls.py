@@ -13,6 +13,7 @@ from .views import (
     AnnouncementViewSet,
     ObservationViewSet,
     AbsenceViewSet,
+    SchoolYearViewSet,
     AcademicPeriodViewSet,
     AcademicSettingsView,
     GradingScaleViewSet,
@@ -38,6 +39,7 @@ router.register(r"calendar", CalendarViewSet, basename="calendar")
 router.register(r"announcements", AnnouncementViewSet, basename="announcement")
 router.register(r"observations", ObservationViewSet, basename="observation")
 router.register(r"absences", AbsenceViewSet, basename="absence")
+router.register(r"school-years", SchoolYearViewSet, basename="school-year")
 router.register(r"academic-periods", AcademicPeriodViewSet, basename="academic-period")
 router.register(r"grading-scales", GradingScaleViewSet, basename="grading-scale")
 
