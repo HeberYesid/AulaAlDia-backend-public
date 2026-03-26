@@ -35,6 +35,18 @@ class TestSubjectAPI:
 
         assert response.status_code == 401
 
+    def test_list_subjects_as_teacher_without_active_tenant_returns_403(
+        self, teacher_client, teacher_user
+    ):
+        """Teachers must have an active tenant context to list subjects."""
+        Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
+
+        url = reverse("subject-list")
+        response = teacher_client.get(url)
+
+        assert response.status_code == 403
+        assert "Access denied" in str(response.data.get("detail", ""))
+
     def test_create_subject_as_teacher(self, teacher_client):
         """Test creating subject as teacher"""
         url = reverse("subject-list")

@@ -49,15 +49,24 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
+        role = getattr(user, "role", None)
+        require_active_tenant = (
+            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
+        )
         # Annotate to avoid N+1 queries when getting enrollments_count
         qs = Subject.objects.select_related("teacher").prefetch_related("enrollments")
-        qs = _tenant_scope_or_none(qs, "tenant", self.request)
+        qs = _tenant_scope_or_none(
+            qs,
+            "tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+        )
 
         from django.db.models import Q
 
-        if getattr(user, "role", None) == "ADMIN" or _is_global_support_user(user):
+        if role == "ADMIN" or _is_global_support_user(user):
             return qs
-        if getattr(user, "role", None) == "TEACHER":
+        if role == "TEACHER":
             return qs.filter(Q(teacher=user) | Q(enrollments__student=user)).distinct()
         if _is_tutor(user):
             return qs.filter(

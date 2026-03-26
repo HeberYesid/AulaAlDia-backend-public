@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlparse
 from django.http import HttpResponseRedirect
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 
 from accounts.tenant_context import resolve_active_tenant
 from courses.models import AcademicPeriod
@@ -69,7 +70,9 @@ def _active_tenant_for_request(request):
     return resolve_active_tenant(request, request.user)
 
 
-def _tenant_scope_or_none(queryset, tenant_lookup, request):
+def _tenant_scope_or_none(
+    queryset, tenant_lookup, request, *, require_active_tenant=False
+):
     active_tenant = _active_tenant_for_request(request)
     from django.db.models import Q
 
@@ -80,6 +83,12 @@ def _tenant_scope_or_none(queryset, tenant_lookup, request):
         ).distinct()
     if _is_global_support_user(request.user):
         return queryset
+
+    if require_active_tenant:
+        raise PermissionDenied(
+            "Access denied. You do not have access to this institution."
+        )
+
     return queryset.filter(**{f"{tenant_lookup}__isnull": True})
 
 
