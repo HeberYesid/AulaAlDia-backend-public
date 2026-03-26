@@ -278,13 +278,26 @@ class TestObservationAPI:
         assert response.status_code == 403
 
     def test_student_sees_only_own_observations(
-        self, student_user, teacher_user, subject, create_user
+        self,
+        student_user,
+        teacher_user,
+        subject,
+        create_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(name="Observaciones Student", slug="observaciones-student")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
+
         # Use separate clients to avoid shared api_client conflicts
         teacher_cli = APIClient()
         teacher_cli.force_authenticate(user=teacher_user)
+        teacher_cli.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
         student_cli = APIClient()
         student_cli.force_authenticate(user=student_user)
+        student_cli.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         # Create an observation via teacher
         teacher_cli.post(
@@ -304,6 +317,8 @@ class TestObservationAPI:
             role="STUDENT",
             is_active=True,
             is_email_verified=True,
+            tenant=tenant,
+            active_tenant=tenant,
         )
         teacher_cli.post(
             self.URL,
@@ -406,7 +421,21 @@ class TestObservationAPI:
         assert len(response.data) == 1
         assert response.data[0]["student_email_display"] == student_with_tutor.email
 
-    def test_author_can_delete_observation(self, teacher_client, student_user, subject):
+    def test_author_can_delete_observation(
+        self,
+        teacher_client,
+        teacher_user,
+        student_user,
+        subject,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Observaciones Delete A", slug="observaciones-delete-a")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         res = teacher_client.post(
             self.URL,
             {
@@ -422,8 +451,22 @@ class TestObservationAPI:
         assert delete_res.status_code == 204
 
     def test_non_author_teacher_cannot_delete(
-        self, teacher_client, student_user, subject, create_user, api_client
+        self,
+        teacher_client,
+        teacher_user,
+        student_user,
+        subject,
+        create_user,
+        api_client,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(name="Observaciones Delete B", slug="observaciones-delete-b")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         # Create observation by teacher
         res = teacher_client.post(
             self.URL,
@@ -442,13 +485,31 @@ class TestObservationAPI:
             username="teacher2@example.com",
             role=User.Roles.TEACHER,
         )
+        assign_user_to_tenant(other_teacher, tenant)
         api_client.force_authenticate(user=other_teacher)
+        api_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
         delete_res = api_client.delete(f"{self.URL}{obs_id}/")
         assert delete_res.status_code == 403
 
     def test_admin_can_delete_any_observation(
-        self, teacher_client, admin_client, student_user, subject
+        self,
+        teacher_client,
+        teacher_user,
+        admin_client,
+        admin_user,
+        student_user,
+        subject,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(name="Observaciones Delete C", slug="observaciones-delete-c")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         res = teacher_client.post(
             self.URL,
             {

@@ -36,10 +36,19 @@ class TestSubjectViewSetAdvanced:
 
         assert response.status_code == 403
 
-    def test_teacher_can_update_own_subject(self, teacher_client, teacher_user):
+    def test_teacher_can_update_own_subject(
+        self, teacher_client, teacher_user, assign_user_to_tenant
+    ):
         """Test that teacher can update their own subject"""
+        tenant = Tenant.objects.create(name="Views Subject A", slug="views-subject-a")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         url = reverse("subject-detail", kwargs={"pk": subject.pk})
@@ -69,10 +78,24 @@ class TestSubjectViewSetAdvanced:
         # Returns 404 because subject not in teacher's queryset
         assert response.status_code == 404
 
-    def test_admin_can_update_any_subject(self, admin_client, teacher_user):
+    def test_admin_can_update_any_subject(
+        self,
+        admin_client,
+        admin_user,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
         """Test that admin can update any subject"""
+        tenant = Tenant.objects.create(name="Views Subject B", slug="views-subject-b")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         url = reverse("subject-detail", kwargs={"pk": subject.pk})
@@ -83,10 +106,19 @@ class TestSubjectViewSetAdvanced:
         subject.refresh_from_db()
         assert subject.name == "Admin Updated Math"
 
-    def test_get_subject_enrollments(self, teacher_client, teacher_user, create_user):
+    def test_get_subject_enrollments(
+        self, teacher_client, teacher_user, create_user, assign_user_to_tenant
+    ):
         """Test getting enrollments for a subject"""
+        tenant = Tenant.objects.create(name="Views Subject C", slug="views-subject-c")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         student1 = create_user(
@@ -95,9 +127,11 @@ class TestSubjectViewSetAdvanced:
         student2 = create_user(
             email="s2@test.com", username="s2@test.com", role=User.Roles.STUDENT
         )
+        assign_user_to_tenant(student1, tenant)
+        assign_user_to_tenant(student2, tenant)
 
-        Enrollment.objects.create(subject=subject, student=student1)
-        Enrollment.objects.create(subject=subject, student=student2)
+        Enrollment.objects.create(tenant=tenant, subject=subject, student=student1)
+        Enrollment.objects.create(tenant=tenant, subject=subject, student=student2)
 
         url = reverse("subject-enrollments", kwargs={"pk": subject.pk})
         response = teacher_client.get(url)
@@ -105,22 +139,42 @@ class TestSubjectViewSetAdvanced:
         assert response.status_code == 200
         assert len(response.data) == 2
 
-    def test_subject_dashboard(self, teacher_client, teacher_user, create_user):
+    def test_subject_dashboard(
+        self, teacher_client, teacher_user, create_user, assign_user_to_tenant
+    ):
         """Test subject dashboard with statistics"""
+        tenant = Tenant.objects.create(name="Views Subject D", slug="views-subject-d")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
-        exercise = Exercise.objects.create(subject=subject, name="Exercise 1", order=1)
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            subject=subject,
+            name="Exercise 1",
+            order=1,
+        )
 
         student = create_user(
             email="student@test.com",
             username="student@test.com",
             role=User.Roles.STUDENT,
         )
-        enrollment = Enrollment.objects.create(subject=subject, student=student)
+        assign_user_to_tenant(student, tenant)
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=student,
+        )
 
         StudentExerciseResult.objects.create(
+            tenant=tenant,
             enrollment=enrollment,
             exercise=exercise,
             score=4.8,
@@ -135,10 +189,19 @@ class TestSubjectViewSetAdvanced:
         assert "aggregates" in response.data
         assert response.data["total_exercises"] == 1
 
-    def test_export_csv(self, teacher_client, teacher_user, create_user):
+    def test_export_csv(
+        self, teacher_client, teacher_user, create_user, assign_user_to_tenant
+    ):
         """Test exporting subject data as CSV"""
+        tenant = Tenant.objects.create(name="Views Subject E", slug="views-subject-e")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         student = create_user(
@@ -146,7 +209,12 @@ class TestSubjectViewSetAdvanced:
             username="student@test.com",
             role=User.Roles.STUDENT,
         )
-        enrollment = Enrollment.objects.create(subject=subject, student=student)
+        assign_user_to_tenant(student, tenant)
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=student,
+        )
 
         url = reverse("subject-export-csv", kwargs={"pk": subject.pk})
         response = teacher_client.get(url)
@@ -160,10 +228,19 @@ class TestSubjectViewSetAdvanced:
 class TestCSVUploadEnrollments:
     """Tests for CSV enrollment upload"""
 
-    def test_upload_enrollments_csv_valid(self, teacher_client, teacher_user):
+    def test_upload_enrollments_csv_valid(
+        self, teacher_client, teacher_user, assign_user_to_tenant
+    ):
         """Test uploading valid enrollments CSV"""
+        tenant = Tenant.objects.create(name="Views CSV Enroll A", slug="views-csv-enroll-a")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         csv_content = b"email,first_name,last_name\nstudent1@test.com,John,Doe\nstudent2@test.com,Jane,Smith"
@@ -180,11 +257,22 @@ class TestCSVUploadEnrollments:
         assert Enrollment.objects.filter(subject=subject).count() == 2
 
     def test_upload_enrollments_csv_duplicate(
-        self, teacher_client, teacher_user, create_user
+        self,
+        teacher_client,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
     ):
         """Test uploading CSV with duplicate enrollments"""
+        tenant = Tenant.objects.create(name="Views CSV Enroll B", slug="views-csv-enroll-b")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         student = create_user(
@@ -192,7 +280,8 @@ class TestCSVUploadEnrollments:
             username="student1@test.com",
             role=User.Roles.STUDENT,
         )
-        Enrollment.objects.create(subject=subject, student=student)
+        assign_user_to_tenant(student, tenant)
+        Enrollment.objects.create(tenant=tenant, subject=subject, student=student)
 
         csv_content = b"email\nstudent1@test.com\nstudent2@test.com"
         csv_file = SimpleUploadedFile(
@@ -206,10 +295,19 @@ class TestCSVUploadEnrollments:
         assert response.data["created"] == 1  # Only student2
         assert response.data["existed"] == 1  # student1 already enrolled
 
-    def test_upload_enrollments_csv_invalid_columns(self, teacher_client, teacher_user):
+    def test_upload_enrollments_csv_invalid_columns(
+        self, teacher_client, teacher_user, assign_user_to_tenant
+    ):
         """Test uploading CSV with invalid columns"""
+        tenant = Tenant.objects.create(name="Views CSV Enroll C", slug="views-csv-enroll-c")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         csv_content = b"nombre,apellido\nJohn,Doe"  # Wrong column names
@@ -223,10 +321,19 @@ class TestCSVUploadEnrollments:
         assert response.status_code == 400
         assert "CSV inválido" in response.data["detail"]
 
-    def test_upload_enrollments_csv_empty_emails(self, teacher_client, teacher_user):
+    def test_upload_enrollments_csv_empty_emails(
+        self, teacher_client, teacher_user, assign_user_to_tenant
+    ):
         """Test uploading CSV with empty emails"""
+        tenant = Tenant.objects.create(name="Views CSV Enroll D", slug="views-csv-enroll-d")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         csv_content = b"email,first_name\n,John\nvalid@test.com,Jane"
@@ -246,20 +353,43 @@ class TestCSVUploadEnrollments:
 class TestCSVUploadResults:
     """Tests for CSV results upload"""
 
-    def test_upload_results_csv_valid(self, teacher_client, teacher_user, create_user):
+    def test_upload_results_csv_valid(
+        self,
+        teacher_client,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
         """Test uploading valid results CSV"""
+        tenant = Tenant.objects.create(name="Views CSV Result A", slug="views-csv-result-a")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
-        exercise = Exercise.objects.create(subject=subject, name="Exercise 1", order=1)
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            subject=subject,
+            name="Exercise 1",
+            order=1,
+        )
 
         student = create_user(
             email="student@test.com",
             username="student@test.com",
             role=User.Roles.STUDENT,
         )
-        enrollment = Enrollment.objects.create(subject=subject, student=student)
+        assign_user_to_tenant(student, tenant)
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=student,
+        )
 
         csv_content = (
             b"student_email,exercise_name,score\nstudent@test.com,Exercise 1,4.8"
@@ -276,11 +406,22 @@ class TestCSVUploadResults:
         assert StudentExerciseResult.objects.filter(enrollment=enrollment).count() == 1
 
     def test_upload_results_csv_creates_exercise(
-        self, teacher_client, teacher_user, create_user
+        self,
+        teacher_client,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
     ):
         """Test that CSV upload creates missing exercises"""
+        tenant = Tenant.objects.create(name="Views CSV Result B", slug="views-csv-result-b")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         student = create_user(
@@ -288,7 +429,12 @@ class TestCSVUploadResults:
             username="student@test.com",
             role=User.Roles.STUDENT,
         )
-        enrollment = Enrollment.objects.create(subject=subject, student=student)
+        assign_user_to_tenant(student, tenant)
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=student,
+        )
 
         csv_content = (
             b"student_email,exercise_name,score\nstudent@test.com,New Exercise,4.8"
@@ -304,22 +450,44 @@ class TestCSVUploadResults:
         assert Exercise.objects.filter(subject=subject, name="New Exercise").exists()
 
     def test_upload_results_csv_updates_existing(
-        self, teacher_client, teacher_user, create_user
+        self,
+        teacher_client,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
     ):
         """Test that CSV upload updates existing results"""
+        tenant = Tenant.objects.create(name="Views CSV Result C", slug="views-csv-result-c")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
-        exercise = Exercise.objects.create(subject=subject, name="Exercise 1", order=1)
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            subject=subject,
+            name="Exercise 1",
+            order=1,
+        )
         student = create_user(
             email="student@test.com",
             username="student@test.com",
             role=User.Roles.STUDENT,
         )
-        enrollment = Enrollment.objects.create(subject=subject, student=student)
+        assign_user_to_tenant(student, tenant)
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=student,
+        )
 
         result = StudentExerciseResult.objects.create(
+            tenant=tenant,
             enrollment=enrollment,
             exercise=exercise,
             score=2.0,
@@ -343,10 +511,19 @@ class TestCSVUploadResults:
         result.refresh_from_db()
         assert float(result.score) == 4.2
 
-    def test_upload_results_csv_student_not_found(self, teacher_client, teacher_user):
+    def test_upload_results_csv_student_not_found(
+        self, teacher_client, teacher_user, assign_user_to_tenant
+    ):
         """Test CSV upload with non-existent student"""
+        tenant = Tenant.objects.create(name="Views CSV Result D", slug="views-csv-result-d")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         csv_content = (
@@ -364,11 +541,22 @@ class TestCSVUploadResults:
         assert "no encontrado" in response.data["errors"][0]["error"].lower()
 
     def test_upload_results_csv_student_not_enrolled(
-        self, teacher_client, teacher_user, create_user
+        self,
+        teacher_client,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
     ):
         """Test CSV upload with student not enrolled in subject"""
+        tenant = Tenant.objects.create(name="Views CSV Result E", slug="views-csv-result-e")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
         student = create_user(
@@ -376,6 +564,7 @@ class TestCSVUploadResults:
             username="student@test.com",
             role=User.Roles.STUDENT,
         )
+        assign_user_to_tenant(student, tenant)
         # Student exists but not enrolled
 
         csv_content = (
@@ -393,23 +582,39 @@ class TestCSVUploadResults:
         assert "no inscrito" in response.data["errors"][0]["error"].lower()
 
     def test_upload_results_csv_score_variations(
-        self, teacher_client, teacher_user, create_user
+        self,
+        teacher_client,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
     ):
         """Test CSV upload with score values"""
+        tenant = Tenant.objects.create(name="Views CSV Result F", slug="views-csv-result-f")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
 
-        Exercise.objects.create(subject=subject, name="Ex1", order=1)
-        Exercise.objects.create(subject=subject, name="Ex2", order=2)
-        Exercise.objects.create(subject=subject, name="Ex3", order=3)
+        Exercise.objects.create(tenant=tenant, subject=subject, name="Ex1", order=1)
+        Exercise.objects.create(tenant=tenant, subject=subject, name="Ex2", order=2)
+        Exercise.objects.create(tenant=tenant, subject=subject, name="Ex3", order=3)
 
         student = create_user(
             email="student@test.com",
             username="student@test.com",
             role=User.Roles.STUDENT,
         )
-        enrollment = Enrollment.objects.create(subject=subject, student=student)
+        assign_user_to_tenant(student, tenant)
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=student,
+        )
 
         csv_content = b"student_email,exercise_name,score\nstudent@test.com,Ex1,5\nstudent@test.com,Ex2,3.5\nstudent@test.com,Ex3,2"
         csv_file = SimpleUploadedFile(
@@ -435,22 +640,37 @@ class TestExerciseViewSet:
     """Tests for ExerciseViewSet"""
 
     def test_list_exercises_filtered_by_subject(
-        self, authenticated_client, student_user, teacher_user
+        self,
+        authenticated_client,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
     ):
         """Test listing exercises filtered by subject - student must be enrolled"""
+        tenant = Tenant.objects.create(name="Views Exercise A", slug="views-exercise-a")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject1 = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
         subject2 = Subject.objects.create(
-            name="Physics", code="PHY101", teacher=teacher_user
+            tenant=tenant,
+            name="Physics",
+            code="PHY101",
+            teacher=teacher_user,
         )
 
         # Enroll student in subject1 so they can see its exercises
-        Enrollment.objects.create(subject=subject1, student=student_user)
+        Enrollment.objects.create(tenant=tenant, subject=subject1, student=student_user)
 
-        Exercise.objects.create(subject=subject1, name="Math Ex 1", order=1)
-        Exercise.objects.create(subject=subject1, name="Math Ex 2", order=2)
-        Exercise.objects.create(subject=subject2, name="Physics Ex 1", order=1)
+        Exercise.objects.create(tenant=tenant, subject=subject1, name="Math Ex 1", order=1)
+        Exercise.objects.create(tenant=tenant, subject=subject1, name="Math Ex 2", order=2)
+        Exercise.objects.create(tenant=tenant, subject=subject2, name="Physics Ex 1", order=1)
 
         url = reverse("exercise-list")
         response = authenticated_client.get(url, {"subject": subject1.id})
@@ -498,7 +718,10 @@ class TestExerciseViewSet:
 
 @pytest.mark.django_db
 class TestTutorReadOnlyScope:
-    def test_tutor_only_sees_linked_student_results(self, api_client, create_user):
+    def test_tutor_only_sees_linked_student_results(
+        self, api_client, create_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Views Tutor Scope", slug="views-tutor-scope")
         tutor = create_user(
             email="tutor@example.com",
             username="tutor@example.com",
@@ -520,24 +743,42 @@ class TestTutorReadOnlyScope:
             username="teacher-scope@test.com",
             role=User.Roles.TEACHER,
         )
+        assign_user_to_tenant(tutor, tenant)
+        assign_user_to_tenant(student_linked, tenant)
+        assign_user_to_tenant(student_other, tenant)
+        assign_user_to_tenant(teacher, tenant)
 
         subject = Subject.objects.create(
-            name="Scope Math", code="MATH999", teacher=teacher
+            tenant=tenant,
+            name="Scope Math",
+            code="MATH999",
+            teacher=teacher,
         )
-        exercise = Exercise.objects.create(subject=subject, name="Ex Scope", order=1)
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            subject=subject,
+            name="Ex Scope",
+            order=1,
+        )
         linked_enrollment = Enrollment.objects.create(
-            subject=subject, student=student_linked
+            tenant=tenant,
+            subject=subject,
+            student=student_linked,
         )
         other_enrollment = Enrollment.objects.create(
-            subject=subject, student=student_other
+            tenant=tenant,
+            subject=subject,
+            student=student_other,
         )
         StudentExerciseResult.objects.create(
+            tenant=tenant,
             enrollment=linked_enrollment,
             exercise=exercise,
             score=4.8,
             status=None,
         )
         StudentExerciseResult.objects.create(
+            tenant=tenant,
             enrollment=other_enrollment,
             exercise=exercise,
             score=2.0,
@@ -545,6 +786,7 @@ class TestTutorReadOnlyScope:
         )
 
         api_client.force_authenticate(user=tutor)
+        api_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
         response = api_client.get(reverse("result-list"), {"subject": subject.id})
 
         assert response.status_code == 200
@@ -556,19 +798,38 @@ class TestTutorReadOnlyScope:
 class TestStudentExerciseResultViewSet:
     """Tests for StudentExerciseResultViewSet"""
 
-    def test_create_result(self, teacher_client, teacher_user, create_user):
+    def test_create_result(
+        self, teacher_client, teacher_user, create_user, assign_user_to_tenant
+    ):
         """Test creating a student exercise result"""
+        tenant = Tenant.objects.create(name="Views Result A", slug="views-result-a")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
-        exercise = Exercise.objects.create(subject=subject, name="Ex 1", order=1)
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            subject=subject,
+            name="Ex 1",
+            order=1,
+        )
 
         student = create_user(
             email="student@test.com",
             username="student@test.com",
             role=User.Roles.STUDENT,
         )
-        enrollment = Enrollment.objects.create(subject=subject, student=student)
+        assign_user_to_tenant(student, tenant)
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=student,
+        )
 
         # Correct basename is 'result', not 'studentexerciseresult'
         url = reverse("result-list")
@@ -582,21 +843,41 @@ class TestStudentExerciseResultViewSet:
         assert response.status_code == 201
         assert StudentExerciseResult.objects.filter(enrollment=enrollment).count() == 1
 
-    def test_update_result(self, teacher_client, teacher_user, create_user):
+    def test_update_result(
+        self, teacher_client, teacher_user, create_user, assign_user_to_tenant
+    ):
         """Test updating a student exercise result"""
+        tenant = Tenant.objects.create(name="Views Result B", slug="views-result-b")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
         )
-        exercise = Exercise.objects.create(subject=subject, name="Ex 1", order=1)
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            subject=subject,
+            name="Ex 1",
+            order=1,
+        )
 
         student = create_user(
             email="student@test.com",
             username="student@test.com",
             role=User.Roles.STUDENT,
         )
-        enrollment = Enrollment.objects.create(subject=subject, student=student)
+        assign_user_to_tenant(student, tenant)
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=student,
+        )
 
         result = StudentExerciseResult.objects.create(
+            tenant=tenant,
             enrollment=enrollment,
             exercise=exercise,
             score=2.1,
@@ -613,24 +894,42 @@ class TestStudentExerciseResultViewSet:
         assert float(result.score) == 4.3
 
     def test_list_results_for_enrollment(
-        self, authenticated_client, teacher_user, student_user
+        self,
+        authenticated_client,
+        teacher_user,
+        student_user,
+        assign_user_to_tenant,
     ):
         """Test listing results filtered by enrollment"""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
-        enrollment = Enrollment.objects.create(subject=subject, student=student_user)
+        tenant = Tenant.objects.create(name="Views Result C", slug="views-result-c")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
-        ex1 = Exercise.objects.create(subject=subject, name="Ex 1", order=1)
-        ex2 = Exercise.objects.create(subject=subject, name="Ex 2", order=2)
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
+        )
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=student_user,
+        )
+
+        ex1 = Exercise.objects.create(tenant=tenant, subject=subject, name="Ex 1", order=1)
+        ex2 = Exercise.objects.create(tenant=tenant, subject=subject, name="Ex 2", order=2)
 
         StudentExerciseResult.objects.create(
+            tenant=tenant,
             enrollment=enrollment,
             exercise=ex1,
             score=4.2,
             status=None,
         )
         StudentExerciseResult.objects.create(
+            tenant=tenant,
             enrollment=enrollment,
             exercise=ex2,
             score=3.1,

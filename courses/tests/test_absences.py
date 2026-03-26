@@ -279,8 +279,19 @@ class TestAbsenceAPI:
         assert res.status_code == 403
 
     def test_student_can_list_own_absences(
-        self, authenticated_client, enrollment, teacher_user
+        self,
+        authenticated_client,
+        enrollment,
+        teacher_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(name="Ausencias Student", slug="ausencias-student")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(enrollment.student, tenant)
+        enrollment.tenant = tenant
+        enrollment.save(update_fields=["tenant"])
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         Absence.objects.create(
             enrollment=enrollment,
             date=date.today(),
@@ -343,8 +354,19 @@ class TestAbsenceAPI:
         assert res2.status_code == 400
 
     def test_teacher_can_delete_own_absence(
-        self, teacher_client, enrollment, teacher_user
+        self,
+        teacher_client,
+        enrollment,
+        teacher_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(name="Ausencias Delete", slug="ausencias-delete")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(enrollment.student, tenant)
+        enrollment.tenant = tenant
+        enrollment.save(update_fields=["tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         absence = Absence.objects.create(
             enrollment=enrollment,
             date=date.today(),
