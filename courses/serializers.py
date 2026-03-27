@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import serializers
 from accounts.tenant_context import resolve_active_tenant
 from accounts.utils import ALLOWED_SUBMISSION_FILE_TYPES
@@ -1079,6 +1080,7 @@ class SchoolYearSerializer(serializers.ModelSerializer):
             "enrollment_close_date",
             getattr(self.instance, "enrollment_close_date", None),
         )
+        is_active = attrs.get("is_active", getattr(self.instance, "is_active", False))
 
         if start_date and end_date and start_date > end_date:
             raise serializers.ValidationError(
@@ -1099,6 +1101,18 @@ class SchoolYearSerializer(serializers.ModelSerializer):
                     )
                 }
             )
+
+        if is_active and start_date and end_date:
+            current_year = timezone.localdate().year
+            if not (start_date.year <= current_year <= end_date.year):
+                raise serializers.ValidationError(
+                    {
+                        "is_active": (
+                            "Solo puedes activar un año escolar que incluya el año actual "
+                            f"({current_year})."
+                        )
+                    }
+                )
 
         if start_date and end_date:
             overlap_qs = SchoolYear.objects.filter(

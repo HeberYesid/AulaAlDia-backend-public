@@ -322,6 +322,18 @@ class SchoolYearViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     @decorators.action(detail=True, methods=["post"], url_path="activate")
     def activate(self, request, pk=None):
         school_year = self.get_object()
+        current_year = timezone.localdate().year
+        if not (school_year.start_date.year <= current_year <= school_year.end_date.year):
+            return Response(
+                {
+                    "detail": (
+                        "Solo puedes activar un año escolar que incluya el año actual "
+                        f"({current_year})."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         with transaction.atomic():
             self._deactivate_other_active_years(school_year)
             if not school_year.is_active:

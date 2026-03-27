@@ -1,5 +1,6 @@
 import pytest
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import Tenant
 from courses.models import SchoolYear
@@ -106,16 +107,17 @@ class TestSchoolYearAPI:
     def test_create_active_year_deactivates_previous_active(
         self, admin_client, admin_user, assign_user_to_tenant
     ):
+        current_year = timezone.localdate().year
         tenant = self._assign_admin_to_tenant(
             admin_client, admin_user, assign_user_to_tenant
         )
 
         first_year = SchoolYear.objects.create(
             tenant=tenant,
-            start_date="2026-01-01",
-            end_date="2026-12-31",
-            enrollment_open_date="2026-01-10",
-            enrollment_close_date="2026-02-10",
+            start_date=f"{current_year - 1}-01-01",
+            end_date=f"{current_year - 1}-12-31",
+            enrollment_open_date=f"{current_year - 1}-01-10",
+            enrollment_close_date=f"{current_year - 1}-02-10",
             evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
             is_active=True,
             created_by=admin_user,
@@ -124,10 +126,10 @@ class TestSchoolYearAPI:
         response = admin_client.post(
             reverse("school-year-list"),
             {
-                "start_date": "2027-01-01",
-                "end_date": "2027-12-31",
-                "enrollment_open_date": "2027-01-05",
-                "enrollment_close_date": "2027-02-05",
+                "start_date": f"{current_year}-01-01",
+                "end_date": f"{current_year}-12-31",
+                "enrollment_open_date": f"{current_year}-01-05",
+                "enrollment_close_date": f"{current_year}-02-05",
                 "evaluation_type": SchoolYear.EvaluationType.CYCLES,
                 "is_active": True,
             },
@@ -142,47 +144,103 @@ class TestSchoolYearAPI:
     def test_activate_and_deactivate_actions(
         self, admin_client, admin_user, assign_user_to_tenant
     ):
+        current_year = timezone.localdate().year
         tenant = self._assign_admin_to_tenant(
             admin_client, admin_user, assign_user_to_tenant
         )
-        year_2026 = SchoolYear.objects.create(
+        previous_year = SchoolYear.objects.create(
             tenant=tenant,
-            start_date="2026-01-01",
-            end_date="2026-12-31",
-            enrollment_open_date="2026-01-10",
-            enrollment_close_date="2026-02-10",
+            start_date=f"{current_year - 1}-01-01",
+            end_date=f"{current_year - 1}-12-31",
+            enrollment_open_date=f"{current_year - 1}-01-10",
+            enrollment_close_date=f"{current_year - 1}-02-10",
             evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
             is_active=True,
             created_by=admin_user,
         )
-        year_2027 = SchoolYear.objects.create(
+        current_year_school = SchoolYear.objects.create(
             tenant=tenant,
-            start_date="2027-01-01",
-            end_date="2027-12-31",
-            enrollment_open_date="2027-01-10",
-            enrollment_close_date="2027-02-10",
+            start_date=f"{current_year}-01-01",
+            end_date=f"{current_year}-12-31",
+            enrollment_open_date=f"{current_year}-01-10",
+            enrollment_close_date=f"{current_year}-02-10",
             evaluation_type=SchoolYear.EvaluationType.SEMESTER,
             is_active=False,
             created_by=admin_user,
         )
 
         activate_response = admin_client.post(
-            reverse("school-year-activate", kwargs={"pk": year_2027.pk})
+            reverse("school-year-activate", kwargs={"pk": current_year_school.pk})
         )
 
         assert activate_response.status_code == 200
-        year_2026.refresh_from_db()
-        year_2027.refresh_from_db()
-        assert year_2026.is_active is False
-        assert year_2027.is_active is True
+        previous_year.refresh_from_db()
+        current_year_school.refresh_from_db()
+        assert previous_year.is_active is False
+        assert current_year_school.is_active is True
 
         deactivate_response = admin_client.post(
-            reverse("school-year-deactivate", kwargs={"pk": year_2027.pk})
+            reverse("school-year-deactivate", kwargs={"pk": current_year_school.pk})
         )
         assert deactivate_response.status_code == 200
 
-        year_2027.refresh_from_db()
-        assert year_2027.is_active is False
+        current_year_school.refresh_from_db()
+        assert current_year_school.is_active is False
+
+    def test_rejects_creating_active_school_year_outside_current_year(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        current_year = timezone.localdate().year
+        self._assign_admin_to_tenant(admin_client, admin_user, assign_user_to_tenant)
+
+        response = admin_client.post(
+            reverse("school-year-list"),
+            {
+                "start_date": f"{current_year + 4}-01-01",
+                "end_date": f"{current_year + 4}-12-31",
+                "enrollment_open_date": f"{current_year + 4}-01-10",
+                "enrollment_close_date": f"{current_year + 4}-02-10",
+                "evaluation_type": SchoolYear.EvaluationType.TRIMESTER,
+                "is_active": True,
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert "is_active" in response.data
+
+    def test_rejects_activate_action_for_school_year_outside_current_year(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        current_year = timezone.localdate().year
+        tenant = self._assign_admin_to_tenant(
+            admin_client,
+            admin_user,
+            assign_user_to_tenant,
+        )
+        future_year = SchoolYear.objects.create(
+            tenant=tenant,
+            start_date=f"{current_year + 3}-01-01",
+            end_date=f"{current_year + 3}-12-31",
+            enrollment_open_date=f"{current_year + 3}-01-10",
+            enrollment_close_date=f"{current_year + 3}-02-10",
+            evaluation_type=SchoolYear.EvaluationType.SEMESTER,
+            is_active=False,
+            created_by=admin_user,
+        )
+
+        response = admin_client.post(
+            reverse("school-year-activate", kwargs={"pk": future_year.pk})
+        )
+
+        assert response.status_code == 400
+        assert "año actual" in str(response.data.get("detail", "")).lower()
 
     def test_deactivation_impact_shows_warning_when_no_active_year_remains(
         self, admin_client, admin_user, assign_user_to_tenant
