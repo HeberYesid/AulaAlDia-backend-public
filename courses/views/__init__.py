@@ -34,7 +34,6 @@ from .academic import (
     AcademicPeriodViewSet,
     AcademicSettingsView,
     ActiveSchoolYearStatusView,
-    GradingScaleViewSet,
     MyBulletinsView,
     BulletinDetailView,
 )
@@ -55,7 +54,6 @@ __all__ = [
     "AcademicPeriodViewSet",
     "AcademicSettingsView",
     "ActiveSchoolYearStatusView",
-    "GradingScaleViewSet",
     "MyBulletinsView",
     "BulletinDetailView",
 ]

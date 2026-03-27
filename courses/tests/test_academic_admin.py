@@ -9,7 +9,6 @@ from courses.models import (
     AcademicPeriod,
     Enrollment,
     Exercise,
-    GradingScale,
     Subject,
 )
 
@@ -48,58 +47,19 @@ class TestAcademicSettingsAPI:
         assert settings.period_scheme == AcademicSettings.PeriodScheme.SEMESTER
         assert str(settings.min_grade) == "0.00"
 
-    def test_creating_active_scale_updates_current_settings(
+    def test_settings_response_is_numeric_only(
         self, admin_client, admin_user, assign_user_to_tenant
     ):
         tenant = Tenant.objects.create(name="Colegio Dos", slug="colegio-dos")
         assign_user_to_tenant(admin_user, tenant)
         admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
-        scale_response = admin_client.post(
-            reverse("grading-scale-list"),
-            {
-                "name": "Escala Institucional",
-                "description": "Escala cualitativa base",
-                "is_active": True,
-                "ranges": [
-                    {
-                        "label": "Superior",
-                        "min_value": "4.60",
-                        "max_value": "5.00",
-                        "order": 1,
-                    },
-                    {
-                        "label": "Alto",
-                        "min_value": "4.00",
-                        "max_value": "4.59",
-                        "order": 2,
-                    },
-                    {
-                        "label": "Básico",
-                        "min_value": "3.00",
-                        "max_value": "3.99",
-                        "order": 3,
-                    },
-                    {
-                        "label": "Bajo",
-                        "min_value": "0.00",
-                        "max_value": "2.99",
-                        "order": 4,
-                    },
-                ],
-            },
-            format="json",
-        )
-
-        assert scale_response.status_code == 201
-
         settings_response = admin_client.get(reverse("academic-settings"))
 
         assert settings_response.status_code == 200
-        assert (
-            settings_response.data["active_grading_scale"] == scale_response.data["id"]
-        )
-        assert len(settings_response.data["available_grading_scales"]) == 1
+        assert "active_grading_scale" not in settings_response.data
+        assert "available_grading_scales" not in settings_response.data
+        assert "active_grading_scale_detail" not in settings_response.data
 
 
 @pytest.mark.django_db
@@ -315,5 +275,3 @@ class TestAcademicGradeLocks:
 
         assert response.status_code == 200
         assert response.data["created"] == 1
-        scale = GradingScale.objects.filter(tenant=tenant).first()
-        assert scale is None

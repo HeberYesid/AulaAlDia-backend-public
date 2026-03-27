@@ -19,8 +19,6 @@ from .models import (
     Absence,
     CalendarEvent,
     Announcement,
-    GradingScaleRange,
-    GradingScale,
     validate_grade_value_for_tenant,
 )
 from .models_curriculum import CourseSubject
@@ -530,7 +528,6 @@ class EnrollmentStatsSerializer(serializers.Serializer):
     submitted_count = serializers.IntegerField()
     average_score = serializers.FloatField()
     grade = serializers.FloatField()
-    grade_label = serializers.CharField(allow_null=True, required=False)
     has_manual_grade = serializers.BooleanField()
 
 
@@ -1257,70 +1254,7 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
 
-class GradingScaleRangeSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = GradingScaleRange
-        fields = ["id", "label", "min_value", "max_value", "order"]
-
-
-class GradingScaleSerializer(serializers.ModelSerializer):
-    ranges = GradingScaleRangeSerializer(many=True)
-
-    class Meta:
-        model = GradingScale
-        fields = [
-            "id",
-            "name",
-            "description",
-            "is_active",
-            "ranges",
-            "created_at",
-            "updated_at",
-        ]
-        read_only_fields = ["created_at", "updated_at"]
-
-    def validate(self, attrs):
-        ranges = attrs.get("ranges")
-        if ranges is None and self.instance is None:
-            raise serializers.ValidationError(
-                {"ranges": "Debes definir al menos un rango cualitativo."}
-            )
-        return attrs
-
-    def _sync_ranges(self, scale, ranges_data):
-        scale.ranges.all().delete()
-        for index, range_data in enumerate(ranges_data, start=1):
-            payload = dict(range_data)
-            payload["order"] = payload.get("order") or index
-            GradingScaleRange.objects.create(
-                scale=scale,
-                **payload,
-            )
-
-    def create(self, validated_data):
-        request = self.context.get("request")
-        tenant = resolve_active_tenant(request, request.user)
-        ranges_data = validated_data.pop("ranges", [])
-        scale = GradingScale.objects.create(tenant=tenant, **validated_data)
-        self._sync_ranges(scale, ranges_data)
-        return scale
-
-    def update(self, instance, validated_data):
-        ranges_data = validated_data.pop("ranges", None)
-        scale = super().update(instance, validated_data)
-        if ranges_data is not None:
-            self._sync_ranges(scale, ranges_data)
-        return scale
-
-
 class AcademicSettingsSerializer(serializers.ModelSerializer):
-    active_grading_scale = serializers.PrimaryKeyRelatedField(
-        queryset=GradingScale.objects.all(),
-        allow_null=True,
-        required=False,
-    )
-    available_grading_scales = serializers.SerializerMethodField()
-
     class Meta:
         model = AcademicSettings
         fields = [
@@ -1330,27 +1264,10 @@ class AcademicSettingsSerializer(serializers.ModelSerializer):
             "max_grade",
             "passing_grade",
             "lock_grades_after_deadline",
-            "active_grading_scale",
-            "available_grading_scales",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["created_at", "updated_at"]
-
-    def get_available_grading_scales(self, obj):
-        scales = obj.tenant.grading_scales.prefetch_related("ranges").all()
-        return GradingScaleSerializer(scales, many=True).data
-
-    def validate_active_grading_scale(self, value):
-        request = self.context.get("request")
-        if value is None or not request or not request.user:
-            return value
-        tenant = resolve_active_tenant(request, request.user)
-        if value.tenant_id != getattr(tenant, "id", None):
-            raise serializers.ValidationError(
-                "La escala activa debe pertenecer a la institución actual."
-            )
-        return value
 
     def create(self, validated_data):
         request = self.context.get("request")
@@ -1359,14 +1276,7 @@ class AcademicSettingsSerializer(serializers.ModelSerializer):
 
 
 class AcademicSettingsDetailSerializer(AcademicSettingsSerializer):
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        data["active_grading_scale_detail"] = (
-            GradingScaleSerializer(instance.active_grading_scale).data
-            if instance.active_grading_scale_id
-            else None
-        )
-        return data
+    pass
 
 
 class BulletinEntrySerializer(serializers.ModelSerializer):

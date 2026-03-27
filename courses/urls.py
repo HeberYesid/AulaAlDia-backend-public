@@ -17,7 +17,6 @@ from .views import (
     AcademicPeriodViewSet,
     AcademicSettingsView,
     ActiveSchoolYearStatusView,
-    GradingScaleViewSet,
     MyBulletinsView,
     BulletinDetailView,
 )
@@ -42,7 +41,6 @@ router.register(r"observations", ObservationViewSet, basename="observation")
 router.register(r"absences", AbsenceViewSet, basename="absence")
 router.register(r"school-years", SchoolYearViewSet, basename="school-year")
 router.register(r"academic-periods", AcademicPeriodViewSet, basename="academic-period")
-router.register(r"grading-scales", GradingScaleViewSet, basename="grading-scale")
 
 # Nuevos endpoints (mallas y cursos)
 router.register(r"grade-levels", GradeLevelViewSet, basename="grade-level")

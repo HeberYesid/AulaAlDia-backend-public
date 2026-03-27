@@ -352,7 +352,6 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                     "submitted_count": s["submitted_count"],
                     "average_score": s["average_score"],
                     "grade": s["grade"],
-                    "grade_label": s.get("grade_label"),
                     "has_manual_grade": s["has_manual_grade"],
                 }
             )
@@ -385,26 +384,6 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                         "max_grade": str(settings.max_grade),
                         "passing_grade": str(settings.passing_grade),
                         "lock_grades_after_deadline": settings.lock_grades_after_deadline,
-                        "active_grading_scale": (
-                            {
-                                "id": settings.active_grading_scale.id,
-                                "name": settings.active_grading_scale.name,
-                                "ranges": [
-                                    {
-                                        "id": item.id,
-                                        "label": item.label,
-                                        "min_value": str(item.min_value),
-                                        "max_value": str(item.max_value),
-                                        "order": item.order,
-                                    }
-                                    for item in settings.active_grading_scale.ranges.all().order_by(
-                                        "order", "min_value"
-                                    )
-                                ],
-                            }
-                            if settings.active_grading_scale_id
-                            else None
-                        ),
                     }
                     if settings
                     else None

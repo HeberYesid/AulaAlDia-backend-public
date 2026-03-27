@@ -18,7 +18,6 @@ from courses.models import (
     Bulletin,
     Observation,
     BulletinEntry,
-    GradingScale,
     get_academic_settings_for_tenant,
 )
 from notifications.models import Notification as NotifModel
@@ -26,7 +25,6 @@ from courses.serializers import (
     SchoolYearSerializer,
     AcademicPeriodSerializer,
     AcademicSettingsDetailSerializer,
-    GradingScaleSerializer,
     BulletinListSerializer,
     BulletinSerializer,
 )
@@ -427,20 +425,6 @@ class ActiveSchoolYearStatusView(views.APIView):
                 "end_date": school_year.end_date,
             }
         return Response(payload, status=status.HTTP_200_OK)
-
-
-class GradingScaleViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
-    serializer_class = GradingScaleSerializer
-    permission_classes = [permissions.IsAuthenticated, IsAdmin]
-
-    def get_queryset(self):
-        require_active_tenant = self.action == "list"
-        return _tenant_scope_or_none(
-            GradingScale.objects.prefetch_related("ranges"),
-            "tenant",
-            self.request,
-            require_active_tenant=require_active_tenant,
-        )
 
 
 class MyBulletinsView(views.APIView):
