@@ -43,7 +43,9 @@ from .helpers import (
     _is_global_support_user,
     _active_tenant_for_request,
     _active_school_year_for_request,
+    _active_academic_period_for_request,
     _filter_queryset_by_school_year_period,
+    _filter_queryset_by_academic_period,
     _filter_queryset_by_school_year_datetime,
     _tenant_scope_or_none,
     _ensure_grade_period_is_editable,
@@ -59,26 +61,22 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def _validate_period_for_write(self, period):
-        active_school_year = _active_school_year_for_request(
+        active_period = _active_academic_period_for_request(
             self.request,
-            require_active_school_year=True,
+            require_active_academic_period=True,
         )
         if period is None:
             raise serializers.ValidationError(
                 {
-                    "academic_period": "Debes asociar el ejercicio a un periodo académico del año escolar activo.",
+                    "academic_period": "Debes asociar el ejercicio al periodo académico vigente.",
                 }
             )
 
-        if not (
-            active_school_year.start_date.year
-            <= period.year
-            <= active_school_year.end_date.year
-        ):
+        if period.id != active_period.id:
             raise serializers.ValidationError(
                 {
                     "academic_period": (
-                        "El periodo académico seleccionado no pertenece al año escolar activo."
+                        "El ejercicio debe pertenecer al periodo académico vigente."
                     ),
                 }
             )
@@ -107,16 +105,16 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             "tenant",
             self.request,
             require_active_tenant=require_active_tenant,
-            require_active_school_year=True,
+            require_active_academic_period=True,
         )
-        active_school_year = _active_school_year_for_request(
+        active_period = _active_academic_period_for_request(
             self.request,
-            require_active_school_year=True,
+            require_active_academic_period=True,
         )
-        qs = _filter_queryset_by_school_year_period(
+        qs = _filter_queryset_by_academic_period(
             qs,
-            active_school_year,
-            period_year_lookup="academic_period__year",
+            active_period,
+            period_lookup="academic_period",
         ).filter(academic_period__isnull=False)
 
         if role == "ADMIN" or _is_global_support_user(user):
@@ -170,6 +168,18 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     def submit_solution(self, request, pk=None):
         exercise = self.get_object()
         user = request.user
+        active_period = _active_academic_period_for_request(
+            request,
+            require_active_academic_period=True,
+        )
+
+        if exercise.academic_period_id != active_period.id:
+            return Response(
+                {
+                    "detail": "Solo puedes enviar soluciones del periodo académico vigente."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if getattr(user, "role", None) != "STUDENT":
             return Response(
@@ -316,6 +326,10 @@ class EnrollmentResultsView(viewsets.ViewSet):
             request,
             require_active_school_year=True,
         )
+        active_period = _active_academic_period_for_request(
+            request,
+            require_active_academic_period=True,
+        )
         enrollment_qs = Enrollment.objects.select_related("subject", "student")
         enrollment_qs = _tenant_scope_or_none(
             enrollment_qs,
@@ -346,10 +360,10 @@ class EnrollmentResultsView(viewsets.ViewSet):
         results = StudentExerciseResult.objects.filter(
             enrollment=enrollment
         ).select_related("exercise")
-        results = _filter_queryset_by_school_year_period(
+        results = _filter_queryset_by_academic_period(
             results,
-            active_school_year,
-            period_year_lookup="exercise__academic_period__year",
+            active_period,
+            period_lookup="exercise__academic_period",
         ).filter(exercise__academic_period__isnull=False)
         graded_qs = results.filter(score__isnull=False)
         graded_count = graded_qs.count()
@@ -425,16 +439,16 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             "tenant",
             self.request,
             require_active_tenant=require_active_tenant,
-            require_active_school_year=True,
+            require_active_academic_period=True,
         )
-        active_school_year = _active_school_year_for_request(
+        active_period = _active_academic_period_for_request(
             self.request,
-            require_active_school_year=True,
+            require_active_academic_period=True,
         )
-        qs = _filter_queryset_by_school_year_period(
+        qs = _filter_queryset_by_academic_period(
             qs,
-            active_school_year,
-            period_year_lookup="exercise__academic_period__year",
+            active_period,
+            period_lookup="exercise__academic_period",
         ).filter(exercise__academic_period__isnull=False)
 
         # Filter by subject if provided
@@ -499,6 +513,10 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             request,
             require_active_school_year=True,
         )
+        active_period = _active_academic_period_for_request(
+            request,
+            require_active_academic_period=True,
+        )
         try:
             validate_grade_value_for_tenant(parsed_score, active_tenant)
         except Exception as exc:
@@ -553,6 +571,14 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         if exercise.subject_id != enrollment.subject_id:
             return Response(
                 {"detail": "El ejercicio no pertenece a la materia del estudiante."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if exercise.academic_period_id != active_period.id:
+            return Response(
+                {
+                    "detail": "Solo puedes registrar resultados para ejercicios del periodo académico vigente."
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -624,6 +650,18 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
                     },
                     status=status.HTTP_403_FORBIDDEN,
                 )
+
+        active_period = _active_academic_period_for_request(
+            request,
+            require_active_academic_period=True,
+        )
+        if instance.exercise.academic_period_id != active_period.id:
+            return Response(
+                {
+                    "detail": "Solo puedes editar resultados del periodo académico vigente."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
             _ensure_grade_period_is_editable(instance.exercise.academic_period)

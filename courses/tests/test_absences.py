@@ -5,12 +5,13 @@ from django.contrib.auth import get_user_model
 from accounts.models import Tenant
 
 from courses.models import Subject, Enrollment, Absence, Notification, SchoolYear
+from courses.models import AcademicPeriod
 
 User = get_user_model()
 
 
 def _create_active_school_year(tenant, created_by):
-    return SchoolYear.objects.create(
+    school_year = SchoolYear.objects.create(
         tenant=tenant,
         start_date="2026-01-01",
         end_date="2026-12-31",
@@ -20,6 +21,17 @@ def _create_active_school_year(tenant, created_by):
         is_active=True,
         created_by=created_by,
     )
+    AcademicPeriod.objects.create(
+        tenant=tenant,
+        year=school_year.start_date.year,
+        period_number=1,
+        sequence=1,
+        start_date=school_year.start_date,
+        end_date=school_year.end_date,
+        is_closed=False,
+        created_by=created_by,
+    )
+    return school_year
 
 
 @pytest.fixture

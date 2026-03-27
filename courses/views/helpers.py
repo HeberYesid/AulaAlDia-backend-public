@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlparse
 
 from django.http import HttpResponseRedirect
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework import serializers
 from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied, APIException
@@ -21,6 +22,15 @@ class NoActiveSchoolYear(APIException):
     default_detail = {
         "detail": "No hay un año escolar activo para esta institución.",
         "error_code": "NO_ACTIVE_SCHOOL_YEAR",
+    }
+
+
+class NoActiveAcademicPeriod(APIException):
+    status_code = 409
+    default_code = "no_active_academic_period"
+    default_detail = {
+        "detail": "No hay un periodo académico vigente para esta institución.",
+        "error_code": "NO_ACTIVE_ACADEMIC_PERIOD",
     }
 
 
@@ -106,6 +116,53 @@ def _active_school_year_for_request(request, *, require_active_school_year=False
     return school_year
 
 
+def _active_academic_period_for_request(
+    request,
+    *,
+    require_active_academic_period=False,
+):
+    active_tenant = _active_tenant_for_request(request)
+
+    if active_tenant is None:
+        if require_active_academic_period and not _is_global_support_user(request.user):
+            raise PermissionDenied(
+                "Access denied. You do not have access to this institution."
+            )
+        return None
+
+    active_school_year = _active_school_year_for_request(
+        request,
+        require_active_school_year=require_active_academic_period,
+    )
+    if active_school_year is None:
+        return None
+
+    today = timezone.localdate()
+    period = (
+        AcademicPeriod.objects.filter(
+            tenant=active_tenant,
+            is_closed=False,
+            year__gte=active_school_year.start_date.year,
+            year__lte=active_school_year.end_date.year,
+        )
+        .filter(
+            (Q(start_date__isnull=True) | Q(start_date__lte=today))
+            & (Q(end_date__isnull=True) | Q(end_date__gte=today))
+        )
+        .order_by("year", "sequence", "period_number")
+        .first()
+    )
+
+    if (
+        period is None
+        and require_active_academic_period
+        and not _is_global_support_user(request.user)
+    ):
+        raise NoActiveAcademicPeriod()
+
+    return period
+
+
 def _filter_queryset_by_school_year_period(
     queryset, school_year, *, period_year_lookup="academic_period__year"
 ):
@@ -146,6 +203,52 @@ def _filter_queryset_by_school_year_datetime(queryset, school_year, *, datetime_
     )
 
 
+def _filter_queryset_by_academic_period(
+    queryset,
+    academic_period,
+    *,
+    period_lookup="academic_period",
+):
+    if academic_period is None:
+        return queryset
+
+    return queryset.filter(**{period_lookup: academic_period})
+
+
+def _filter_queryset_by_academic_period_date(
+    queryset,
+    academic_period,
+    *,
+    date_lookup,
+):
+    if academic_period is None:
+        return queryset
+
+    filters = {}
+    if academic_period.start_date:
+        filters[f"{date_lookup}__gte"] = academic_period.start_date
+    if academic_period.end_date:
+        filters[f"{date_lookup}__lte"] = academic_period.end_date
+    return queryset.filter(**filters)
+
+
+def _filter_queryset_by_academic_period_datetime(
+    queryset,
+    academic_period,
+    *,
+    datetime_lookup,
+):
+    if academic_period is None:
+        return queryset
+
+    filters = {}
+    if academic_period.start_date:
+        filters[f"{datetime_lookup}__date__gte"] = academic_period.start_date
+    if academic_period.end_date:
+        filters[f"{datetime_lookup}__date__lte"] = academic_period.end_date
+    return queryset.filter(**filters)
+
+
 def _filter_queryset_by_school_year_overlap(
     queryset,
     school_year,
@@ -169,12 +272,18 @@ def _tenant_scope_or_none(
     *,
     require_active_tenant=False,
     require_active_school_year=False,
+    require_active_academic_period=False,
 ):
     active_tenant = _active_tenant_for_request(request)
 
     if active_tenant:
         if require_active_school_year:
             _active_school_year_for_request(request, require_active_school_year=True)
+        if require_active_academic_period:
+            _active_academic_period_for_request(
+                request,
+                require_active_academic_period=True,
+            )
         return queryset.filter(
             Q(**{tenant_lookup: active_tenant})
             | Q(**{f"{tenant_lookup}__isnull": True})
