@@ -154,12 +154,58 @@ class TestAcademicPeriodAPI:
         assert response.status_code == 200
         assert len(response.data) >= 1
 
-    def test_create_period_as_admin(self, admin_client):
+    def test_create_period_as_admin(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        assign_user_to_tenant(admin_user, self.tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+        _create_active_school_year(self.tenant, admin_user)
+
         url = reverse("academic-period-list")
         data = {"year": 2026, "period_number": 3}
         response = admin_client.post(url, data, format="json")
         assert response.status_code == 201
-        assert AcademicPeriod.objects.filter(year=2026, period_number=3).exists()
+        assert AcademicPeriod.objects.filter(
+            tenant=self.tenant,
+            year=2026,
+            period_number=3,
+        ).exists()
+
+    def test_create_period_requires_active_school_year(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        assign_user_to_tenant(admin_user, self.tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+
+        url = reverse("academic-period-list")
+        data = {"year": 2026, "period_number": 1}
+        response = admin_client.post(url, data, format="json")
+
+        assert response.status_code == 400
+        assert "año escolar" in str(response.data.get("detail", "")).lower()
+
+    def test_create_period_year_must_match_active_school_year(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        assign_user_to_tenant(admin_user, self.tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+        _create_active_school_year(self.tenant, admin_user)
+
+        url = reverse("academic-period-list")
+        data = {"year": 2028, "period_number": 2}
+        response = admin_client.post(url, data, format="json")
+
+        assert response.status_code == 400
+        assert "year" in response.data
 
     def test_create_period_as_student_forbidden(self, authenticated_client):
         url = reverse("academic-period-list")

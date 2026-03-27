@@ -1185,8 +1185,6 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
         sequence = attrs.get("sequence", attrs.get("period_number"))
         if sequence is None:
             sequence = getattr(self.instance, "sequence", None)
-        if year is None or sequence is None:
-            return attrs
 
         request = self.context.get("request")
         tenant = None
@@ -1194,6 +1192,46 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
             tenant = resolve_active_tenant(request, request.user)
         elif self.instance is not None:
             tenant = self.instance.tenant
+
+        if self.instance is None:
+            if tenant is None:
+                raise serializers.ValidationError(
+                    {
+                        "detail": (
+                            "Debes tener una institución activa para crear periodos académicos."
+                        )
+                    }
+                )
+
+            active_school_year = (
+                SchoolYear.objects.filter(tenant=tenant, is_active=True)
+                .order_by("-start_date")
+                .first()
+            )
+            if active_school_year is None:
+                raise serializers.ValidationError(
+                    {
+                        "detail": (
+                            "Para crear un periodo académico, primero debes activar un año escolar."
+                        )
+                    }
+                )
+
+            if year is not None:
+                start_year = active_school_year.start_date.year
+                end_year = active_school_year.end_date.year
+                if year < start_year or year > end_year:
+                    raise serializers.ValidationError(
+                        {
+                            "year": (
+                                "El año del periodo debe estar dentro del año escolar activo "
+                                f"({active_school_year.label})."
+                            )
+                        }
+                    )
+
+        if year is None or sequence is None:
+            return attrs
 
         conflict_qs = AcademicPeriod.objects.filter(
             tenant=tenant,
