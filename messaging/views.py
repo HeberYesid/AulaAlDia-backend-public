@@ -57,7 +57,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
         active_tenant = resolve_active_tenant(request, request.user)
         if not active_tenant:
             return Response(
-                {"detail": "No tienes un tenant activo válido."},
+                {"detail": "No tienes una institución activa válida."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -133,7 +133,7 @@ class MessageViewSet(viewsets.ModelViewSet):
         active_tenant = resolve_active_tenant(request, request.user)
         if not active_tenant:
             return Response(
-                {"detail": "No tienes un tenant activo válido."},
+                {"detail": "No tienes una institución activa válida."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 

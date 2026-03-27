@@ -11,13 +11,13 @@ from accounts.tenant_backup import build_tenant_backup_fixture
 
 
 class Command(BaseCommand):
-    help = "Exporta backup JSON de un tenant con sus datos relacionados."
+    help = "Exporta backup JSON de una institución con sus datos relacionados."
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--tenant-id",
             required=True,
-            help="Public ID (UUID) del tenant a exportar.",
+            help="Public ID (UUID) de la institución a exportar.",
         )
         parser.add_argument(
             "--output",
@@ -36,7 +36,7 @@ class Command(BaseCommand):
 
         tenant = Tenant.objects.filter(public_id=tenant_uuid).first()
         if not tenant:
-            raise CommandError("No existe un tenant con ese public_id.")
+            raise CommandError("No existe una institución con ese public_id.")
 
         fixture_entries = build_tenant_backup_fixture(tenant)
 
@@ -47,6 +47,6 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Backup tenant completado: {output_path} ({len(fixture_entries)} registros)."
+                f"Backup de institución completado: {output_path} ({len(fixture_entries)} registros)."
             )
         )

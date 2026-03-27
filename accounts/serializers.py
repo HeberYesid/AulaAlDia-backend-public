@@ -450,7 +450,7 @@ class TenantTokenRefreshSerializer(TokenRefreshSerializer):
                 },
             )
             raise InvalidToken(
-                "El token de refresh pertenece a un tenant distinto al tenant activo."
+                "El token de refresh pertenece a una institución distinta a la institución activa."
             )
 
         effective_claim = token_claim if token_claim is not None else current_claim

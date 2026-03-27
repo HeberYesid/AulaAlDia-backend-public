@@ -1,4 +1,4 @@
-"""Tenant admin user management views."""
+"""Institution admin user management views."""
 
 from django.contrib.auth import get_user_model
 from django.db.models import Q
@@ -34,7 +34,7 @@ def _resolve_admin_tenant(request):
 
     if request.user.tenant_id != tenant.id:
         return None, Response(
-            {"detail": "No tienes acceso al tenant seleccionado."},
+            {"detail": "No tienes acceso a la institución seleccionada."},
             status=status.HTTP_403_FORBIDDEN,
         )
 
@@ -49,7 +49,7 @@ class TenantUsersListCreateView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 
     @extend_schema(
-        summary="List users in my tenant",
+        summary="List users in my institution",
         parameters=[
             OpenApiParameter(
                 name="search",
@@ -122,7 +122,7 @@ class TenantUsersListCreateView(TenantOperationAuditMixin, APIView):
         return Response(TenantManagedUserSerializer(users, many=True).data)
 
     @extend_schema(
-        summary="Create a user in my tenant",
+        summary="Create a user in my institution",
         request=TenantManagedUserCreateSerializer,
         responses={201: TenantManagedUserSerializer, 400: OpenApiTypes.OBJECT},
     )
@@ -159,7 +159,7 @@ class TenantUsersDetailView(TenantOperationAuditMixin, APIView):
         return get_object_or_404(User.objects.filter(tenant=tenant), pk=user_id)
 
     @extend_schema(
-        summary="Enable or disable a user in my tenant",
+        summary="Enable or disable a user in my institution",
         parameters=[
             OpenApiParameter(
                 name="user_id",
@@ -202,7 +202,7 @@ class TenantUsersDetailView(TenantOperationAuditMixin, APIView):
         return Response(TenantManagedUserSerializer(target_user).data)
 
     @extend_schema(
-        summary="Delete a user in my tenant",
+        summary="Delete a user in my institution",
         parameters=[
             OpenApiParameter(
                 name="user_id",

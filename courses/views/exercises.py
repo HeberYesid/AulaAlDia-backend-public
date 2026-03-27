@@ -215,12 +215,12 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if file_name.startswith("tenants/"):
             if not active_tenant:
                 return Response(
-                    {"detail": "No tienes un tenant activo válido."},
+                    {"detail": "No tienes una institución activa válida."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
             if not _file_belongs_to_tenant(file_name, str(active_tenant.public_id)):
                 return Response(
-                    {"detail": "Archivo no disponible para tu tenant activo."},
+                    {"detail": "Archivo no disponible para tu institución activa."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
@@ -625,12 +625,12 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         if file_name.startswith("tenants/"):
             if not active_tenant:
                 return Response(
-                    {"detail": "No tienes un tenant activo válido."},
+                    {"detail": "No tienes una institución activa válida."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
             if not _file_belongs_to_tenant(file_name, str(active_tenant.public_id)):
                 return Response(
-                    {"detail": "Archivo no disponible para tu tenant activo."},
+                    {"detail": "Archivo no disponible para tu institución activa."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
 

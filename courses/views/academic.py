@@ -216,7 +216,7 @@ class SchoolYearViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         tenant = _active_tenant_for_request(self.request)
         if tenant is None:
             raise ValidationError(
-                {"detail": "No hay un tenant activo para crear años escolares."}
+                {"detail": "No hay una institución activa para crear años escolares."}
             )
 
         if serializer.validated_data.get("is_active"):
@@ -269,7 +269,7 @@ class AcademicSettingsView(views.APIView):
         if tenant is None:
             return Response(
                 {
-                    "detail": "No hay un tenant activo para cargar configuración académica."
+                    "detail": "No hay una institución activa para cargar configuración académica."
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -285,7 +285,7 @@ class AcademicSettingsView(views.APIView):
         if tenant is None:
             return Response(
                 {
-                    "detail": "No hay un tenant activo para actualizar configuración académica."
+                    "detail": "No hay una institución activa para actualizar configuración académica."
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )

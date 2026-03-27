@@ -91,7 +91,7 @@ class SubjectSerializer(serializers.ModelSerializer):
         if active_tenant and getattr(teacher, "tenant_id", None) != active_tenant.id:
             raise serializers.ValidationError(
                 {
-                    "teacher_id": "El docente debe pertenecer al tenant activo para crear la materia."
+                    "teacher_id": "El docente debe pertenecer a la institución activa para crear la materia."
                 }
             )
 
@@ -163,7 +163,7 @@ class SubjectSerializer(serializers.ModelSerializer):
         active_tenant = resolve_active_tenant(request, request.user)
         if active_tenant and active_tenant.is_subject_limit_reached():
             raise serializers.ValidationError(
-                {"detail": "Este tenant alcanzó el límite de materias de su plan."}
+                {"detail": "Esta institución alcanzó el límite de materias de su plan."}
             )
         validated_data["tenant"] = active_tenant
         return super().create(validated_data)
@@ -268,7 +268,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             if tenant.is_student_limit_reached():
                 raise serializers.ValidationError(
                     {
-                        "detail": "Este tenant alcanzó el límite de estudiantes activos de su plan."
+                        "detail": "Esta institución alcanzó el límite de estudiantes activos de su plan."
                     }
                 )
 
@@ -1067,7 +1067,7 @@ class SchoolYearSerializer(serializers.ModelSerializer):
         tenant = self._resolved_tenant()
         if tenant is None:
             raise serializers.ValidationError(
-                {"detail": "No hay un tenant activo para gestionar años escolares."}
+                {"detail": "No hay una institución activa para gestionar años escolares."}
             )
 
         start_date = attrs.get("start_date", getattr(self.instance, "start_date", None))
@@ -1296,7 +1296,7 @@ class AcademicSettingsSerializer(serializers.ModelSerializer):
         tenant = resolve_active_tenant(request, request.user)
         if value.tenant_id != getattr(tenant, "id", None):
             raise serializers.ValidationError(
-                "La escala activa debe pertenecer al tenant actual."
+                "La escala activa debe pertenecer a la institución actual."
             )
         return value
 

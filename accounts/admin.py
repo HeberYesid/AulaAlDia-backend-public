@@ -51,7 +51,7 @@ def _validate_user_admin_tenant(cleaned_data):
         raise forms.ValidationError(
             {
                 "active_tenant": (
-                    "El tenant activo del usuario debe ser una institución activa."
+                    "La institución activa del usuario debe ser una institución activa."
                 )
             }
         )
@@ -60,7 +60,7 @@ def _validate_user_admin_tenant(cleaned_data):
         raise forms.ValidationError(
             {
                 "active_tenant": (
-                    "El tenant activo debe coincidir con la institución del usuario."
+                    "La institución activa debe coincidir con la institución del usuario."
                 )
             }
         )

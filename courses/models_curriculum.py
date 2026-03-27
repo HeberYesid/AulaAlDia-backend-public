@@ -116,7 +116,7 @@ class Curriculum(models.Model):
     """Define una malla curricular reusable."""
 
     class ScopeType(models.TextChoices):
-        TENANT_DEFAULT = "TENANT_DEFAULT", "Malla por defecto del Tenant"
+        TENANT_DEFAULT = "TENANT_DEFAULT", "Malla por defecto de la institución"
         GRADE = "GRADE", "Malla por Grado"
         COURSE = "COURSE", "Malla por Curso"
 

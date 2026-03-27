@@ -10,7 +10,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 
 class Command(BaseCommand):
-    help = "Restaura un backup JSON de tenant generado por tenant_backup."
+    help = "Restaura un backup JSON de institución generado por tenant_backup."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -21,7 +21,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--tenant-id",
             required=False,
-            help="Validación opcional: public_id UUID del tenant esperado en el backup.",
+            help="Validación opcional: public_id UUID de la institución esperada en el backup.",
         )
 
     def handle(self, *args, **options):
@@ -54,7 +54,7 @@ class Command(BaseCommand):
             ]
             if not tenants:
                 raise CommandError(
-                    "El backup no contiene el tenant esperado para --tenant-id."
+                    "El backup no contiene la institución esperada para --tenant-id."
                 )
 
         with tempfile.NamedTemporaryFile(
@@ -68,4 +68,4 @@ class Command(BaseCommand):
 
         call_command("loaddata", temp_fixture_path, verbosity=0)
 
-        self.stdout.write(self.style.SUCCESS("Restauración de tenant completada."))
+        self.stdout.write(self.style.SUCCESS("Restauración de institución completada."))

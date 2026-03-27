@@ -506,7 +506,7 @@ class AcademicSettings(models.Model):
             raise ValidationError(
                 {
                     "active_grading_scale": (
-                        "La escala activa debe pertenecer al mismo tenant."
+                        "La escala activa debe pertenecer a la misma institución."
                     )
                 }
             )

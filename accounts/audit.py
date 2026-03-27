@@ -42,8 +42,8 @@ RESOURCE_LABELS = {
     "grading-scale": ("grading_scale", "Escala de calificación"),
     "profile": ("profile", "Perfil"),
     "tenant-commercial-config": ("tenant", "Configuración comercial"),
-    "tenant-branding-config": ("tenant", "Branding del tenant"),
-    "select-tenant": ("tenant", "Cambio de tenant"),
+    "tenant-branding-config": ("tenant", "Branding de la institución"),
+    "select-tenant": ("tenant", "Cambio de institución"),
     "support-access-session": ("support_session", "Sesión de soporte"),
     "student-tutor-invitation": ("student_tutor_invitation", "Invitación de acudiente"),
     "tenant-users": ("user", "Usuario"),
@@ -274,7 +274,7 @@ def _build_operation_descriptor(request, payload):
         summary = f"Eliminó {resource_label.lower()}"
     elif view_name == "select-tenant":
         action = "TENANT_SWITCH"
-        summary = "Cambió el tenant activo"
+        summary = "Cambió la institución activa"
     elif view_name == "support-access-session":
         support_action = payload.get("action") if isinstance(payload, dict) else None
         action = f"SUPPORT_SESSION_{str(support_action or 'UPDATE').upper()}"
@@ -284,7 +284,7 @@ def _build_operation_descriptor(request, payload):
         summary = "Actualizó la configuración comercial"
     elif view_name == "tenant-branding-config":
         action = "TENANT_BRANDING_UPDATED"
-        summary = "Actualizó el branding del tenant"
+        summary = "Actualizó el branding de la institución"
     elif action_suffix == "upload-results-csv":
         action = "RESULTS_CSV_UPLOADED"
         summary = "Cargó resultados por CSV"

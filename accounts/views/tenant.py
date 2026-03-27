@@ -1,4 +1,4 @@
-"""Tenant views (provisioning, commercial, audit, branding, selection)."""
+"""Institution views (provisioning, commercial, audit, branding, selection)."""
 
 import logging
 from datetime import timedelta
@@ -57,7 +57,7 @@ class MyTenantsView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
-        summary="List my active tenants",
+        summary="List my active institutions",
         responses={200: OpenApiTypes.OBJECT},
     )
     def get(self, request):
@@ -82,7 +82,7 @@ class SelectTenantView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
-        summary="Select active tenant",
+        summary="Select active institution",
         request=SelectTenantSerializer,
         responses={200: OpenApiTypes.OBJECT},
     )
@@ -94,7 +94,7 @@ class SelectTenantView(TenantOperationAuditMixin, APIView):
         tenant = Tenant.objects.filter(public_id=tenant_public_id).first()
         if not tenant:
             return Response(
-                {"detail": "Tenant no encontrado."},
+                {"detail": "Institución no encontrada."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -107,7 +107,7 @@ class SelectTenantView(TenantOperationAuditMixin, APIView):
                 using_support_access = True
             else:
                 return Response(
-                    {"detail": "No tienes acceso a ese tenant."},
+                    {"detail": "No tienes acceso a esa institución."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
 
@@ -143,18 +143,18 @@ class SelectTenantView(TenantOperationAuditMixin, APIView):
                 "access": token_data["access"],
                 "active_tenant_id": str(tenant.public_id),
                 "tenant_name": tenant.name,
-                "message": "Tenant activo actualizado correctamente.",
+                "message": "Institución activa actualizada correctamente.",
             }
         )
 
 
 class TenantProvisionView(APIView):
-    """Creación manual de tenants para operación SaaS por super admin global."""
+    """Creación manual de instituciones para operación SaaS por super admin global."""
 
     permission_classes = [permissions.IsAuthenticated, IsGlobalAdmin]
 
     @extend_schema(
-        summary="Create tenant manually (global admin)",
+        summary="Create institution manually (global admin)",
         request=CreateTenantSerializer,
         responses={201: OpenApiTypes.OBJECT},
     )
@@ -176,7 +176,7 @@ class TenantProvisionView(APIView):
         base_slug = requested_slug or slugify(name)
         if not base_slug:
             return Response(
-                {"detail": "No se pudo generar un slug válido para el tenant."},
+                {"detail": "No se pudo generar un slug válido para la institución."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -237,7 +237,7 @@ class TenantCommercialConfigView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.IsAuthenticated, IsGlobalAdmin]
 
     @extend_schema(
-        summary="Get tenant commercial config (global admin)",
+        summary="Get institution commercial config (global admin)",
         parameters=[
             OpenApiParameter(
                 name="tenant_id",
@@ -258,14 +258,14 @@ class TenantCommercialConfigView(TenantOperationAuditMixin, APIView):
         tenant = Tenant.objects.filter(public_id=tenant_id).first()
         if not tenant:
             return Response(
-                {"detail": "Tenant no encontrado."},
+                {"detail": "Institución no encontrada."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
         return Response(TenantCommercialConfigSerializer(tenant).data)
 
     @extend_schema(
-        summary="Update tenant plan/quotas (global admin)",
+        summary="Update institution plan/quotas (global admin)",
         parameters=[
             OpenApiParameter(
                 name="tenant_id",
@@ -287,7 +287,7 @@ class TenantCommercialConfigView(TenantOperationAuditMixin, APIView):
         tenant = Tenant.objects.filter(public_id=tenant_id).first()
         if not tenant:
             return Response(
-                {"detail": "Tenant no encontrado."},
+                {"detail": "Institución no encontrada."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -330,7 +330,7 @@ class TenantCommercialConfigView(TenantOperationAuditMixin, APIView):
                 continue
             if limit < current:
                 quota_errors[field] = [
-                    f"No puedes establecer un límite de {limit} porque el tenant ya tiene {current} {quota_labels[field]}."
+                    f"No puedes establecer un límite de {limit} porque la institución ya tiene {current} {quota_labels[field]}."
                 ]
 
         if quota_errors:
@@ -386,7 +386,7 @@ class TenantCommercialAuditListView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsGlobalAdmin]
 
     @extend_schema(
-        summary="List tenant commercial audits (global admin)",
+        summary="List institution commercial audits (global admin)",
         parameters=[
             OpenApiParameter(
                 name="tenant_id",
@@ -456,7 +456,7 @@ class TenantCommercialAuditListView(APIView):
         tenant = Tenant.objects.filter(public_id=tenant_id).first()
         if not tenant:
             return Response(
-                {"detail": "Tenant no encontrado."},
+                {"detail": "Institución no encontrada."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -559,7 +559,7 @@ class TenantOperationAuditListView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
-        summary="List tenant operation audits (tenant admin)",
+        summary="List institution operation audits (institution admin)",
         parameters=[
             OpenApiParameter(
                 name="limit",
@@ -644,7 +644,7 @@ class TenantOperationAuditListView(APIView):
         tenant = resolve_active_tenant(request, request.user)
         if tenant is None:
             return Response(
-                {"detail": "No se pudo resolver el tenant activo."},
+                {"detail": "No se pudo resolver la institución activa."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -768,7 +768,7 @@ class TenantBrandingConfigView(TenantOperationAuditMixin, APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
-        summary="Get tenant branding config",
+        summary="Get institution branding config",
         parameters=[
             OpenApiParameter(
                 name="tenant_id",
@@ -783,13 +783,13 @@ class TenantBrandingConfigView(TenantOperationAuditMixin, APIView):
         tenant = Tenant.objects.filter(public_id=tenant_id).first()
         if not tenant:
             return Response(
-                {"detail": "Tenant no encontrado."},
+                {"detail": "Institución no encontrada."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
         if not _can_manage_tenant_branding(request.user, tenant):
             return Response(
-                {"detail": "No tienes permisos para ver el branding de este tenant."},
+                {"detail": "No tienes permisos para ver el branding de esta institución."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -802,7 +802,7 @@ class TenantBrandingConfigView(TenantOperationAuditMixin, APIView):
         )
 
     @extend_schema(
-        summary="Update tenant branding config",
+        summary="Update institution branding config",
         parameters=[
             OpenApiParameter(
                 name="tenant_id",
@@ -818,14 +818,14 @@ class TenantBrandingConfigView(TenantOperationAuditMixin, APIView):
         tenant = Tenant.objects.filter(public_id=tenant_id).first()
         if not tenant:
             return Response(
-                {"detail": "Tenant no encontrado."},
+                {"detail": "Institución no encontrada."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
         if not _can_manage_tenant_branding(request.user, tenant):
             return Response(
                 {
-                    "detail": "No tienes permisos para actualizar el branding de este tenant."
+                    "detail": "No tienes permisos para actualizar el branding de esta institución."
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )

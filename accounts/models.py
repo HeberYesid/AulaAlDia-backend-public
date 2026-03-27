@@ -53,11 +53,11 @@ class User(AbstractUser):
         null=True,
         blank=True,
         related_name="active_users",
-        help_text="Tenant activo seleccionado por el usuario",
+        help_text="Institución activa seleccionada por el usuario",
     )
     is_global_admin = models.BooleanField(
         default=False,
-        help_text="Administrador global con capacidad de soporte cross-tenant",
+        help_text="Administrador global con capacidad de soporte multiinstitución",
     )
     support_access_expires_at = models.DateTimeField(
         null=True,
@@ -80,7 +80,7 @@ class User(AbstractUser):
                 raise ValidationError(
                     {
                         "active_tenant": (
-                            "El tenant activo debe coincidir con la institución del usuario."
+                            "La institución activa debe coincidir con la institución del usuario."
                         )
                     }
                 )
@@ -89,7 +89,7 @@ class User(AbstractUser):
             if not (self.is_global_admin and self.has_active_support_access()):
                 raise ValidationError(
                     {
-                        "tenant": "El usuario debe pertenecer a una institución para tener tenant activo."
+                        "tenant": "El usuario debe pertenecer a una institución para tener una institución activa."
                     }
                 )
 
@@ -232,25 +232,25 @@ class Tenant(models.Model):
         null=True,
         blank=True,
         default=10,
-        help_text="Límite de materias por tenant (None o <=0 = sin límite)",
+        help_text="Límite de materias por institución (None o <=0 = sin límite)",
     )
     max_students = models.PositiveIntegerField(
         null=True,
         blank=True,
         default=200,
-        help_text="Límite de estudiantes activos por tenant (None o <=0 = sin límite)",
+        help_text="Límite de estudiantes activos por institución (None o <=0 = sin límite)",
     )
     max_teachers = models.PositiveIntegerField(
         null=True,
         blank=True,
         default=5,
-        help_text="Límite de docentes activos por tenant (None o <=0 = sin límite)",
+        help_text="Límite de docentes activos por institución (None o <=0 = sin límite)",
     )
     max_members = models.PositiveIntegerField(
         null=True,
         blank=True,
         default=250,
-        help_text="Límite total de miembros activos por tenant (None o <=0 = sin límite)",
+        help_text="Límite total de miembros activos por institución (None o <=0 = sin límite)",
     )
     owner = models.ForeignKey(
         User,
