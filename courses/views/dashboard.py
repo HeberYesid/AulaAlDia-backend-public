@@ -14,6 +14,9 @@ from courses.serializers import NotificationSerializer
 
 from .helpers import (
     _active_tenant_for_request,
+    _active_school_year_for_request,
+    _filter_queryset_by_school_year_datetime,
+    _filter_queryset_by_school_year_period,
     _tenant_scope_or_none,
 )
 
@@ -41,6 +44,16 @@ class NotificationViewSet(viewsets.ModelViewSet):
             "tenant",
             self.request,
             require_active_tenant=require_active_tenant,
+            require_active_school_year=True,
+        )
+        active_school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        qs = _filter_queryset_by_school_year_datetime(
+            qs,
+            active_school_year,
+            datetime_lookup="created_at",
         )
         return qs.order_by("-created_at")
 
@@ -102,6 +115,10 @@ class StudentDashboardView(views.APIView):
         - Estadísticas generales
         """
         user = request.user
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
 
         # Permitir a todos los usuarios ver el dashboard de estudiante
         # para propósitos de prueba de la plataforma
@@ -124,12 +141,22 @@ class StudentDashboardView(views.APIView):
             tenant_q,
             student=user,
         ).select_related("subject")
+        enrollments = _filter_queryset_by_school_year_datetime(
+            enrollments,
+            active_school_year,
+            datetime_lookup="created_at",
+        )
 
         # Resumen general
         all_results = StudentExerciseResult.objects.filter(
             tenant_q,
             enrollment__student=user,
         )
+        all_results = _filter_queryset_by_school_year_period(
+            all_results,
+            active_school_year,
+            period_year_lookup="exercise__academic_period__year",
+        ).filter(exercise__academic_period__isnull=False)
         total_results = all_results.count()
         graded_count = all_results.filter(score__isnull=False).count()
         submitted_count = all_results.filter(
@@ -147,10 +174,20 @@ class StudentDashboardView(views.APIView):
 
             # Obtener todos los ejercicios de la materia
             all_exercises = Exercise.objects.filter(subject=subject)
+            all_exercises = _filter_queryset_by_school_year_period(
+                all_exercises,
+                active_school_year,
+                period_year_lookup="academic_period__year",
+            ).filter(academic_period__isnull=False)
             total_exercises = all_exercises.count()
 
             # Obtener resultados del estudiante en esta materia
             results = StudentExerciseResult.objects.filter(enrollment=enrollment)
+            results = _filter_queryset_by_school_year_period(
+                results,
+                active_school_year,
+                period_year_lookup="exercise__academic_period__year",
+            ).filter(exercise__academic_period__isnull=False)
             completed_exercises = results.count()
 
             graded_subject_count = results.filter(score__isnull=False).count()
@@ -201,6 +238,11 @@ class StudentDashboardView(views.APIView):
         all_subject_exercises = Exercise.objects.filter(
             subject_id__in=all_enrolled_subjects
         ).select_related("subject")
+        all_subject_exercises = _filter_queryset_by_school_year_period(
+            all_subject_exercises,
+            active_school_year,
+            period_year_lookup="academic_period__year",
+        ).filter(academic_period__isnull=False)
         completed_exercise_ids = all_results.values_list("exercise_id", flat=True)
         pending_exercises_queryset = all_subject_exercises.exclude(
             id__in=completed_exercise_ids

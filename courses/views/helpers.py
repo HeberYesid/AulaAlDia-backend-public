@@ -6,12 +6,22 @@ from urllib.parse import parse_qs, urlparse
 from django.http import HttpResponseRedirect
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
-from rest_framework.exceptions import PermissionDenied
+from django.db.models import Q
+from rest_framework.exceptions import PermissionDenied, APIException
 
 from accounts.tenant_context import resolve_active_tenant
-from courses.models import AcademicPeriod
+from courses.models import AcademicPeriod, SchoolYear
 
 User = get_user_model()
+
+
+class NoActiveSchoolYear(APIException):
+    status_code = 409
+    default_code = "no_active_school_year"
+    default_detail = {
+        "detail": "No hay un año escolar activo para esta institución.",
+        "error_code": "NO_ACTIVE_SCHOOL_YEAR",
+    }
 
 
 def _file_belongs_to_tenant(file_name: str, tenant_public_id: str) -> bool:
@@ -70,13 +80,101 @@ def _active_tenant_for_request(request):
     return resolve_active_tenant(request, request.user)
 
 
+def _active_school_year_for_request(request, *, require_active_school_year=False):
+    active_tenant = _active_tenant_for_request(request)
+
+    if active_tenant is None:
+        if require_active_school_year and not _is_global_support_user(request.user):
+            raise PermissionDenied(
+                "Access denied. You do not have access to this institution."
+            )
+        return None
+
+    school_year = (
+        SchoolYear.objects.filter(tenant=active_tenant, is_active=True)
+        .order_by("-start_date")
+        .first()
+    )
+
+    if (
+        school_year is None
+        and require_active_school_year
+        and not _is_global_support_user(request.user)
+    ):
+        raise NoActiveSchoolYear()
+
+    return school_year
+
+
+def _filter_queryset_by_school_year_period(
+    queryset, school_year, *, period_year_lookup="academic_period__year"
+):
+    if school_year is None:
+        return queryset
+
+    start_year = school_year.start_date.year
+    end_year = school_year.end_date.year
+    return queryset.filter(
+        **{
+            f"{period_year_lookup}__gte": start_year,
+            f"{period_year_lookup}__lte": end_year,
+        }
+    )
+
+
+def _filter_queryset_by_school_year_date(queryset, school_year, *, date_lookup):
+    if school_year is None:
+        return queryset
+
+    return queryset.filter(
+        **{
+            f"{date_lookup}__gte": school_year.start_date,
+            f"{date_lookup}__lte": school_year.end_date,
+        }
+    )
+
+
+def _filter_queryset_by_school_year_datetime(queryset, school_year, *, datetime_lookup):
+    if school_year is None:
+        return queryset
+
+    return queryset.filter(
+        **{
+            f"{datetime_lookup}__date__gte": school_year.start_date,
+            f"{datetime_lookup}__date__lte": school_year.end_date,
+        }
+    )
+
+
+def _filter_queryset_by_school_year_overlap(
+    queryset,
+    school_year,
+    *,
+    start_datetime_lookup,
+    end_datetime_lookup,
+):
+    if school_year is None:
+        return queryset
+
+    return queryset.filter(
+        Q(**{f"{start_datetime_lookup}__date__lte": school_year.end_date})
+        & Q(**{f"{end_datetime_lookup}__date__gte": school_year.start_date})
+    )
+
+
 def _tenant_scope_or_none(
-    queryset, tenant_lookup, request, *, require_active_tenant=False
+    queryset,
+    tenant_lookup,
+    request,
+    *,
+    require_active_tenant=False,
+    require_active_school_year=False,
 ):
     active_tenant = _active_tenant_for_request(request)
-    from django.db.models import Q
 
     if active_tenant:
+        if require_active_school_year:
+            _active_school_year_for_request(request, require_active_school_year=True)
         return queryset.filter(
             Q(**{tenant_lookup: active_tenant})
             | Q(**{f"{tenant_lookup}__isnull": True})

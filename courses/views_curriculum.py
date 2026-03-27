@@ -1,6 +1,8 @@
 from rest_framework import viewsets, permissions, status
 from rest_framework.response import Response
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
+from django.db.models import Q
 from accounts.tenant_context import resolve_active_tenant
 from .models_curriculum import (
     GradeLevel,
@@ -20,33 +22,96 @@ from .serializers_curriculum import (
 )
 from .serializers import EnrollmentSerializer
 from .models import Enrollment, validate_grade_value_for_tenant
-from .views.helpers import _is_tutor
+from .views.helpers import _is_tutor, _active_school_year_for_request
 
 
 class CurriculumBaseViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
+
+    def _apply_active_school_year_scope(self, queryset, school_year):
+        return queryset
 
     def get_queryset(self):
         user = self.request.user
         tenant = resolve_active_tenant(self.request, user)
         if not tenant:
             return self.queryset.none()
-        return self.queryset.filter(tenant=tenant)
+        school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        qs = self.queryset.filter(tenant=tenant)
+        return self._apply_active_school_year_scope(qs, school_year)
 
 
 class GradeLevelViewSet(CurriculumBaseViewSet):
     queryset = GradeLevel.objects.all()
     serializer_class = GradeLevelSerializer
 
+    def _apply_active_school_year_scope(self, queryset, school_year):
+        return queryset.filter(
+            courses__academic_period__year__gte=school_year.start_date.year,
+            courses__academic_period__year__lte=school_year.end_date.year,
+        ).distinct()
+
 
 class CourseSectionViewSet(CurriculumBaseViewSet):
     queryset = CourseSection.objects.all()
     serializer_class = CourseSectionSerializer
 
+    def _apply_active_school_year_scope(self, queryset, school_year):
+        return queryset.filter(
+            courses__academic_period__year__gte=school_year.start_date.year,
+            courses__academic_period__year__lte=school_year.end_date.year,
+        ).distinct()
+
 
 class CourseViewSet(CurriculumBaseViewSet):
     queryset = Course.objects.all()
     serializer_class = CourseSerializer
+
+    def _apply_active_school_year_scope(self, queryset, school_year):
+        return queryset.filter(
+            academic_period__isnull=False,
+            academic_period__year__gte=school_year.start_date.year,
+            academic_period__year__lte=school_year.end_date.year,
+        )
+
+    def _validate_active_school_year_period(self, period):
+        school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        if period is None:
+            raise ValidationError(
+                {
+                    "academic_period": (
+                        "Debes asociar el curso a un periodo académico del año activo."
+                    )
+                }
+            )
+        if not (school_year.start_date.year <= period.year <= school_year.end_date.year):
+            raise ValidationError(
+                {
+                    "academic_period": (
+                        "El periodo académico del curso no pertenece al año escolar activo."
+                    )
+                }
+            )
+
+    def perform_create(self, serializer):
+        self._validate_active_school_year_period(
+            serializer.validated_data.get("academic_period")
+        )
+        serializer.save()
+
+    def perform_update(self, serializer):
+        period = serializer.validated_data.get(
+            "academic_period",
+            serializer.instance.academic_period,
+        )
+        self._validate_active_school_year_period(period)
+        serializer.save()
 
 
 class CurriculumViewSet(CurriculumBaseViewSet):
@@ -104,11 +169,32 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
     queryset = CourseSubject.objects.all()
     serializer_class = CourseSubjectSerializer
 
+    def _apply_active_school_year_scope(self, queryset, school_year):
+        return queryset.filter(
+            course__academic_period__isnull=False,
+            course__academic_period__year__gte=school_year.start_date.year,
+            course__academic_period__year__lte=school_year.end_date.year,
+        )
+
     @action(detail=True, methods=["get", "post", "patch"], url_path="enrollments")
     def enrollments(self, request, pk=None):
         course_subject = self.get_object()
+        school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
+        enrollments_base = course_subject.enrollments.filter(
+            Q(
+                created_at__date__gte=school_year.start_date,
+                created_at__date__lte=school_year.end_date,
+            )
+            | Q(
+                course_subject__course__academic_period__year__gte=school_year.start_date.year,
+                course_subject__course__academic_period__year__lte=school_year.end_date.year,
+            )
+        ).distinct()
         if request.method == "GET":
-            enrollments = course_subject.enrollments.select_related("student")
+            enrollments = enrollments_base.select_related("student")
             if _is_tutor(request.user):
                 enrollments = enrollments.filter(student__tutor=request.user)
             data = [
@@ -160,7 +246,7 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
                 )
 
             try:
-                enrollment = course_subject.enrollments.get(id=enrollment_id)
+                enrollment = enrollments_base.get(id=enrollment_id)
                 validate_grade_value_for_tenant(
                     manual_final_grade, course_subject.course.tenant
                 )

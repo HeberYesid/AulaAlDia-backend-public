@@ -16,6 +16,7 @@ from .views import (
     SchoolYearViewSet,
     AcademicPeriodViewSet,
     AcademicSettingsView,
+    ActiveSchoolYearStatusView,
     GradingScaleViewSet,
     MyBulletinsView,
     BulletinDetailView,
@@ -57,6 +58,11 @@ urlpatterns = [
     path("", include(router.urls)),
     path(
         "academic-settings/", AcademicSettingsView.as_view(), name="academic-settings"
+    ),
+    path(
+        "active-school-year-status/",
+        ActiveSchoolYearStatusView.as_view(),
+        name="active-school-year-status",
     ),
     path(
         "enrollments/<int:pk>/results/",

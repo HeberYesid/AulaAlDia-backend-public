@@ -36,6 +36,8 @@ from .helpers import (
     _get_tutor_student_ids,
     _is_global_support_user,
     _active_tenant_for_request,
+    _active_school_year_for_request,
+    _filter_queryset_by_school_year_period,
     _tenant_scope_or_none,
 )
 
@@ -387,6 +389,34 @@ class AcademicSettingsView(views.APIView):
         return Response(serializer.data)
 
 
+class ActiveSchoolYearStatusView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        tenant = _active_tenant_for_request(request)
+        if tenant is None:
+            return Response(
+                {
+                    "detail": "No hay una institución activa para consultar el año escolar."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        school_year = _active_school_year_for_request(request)
+        payload = {
+            "has_active_school_year": bool(school_year),
+            "school_year": None,
+        }
+        if school_year is not None:
+            payload["school_year"] = {
+                "id": school_year.id,
+                "label": school_year.label,
+                "start_date": school_year.start_date,
+                "end_date": school_year.end_date,
+            }
+        return Response(payload, status=status.HTTP_200_OK)
+
+
 class GradingScaleViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     serializer_class = GradingScaleSerializer
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
@@ -410,6 +440,10 @@ class MyBulletinsView(views.APIView):
         user = request.user
         role = getattr(user, "role", None)
         active_tenant = _active_tenant_for_request(request)
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
 
         if _is_global_support_user(user):
             tenant_filter = {}
@@ -428,6 +462,11 @@ class MyBulletinsView(views.APIView):
         else:
             qs = Bulletin.objects.none()
 
+        qs = _filter_queryset_by_school_year_period(
+            qs,
+            active_school_year,
+            period_year_lookup="academic_period__year",
+        )
         qs = qs.distinct()
 
         qs = qs.select_related("student", "academic_period").prefetch_related(
@@ -450,6 +489,10 @@ class BulletinDetailView(views.APIView):
 
     def get(self, request, pk):
         active_tenant = _active_tenant_for_request(request)
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
         bulletin_queryset = Bulletin.objects.select_related(
             "student", "academic_period"
         ).prefetch_related("entries__enrollment__subject", "entries__enrollment__student")
@@ -459,6 +502,12 @@ class BulletinDetailView(views.APIView):
             bulletin_queryset = bulletin_queryset.filter(tenant=active_tenant)
         else:
             bulletin_queryset = bulletin_queryset.none()
+
+        bulletin_queryset = _filter_queryset_by_school_year_period(
+            bulletin_queryset,
+            active_school_year,
+            period_year_lookup="academic_period__year",
+        )
 
         bulletin = get_object_or_404(bulletin_queryset, pk=pk)
 

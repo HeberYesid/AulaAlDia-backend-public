@@ -298,3 +298,57 @@ class TestSchoolYearAPI:
 
         assert response.status_code == 400
         assert "enrollment_close_date" in response.data
+
+    def test_active_school_year_status_returns_active_payload(
+        self,
+        authenticated_client,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Estado", slug="colegio-estado")
+        assign_user_to_tenant(student_user, tenant)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        school_year = SchoolYear.objects.create(
+            tenant=tenant,
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+            enrollment_open_date="2026-01-10",
+            enrollment_close_date="2026-02-10",
+            evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
+            is_active=True,
+            created_by=student_user,
+        )
+
+        response = authenticated_client.get(reverse("active-school-year-status"))
+
+        assert response.status_code == 200
+        assert response.data["has_active_school_year"] is True
+        assert response.data["school_year"]["id"] == school_year.id
+
+    def test_active_school_year_status_returns_false_without_active_year(
+        self,
+        authenticated_client,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Estado 2", slug="colegio-estado-2")
+        assign_user_to_tenant(student_user, tenant)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        SchoolYear.objects.create(
+            tenant=tenant,
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+            enrollment_open_date="2026-01-10",
+            enrollment_close_date="2026-02-10",
+            evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
+            is_active=False,
+            created_by=student_user,
+        )
+
+        response = authenticated_client.get(reverse("active-school-year-status"))
+
+        assert response.status_code == 200
+        assert response.data["has_active_school_year"] is False
+        assert response.data["school_year"] is None

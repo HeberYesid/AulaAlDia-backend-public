@@ -1,7 +1,26 @@
 import pytest
 from django.urls import reverse
 from accounts.models import Tenant
-from courses.models import Subject, Enrollment, Exercise, StudentExerciseResult
+from courses.models import (
+    Subject,
+    Enrollment,
+    Exercise,
+    StudentExerciseResult,
+    SchoolYear,
+)
+
+
+def _create_active_school_year(tenant, created_by):
+    return SchoolYear.objects.create(
+        tenant=tenant,
+        start_date="2026-01-01",
+        end_date="2026-12-31",
+        enrollment_open_date="2026-01-10",
+        enrollment_close_date="2026-03-10",
+        evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
+        is_active=True,
+        created_by=created_by,
+    )
 
 
 @pytest.mark.django_db
@@ -19,6 +38,7 @@ class TestSubjectAPI:
         tenant = Tenant.objects.create(name="Colegio Subjects", slug="colegio-subjects")
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
         authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         s1 = Subject.objects.create(
@@ -83,6 +103,7 @@ class TestSubjectAPI:
         tenant = Tenant.objects.create(name="Colegio Admin", slug="colegio-admin")
         assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
+        _create_active_school_year(tenant, admin_user)
         admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         url = reverse("subject-list")
@@ -108,6 +129,7 @@ class TestSubjectAPI:
         tenant = Tenant.objects.create(name="Colegio API", slug="colegio-api")
         assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
+        _create_active_school_year(tenant, admin_user)
         admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
         Subject.objects.create(name="Historia", tenant=tenant, teacher=teacher_user)
 
@@ -128,6 +150,7 @@ class TestSubjectAPI:
         teacher_user.tenant = tenant
         teacher_user.active_tenant = tenant
         teacher_user.save(update_fields=["tenant", "active_tenant"])
+        _create_active_school_year(tenant, teacher_user)
         authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         subject = Subject.objects.create(
@@ -160,6 +183,7 @@ class TestEnrollmentAPI:
         tenant = Tenant.objects.create(name="Colegio Enroll", slug="colegio-enroll")
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
 
         subject = Subject.objects.create(
             tenant=tenant,
@@ -193,6 +217,7 @@ class TestEnrollmentAPI:
         )
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
 
         subject1 = Subject.objects.create(
             tenant=tenant,
@@ -233,6 +258,7 @@ class TestEnrollmentAPI:
         )
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
 
         subject = Subject.objects.create(
             tenant=tenant,
@@ -258,8 +284,8 @@ class TestEnrollmentAPI:
     ):
         response = authenticated_client.get(reverse("my-enrollments"))
 
-        assert response.status_code == 200
-        assert response.data["enrollments"] == []
+        assert response.status_code == 403
+        assert "Access denied" in str(response.data.get("detail", ""))
 
 
 @pytest.mark.django_db

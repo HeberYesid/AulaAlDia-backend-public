@@ -6,6 +6,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.contrib.auth import get_user_model
 from django.utils.decorators import method_decorator
+from django.db.models import Q
 
 from rest_framework import viewsets, permissions, status, decorators, parsers, views
 from rest_framework.response import Response
@@ -38,6 +39,7 @@ from .helpers import (
     _is_tutor,
     _is_global_support_user,
     _active_tenant_for_request,
+    _active_school_year_for_request,
     _tenant_scope_or_none,
 )
 
@@ -47,6 +49,26 @@ User = get_user_model()
 class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     serializer_class = SubjectSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    @staticmethod
+    def _active_year_enrollment_queryset(enrollments_qs, school_year):
+        return enrollments_qs.filter(
+            Q(
+                created_at__date__gte=school_year.start_date,
+                created_at__date__lte=school_year.end_date,
+            )
+            | Q(
+                course_subject__course__academic_period__year__gte=school_year.start_date.year,
+                course_subject__course__academic_period__year__lte=school_year.end_date.year,
+            )
+        ).distinct()
+
+    def perform_create(self, serializer):
+        _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        serializer.save()
 
     def get_queryset(self):
         user = self.request.user
@@ -61,9 +83,32 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             "tenant",
             self.request,
             require_active_tenant=require_active_tenant,
+            require_active_school_year=True,
+        )
+        active_school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
         )
 
-        from django.db.models import Q
+        if active_school_year is not None and not _is_global_support_user(user):
+            qs = qs.filter(
+                Q(
+                    created_at__date__gte=active_school_year.start_date,
+                    created_at__date__lte=active_school_year.end_date,
+                )
+                | Q(
+                    exercises__academic_period__year__gte=active_school_year.start_date.year,
+                    exercises__academic_period__year__lte=active_school_year.end_date.year,
+                )
+                | Q(
+                    enrollments__created_at__date__gte=active_school_year.start_date,
+                    enrollments__created_at__date__lte=active_school_year.end_date,
+                )
+                | Q(
+                    enrollments__course_subject__course__academic_period__year__gte=active_school_year.start_date.year,
+                    enrollments__course_subject__course__academic_period__year__lte=active_school_year.end_date.year,
+                )
+            ).distinct()
 
         if role == "ADMIN" or _is_global_support_user(user):
             return qs
@@ -105,8 +150,15 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     )
     def enrollments(self, request, pk=None):
         subject = self.get_object()
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
         if request.method == "GET":
-            enrollments = subject.enrollments.select_related("student")
+            enrollments = self._active_year_enrollment_queryset(
+                subject.enrollments.select_related("student"),
+                active_school_year,
+            )
             if _is_tutor(request.user):
                 enrollments = enrollments.filter(student__tutor=request.user)
             data = [
@@ -188,7 +240,11 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
-            enrollment = get_object_or_404(subject.enrollments, id=enrollment_id)
+            enrollments_qs = self._active_year_enrollment_queryset(
+                subject.enrollments,
+                active_school_year,
+            )
+            enrollment = get_object_or_404(enrollments_qs, id=enrollment_id)
             if (
                 getattr(request.user, "role", None) == "TEACHER"
                 and subject.teacher_id != request.user.id
@@ -225,6 +281,10 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     @method_decorator(ratelimit_upload)
     def upload_enrollments_csv(self, request, pk=None):
         subject = self.get_object()
+        _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
         file_serializer = CSVUploadSerializer(data=request.data)
         file_serializer.is_valid(raise_exception=True)
 
@@ -260,9 +320,19 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     @decorators.action(detail=True, methods=["get"], url_path="dashboard")
     def dashboard(self, request, pk=None):
         subject = self.get_object()
-        exercises_count = subject.exercises.count()
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
+        exercises_count = subject.exercises.filter(
+            academic_period__year__gte=active_school_year.start_date.year,
+            academic_period__year__lte=active_school_year.end_date.year,
+        ).count()
         settings = get_academic_settings_for_tenant(subject.tenant)
-        enrollments = subject.enrollments.select_related("student").all()
+        enrollments = self._active_year_enrollment_queryset(
+            subject.enrollments.select_related("student").all(),
+            active_school_year,
+        )
         if _is_tutor(request.user):
             enrollments = enrollments.filter(student__tutor=request.user)
 
@@ -352,6 +422,10 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     @decorators.action(detail=True, methods=["get"], url_path="export-csv")
     def export_csv(self, request, pk=None):
         subject = self.get_object()
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
         # Prepare CSV with score-based columns
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = (
@@ -369,7 +443,10 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 "final_grade",
             ]
         )
-        enrollments = subject.enrollments.select_related("student").all()
+        enrollments = self._active_year_enrollment_queryset(
+            subject.enrollments.select_related("student").all(),
+            active_school_year,
+        )
         if _is_tutor(request.user):
             enrollments = enrollments.filter(student__tutor=request.user)
         for e in enrollments:
@@ -411,6 +488,10 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     @method_decorator(ratelimit_upload)
     def upload_results_csv(self, request, pk=None):
         subject = self.get_object()
+        _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
         file_serializer = CSVUploadSerializer(data=request.data)
         file_serializer.is_valid(raise_exception=True)
         try:
@@ -432,6 +513,10 @@ class MyEnrollmentsView(views.APIView):
         if getattr(user, "role", None) not in ["STUDENT", "TUTOR"]:
             return Response({"detail": "No autorizado."}, status=403)
         active_tenant = _active_tenant_for_request(request)
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
         if active_tenant is None:
             return Response({"enrollments": []})
 
@@ -447,6 +532,17 @@ class MyEnrollmentsView(views.APIView):
                 student=user,
                 **tenant_filter,
             ).select_related("subject", "student")
+
+        enrollments = enrollments.filter(
+            Q(
+                created_at__date__gte=active_school_year.start_date,
+                created_at__date__lte=active_school_year.end_date,
+            )
+            | Q(
+                course_subject__course__academic_period__year__gte=active_school_year.start_date.year,
+                course_subject__course__academic_period__year__lte=active_school_year.end_date.year,
+            )
+        ).distinct()
         items = []
         for e in enrollments:
             items.append(

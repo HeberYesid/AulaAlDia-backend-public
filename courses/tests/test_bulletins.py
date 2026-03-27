@@ -12,7 +12,21 @@ from courses.models import (
     Exercise,
     StudentExerciseResult,
     Observation,
+    SchoolYear,
 )
+
+
+def _create_active_school_year(tenant, created_by):
+    return SchoolYear.objects.create(
+        tenant=tenant,
+        start_date="2026-01-01",
+        end_date="2026-12-31",
+        enrollment_open_date="2026-01-10",
+        enrollment_close_date="2026-03-10",
+        evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
+        is_active=True,
+        created_by=created_by,
+    )
 
 
 @pytest.mark.django_db
@@ -344,6 +358,7 @@ class TestMyBulletinsAPI:
         assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, admin_user)
         authenticated_client.force_authenticate(user=student_user)
         authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
         self.tenant = tenant
@@ -448,6 +463,7 @@ class TestBulletinDetailAPI:
         assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, admin_user)
         self.tenant = tenant
 
     def test_student_can_view_own_bulletin(

@@ -4,8 +4,6 @@ import io
 from typing import Dict, Any, Union
 from django.contrib.auth import get_user_model
 from rest_framework.exceptions import ValidationError
-import csv
-import io
 from .models import (
     Enrollment,
     Exercise,
@@ -13,9 +11,43 @@ from .models import (
     get_grade_bounds_for_tenant,
     Subject,
     CourseSubject,
+    SchoolYear,
+    AcademicPeriod,
 )
 
 User = get_user_model()
+
+
+def _get_active_school_year_for_subject_or_course_subject(
+    subject_or_course_subject: Union[Subject, CourseSubject],
+):
+    tenant = (
+        subject_or_course_subject.course.tenant
+        if isinstance(subject_or_course_subject, CourseSubject)
+        else subject_or_course_subject.tenant
+    )
+
+    if tenant is None:
+        raise ValidationError(
+            {
+                "detail": "No se pudo resolver una institución activa para esta operación.",
+            }
+        )
+
+    school_year = (
+        SchoolYear.objects.filter(tenant=tenant, is_active=True)
+        .order_by("-start_date")
+        .first()
+    )
+    if school_year is None:
+        raise ValidationError(
+            {
+                "detail": "No hay un año escolar activo para esta institución.",
+                "error_code": "NO_ACTIVE_SCHOOL_YEAR",
+            }
+        )
+
+    return tenant, school_year
 
 
 def process_enrollments_csv(
@@ -25,6 +57,10 @@ def process_enrollments_csv(
     Process CSV file to enroll students in a subject or course_subject.
     CSV format: email, [first_name], [last_name]
     """
+    _get_active_school_year_for_subject_or_course_subject(
+        subject_or_course_subject
+    )
+
     decoded = file_obj.read().decode("utf-8", errors="ignore")
     reader = csv.DictReader(io.StringIO(decoded))
 
@@ -118,6 +154,27 @@ def process_results_csv(
     Process CSV file to upload student results.
     CSV format: student_email, exercise_name, score
     """
+    tenant, school_year = _get_active_school_year_for_subject_or_course_subject(
+        subject_or_course_subject
+    )
+
+    active_period = (
+        AcademicPeriod.objects.filter(
+            tenant=tenant,
+            year__gte=school_year.start_date.year,
+            year__lte=school_year.end_date.year,
+            is_closed=False,
+        )
+        .order_by("year", "sequence")
+        .first()
+    )
+    if active_period is None:
+        raise ValidationError(
+            {
+                "detail": "No hay periodos académicos abiertos dentro del año escolar activo.",
+            }
+        )
+
     decoded = file_obj.read().decode("utf-8", errors="ignore")
     reader = csv.DictReader(io.StringIO(decoded))
 
@@ -138,12 +195,6 @@ def process_results_csv(
     }
 
     is_course_subject = isinstance(subject_or_course_subject, CourseSubject)
-    tenant = (
-        subject_or_course_subject.course.tenant
-        if is_course_subject
-        else subject_or_course_subject.tenant
-    )
-
     for i, row in enumerate(reader, start=2):
         email = (row.get("student_email") or "").strip().lower()
         ex_name = (row.get("exercise_name") or "").strip()
@@ -182,6 +233,7 @@ def process_results_csv(
                 "tenant": tenant,
                 "name": ex_name,
                 "order": subject_or_course_subject.exercises.count(),
+                "academic_period": active_period,
             }
             if is_course_subject:
                 exercise_kwargs["course_subject"] = subject_or_course_subject

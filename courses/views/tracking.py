@@ -5,7 +5,7 @@ from rest_framework.response import Response
 
 from django.contrib.auth import get_user_model
 from django.db.models import Count, Q
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from accounts.audit import TenantOperationAuditMixin
 
 from courses.models import (
@@ -24,6 +24,9 @@ from .helpers import (
     _get_tutor_student_ids,
     _is_global_support_user,
     _active_tenant_for_request,
+    _active_school_year_for_request,
+    _filter_queryset_by_school_year_datetime,
+    _filter_queryset_by_school_year_date,
     _tenant_scope_or_none,
 )
 
@@ -48,6 +51,16 @@ class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             "tenant",
             self.request,
             require_active_tenant=require_active_tenant,
+            require_active_school_year=True,
+        )
+        active_school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        qs = _filter_queryset_by_school_year_datetime(
+            qs,
+            active_school_year,
+            datetime_lookup="created_at",
         )
 
         if role == "ADMIN" or role == "TEACHER" or _is_global_support_user(user):
@@ -90,6 +103,8 @@ class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         search = request.query_params.get("search", "").strip()
         if len(search) < 2:
             return Response([])
+
+        _active_school_year_for_request(request, require_active_school_year=True)
 
         active_tenant = _active_tenant_for_request(request)
         if active_tenant is None and not _is_global_support_user(request.user):
@@ -134,6 +149,13 @@ class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             )
         instance.delete()
 
+    def perform_create(self, serializer):
+        _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        serializer.save()
+
     def perform_update(self, serializer):
         """Only the author teacher or an admin can update."""
         user = self.request.user
@@ -170,6 +192,16 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             "enrollment__tenant",
             self.request,
             require_active_tenant=require_active_tenant,
+            require_active_school_year=True,
+        )
+        active_school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        qs = _filter_queryset_by_school_year_date(
+            qs,
+            active_school_year,
+            date_lookup="date",
         )
 
         if role == "ADMIN" or _is_global_support_user(user):
@@ -238,6 +270,42 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
             raise PermissionDenied(
                 "Solo quien registr\u00f3 la falta o un administrador puede editarla."
+            )
+
+        active_school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        absence_date = serializer.validated_data.get("date", serializer.instance.date)
+        if not (
+            active_school_year.start_date <= absence_date <= active_school_year.end_date
+        ):
+            raise ValidationError(
+                {
+                    "date": (
+                        "La fecha de la falta debe estar dentro del año escolar activo."
+                    )
+                }
+            )
+        serializer.save()
+
+    def perform_create(self, serializer):
+        active_school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        absence_date = serializer.validated_data.get("date")
+        if absence_date is None:
+            raise ValidationError({"date": "La fecha es obligatoria."})
+        if not (
+            active_school_year.start_date <= absence_date <= active_school_year.end_date
+        ):
+            raise ValidationError(
+                {
+                    "date": (
+                        "La fecha de la falta debe estar dentro del año escolar activo."
+                    )
+                }
             )
         serializer.save()
 

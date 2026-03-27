@@ -6,6 +6,7 @@ from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.contrib.auth import get_user_model
 from django.utils.decorators import method_decorator
+from django.db.models import Q
 
 from rest_framework import viewsets, permissions, status, decorators, parsers
 from rest_framework.response import Response
@@ -41,6 +42,9 @@ from .helpers import (
     _get_tutor_student_ids,
     _is_global_support_user,
     _active_tenant_for_request,
+    _active_school_year_for_request,
+    _filter_queryset_by_school_year_period,
+    _filter_queryset_by_school_year_datetime,
     _tenant_scope_or_none,
     _ensure_grade_period_is_editable,
     _file_belongs_to_tenant,
@@ -54,6 +58,43 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     serializer_class = ExerciseSerializer
     permission_classes = [permissions.IsAuthenticated]
 
+    def _validate_period_for_write(self, period):
+        active_school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        if period is None:
+            raise serializers.ValidationError(
+                {
+                    "academic_period": "Debes asociar el ejercicio a un periodo académico del año escolar activo.",
+                }
+            )
+
+        if not (
+            active_school_year.start_date.year
+            <= period.year
+            <= active_school_year.end_date.year
+        ):
+            raise serializers.ValidationError(
+                {
+                    "academic_period": (
+                        "El periodo académico seleccionado no pertenece al año escolar activo."
+                    ),
+                }
+            )
+
+    def perform_create(self, serializer):
+        self._validate_period_for_write(serializer.validated_data.get("academic_period"))
+        serializer.save()
+
+    def perform_update(self, serializer):
+        period = serializer.validated_data.get(
+            "academic_period",
+            serializer.instance.academic_period,
+        )
+        self._validate_period_for_write(period)
+        serializer.save()
+
     def get_queryset(self):
         user = self.request.user
         role = getattr(user, "role", None)
@@ -66,9 +107,17 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             "tenant",
             self.request,
             require_active_tenant=require_active_tenant,
+            require_active_school_year=True,
         )
-
-        from django.db.models import Q
+        active_school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        qs = _filter_queryset_by_school_year_period(
+            qs,
+            active_school_year,
+            period_year_lookup="academic_period__year",
+        ).filter(academic_period__isnull=False)
 
         if role == "ADMIN" or _is_global_support_user(user):
             filtered_qs = qs
@@ -263,8 +312,22 @@ class EnrollmentResultsView(viewsets.ViewSet):
     )
     @decorators.action(detail=True, methods=["get"], url_path="results")
     def list_results(self, request, pk=None):
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
         enrollment_qs = Enrollment.objects.select_related("subject", "student")
-        enrollment_qs = _tenant_scope_or_none(enrollment_qs, "tenant", request)
+        enrollment_qs = _tenant_scope_or_none(
+            enrollment_qs,
+            "tenant",
+            request,
+            require_active_school_year=True,
+        )
+        enrollment_qs = _filter_queryset_by_school_year_datetime(
+            enrollment_qs,
+            active_school_year,
+            datetime_lookup="created_at",
+        )
         enrollment = get_object_or_404(enrollment_qs, pk=pk)
         user = request.user
         # permissions: student owner, subject teacher, or admin
@@ -283,6 +346,23 @@ class EnrollmentResultsView(viewsets.ViewSet):
         results = StudentExerciseResult.objects.filter(
             enrollment=enrollment
         ).select_related("exercise")
+        results = _filter_queryset_by_school_year_period(
+            results,
+            active_school_year,
+            period_year_lookup="exercise__academic_period__year",
+        ).filter(exercise__academic_period__isnull=False)
+        graded_qs = results.filter(score__isnull=False)
+        graded_count = graded_qs.count()
+        total_results = results.count()
+        average_score = (
+            round(
+                sum(float(result.score) for result in graded_qs if result.score is not None)
+                / graded_count,
+                2,
+            )
+            if graded_count
+            else 0.0
+        )
         data = [
             {
                 "exercise_id": r.exercise_id,
@@ -298,7 +378,23 @@ class EnrollmentResultsView(viewsets.ViewSet):
                 "enrollment_id": enrollment.id,
                 "student_email": enrollment.student.email,
                 "results": data,
-                "stats": enrollment.stats(),
+                "stats": {
+                    "total_exercises": total_results,
+                    "graded_count": graded_count,
+                    "submitted_count": results.filter(
+                        status=StudentExerciseResult.Status.SUBMITTED
+                    ).count(),
+                    "average_score": average_score,
+                    "grade": (
+                        float(enrollment.manual_final_grade)
+                        if enrollment.manual_final_grade is not None
+                        else 0.0
+                    ),
+                    "has_manual_grade": enrollment.manual_final_grade is not None,
+                    "total_absences": 0,
+                    "justified_absences": 0,
+                    "unjustified_absences": 0,
+                },
             }
         )
 
@@ -329,7 +425,17 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             "tenant",
             self.request,
             require_active_tenant=require_active_tenant,
+            require_active_school_year=True,
         )
+        active_school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        qs = _filter_queryset_by_school_year_period(
+            qs,
+            active_school_year,
+            period_year_lookup="exercise__academic_period__year",
+        ).filter(exercise__academic_period__isnull=False)
 
         # Filter by subject if provided
         subject_id = self.request.query_params.get("subject")
@@ -337,8 +443,6 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             qs = qs.filter(enrollment__subject_id=subject_id)
 
         # Permission filtering
-        from django.db.models import Q
-
         if role == "ADMIN" or _is_global_support_user(user):
             return qs
         if role == "TEACHER":
@@ -391,6 +495,10 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             )
 
         active_tenant = _active_tenant_for_request(request)
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
         try:
             validate_grade_value_for_tenant(parsed_score, active_tenant)
         except Exception as exc:
@@ -401,10 +509,33 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
 
         try:
             enrollment_qs = Enrollment.objects.select_related("subject")
-            enrollment_qs = _tenant_scope_or_none(enrollment_qs, "tenant", request)
-            exercise_qs = _tenant_scope_or_none(
-                Exercise.objects.all(), "tenant", request
+            enrollment_qs = _tenant_scope_or_none(
+                enrollment_qs,
+                "tenant",
+                request,
+                require_active_school_year=True,
             )
+            enrollment_qs = enrollment_qs.filter(
+                Q(
+                    created_at__date__gte=active_school_year.start_date,
+                    created_at__date__lte=active_school_year.end_date,
+                )
+                | Q(
+                    course_subject__course__academic_period__year__gte=active_school_year.start_date.year,
+                    course_subject__course__academic_period__year__lte=active_school_year.end_date.year,
+                )
+            ).distinct()
+            exercise_qs = _tenant_scope_or_none(
+                Exercise.objects.all(),
+                "tenant",
+                request,
+                require_active_school_year=True,
+            )
+            exercise_qs = _filter_queryset_by_school_year_period(
+                exercise_qs,
+                active_school_year,
+                period_year_lookup="academic_period__year",
+            ).filter(academic_period__isnull=False)
 
             enrollment = enrollment_qs.get(id=enrollment_id)
             exercise = exercise_qs.get(id=exercise_id)

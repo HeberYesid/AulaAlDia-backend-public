@@ -4,9 +4,22 @@ from datetime import date, timedelta
 from django.contrib.auth import get_user_model
 from accounts.models import Tenant
 
-from courses.models import Subject, Enrollment, Absence, Notification
+from courses.models import Subject, Enrollment, Absence, Notification, SchoolYear
 
 User = get_user_model()
+
+
+def _create_active_school_year(tenant, created_by):
+    return SchoolYear.objects.create(
+        tenant=tenant,
+        start_date="2026-01-01",
+        end_date="2026-12-31",
+        enrollment_open_date="2026-01-10",
+        enrollment_close_date="2026-03-10",
+        evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
+        is_active=True,
+        created_by=created_by,
+    )
 
 
 @pytest.fixture
@@ -225,8 +238,24 @@ class TestAbsenceAPI:
     URL = "/api/v1/courses/absences/"
 
     def test_teacher_can_create_absence(
-        self, teacher_client, student_user, subject, enrollment
+        self,
+        teacher_client,
+        student_user,
+        subject,
+        enrollment,
+        teacher_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(name="Ausencias Crear", slug="ausencias-crear")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
+        enrollment.tenant = tenant
+        enrollment.save(update_fields=["tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         payload = {
             "student_id": student_user.id,
             "subject_id": subject.id,
@@ -238,8 +267,27 @@ class TestAbsenceAPI:
         assert Absence.objects.filter(enrollment=enrollment).count() == 1
 
     def test_teacher_can_create_absence_with_email_for_compatibility(
-        self, teacher_client, student_user, subject, enrollment
+        self,
+        teacher_client,
+        student_user,
+        subject,
+        enrollment,
+        teacher_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(
+            name="Ausencias Crear Email",
+            slug="ausencias-crear-email",
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
+        enrollment.tenant = tenant
+        enrollment.save(update_fields=["tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         payload = {
             "student_email": student_user.email,
             "subject_id": subject.id,
@@ -251,8 +299,27 @@ class TestAbsenceAPI:
         assert Absence.objects.filter(enrollment=enrollment).count() == 1
 
     def test_teacher_can_create_justified_absence(
-        self, teacher_client, student_user, subject, enrollment
+        self,
+        teacher_client,
+        student_user,
+        subject,
+        enrollment,
+        teacher_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(
+            name="Ausencias Justificada",
+            slug="ausencias-justificada",
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
+        enrollment.tenant = tenant
+        enrollment.save(update_fields=["tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         payload = {
             "student_id": student_user.id,
             "subject_id": subject.id,
@@ -267,8 +334,27 @@ class TestAbsenceAPI:
         assert absence.reason == "Cita médica"
 
     def test_student_cannot_create_absence(
-        self, authenticated_client, student_user, subject, enrollment
+        self,
+        authenticated_client,
+        student_user,
+        subject,
+        enrollment,
+        teacher_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(
+            name="Ausencias Student Create",
+            slug="ausencias-student-create",
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
+        enrollment.tenant = tenant
+        enrollment.save(update_fields=["tenant"])
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         payload = {
             "student_id": student_user.id,
             "subject_id": subject.id,
@@ -288,6 +374,7 @@ class TestAbsenceAPI:
         tenant = Tenant.objects.create(name="Ausencias Student", slug="ausencias-student")
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(enrollment.student, tenant)
+        _create_active_school_year(tenant, teacher_user)
         enrollment.tenant = tenant
         enrollment.save(update_fields=["tenant"])
         authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
@@ -306,6 +393,7 @@ class TestAbsenceAPI:
         teacher_user.tenant = tenant
         teacher_user.active_tenant = tenant
         teacher_user.save(update_fields=["tenant", "active_tenant"])
+        _create_active_school_year(tenant, teacher_user)
         teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         Absence.objects.create(
@@ -327,6 +415,7 @@ class TestAbsenceAPI:
         enrollment_with_tutor.student.tenant = tenant
         enrollment_with_tutor.student.active_tenant = tenant
         enrollment_with_tutor.student.save(update_fields=["tenant", "active_tenant"])
+        _create_active_school_year(tenant, teacher_user)
         tutor_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         Absence.objects.create(
@@ -339,8 +428,27 @@ class TestAbsenceAPI:
         assert len(res.data) == 1
 
     def test_duplicate_date_rejected(
-        self, teacher_client, student_user, subject, enrollment
+        self,
+        teacher_client,
+        student_user,
+        subject,
+        enrollment,
+        teacher_user,
+        assign_user_to_tenant,
     ):
+        tenant = Tenant.objects.create(
+            name="Ausencias Duplicado",
+            slug="ausencias-duplicado",
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
+        enrollment.tenant = tenant
+        enrollment.save(update_fields=["tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         today = str(date.today())
         payload = {
             "student_id": student_user.id,
@@ -363,6 +471,7 @@ class TestAbsenceAPI:
         tenant = Tenant.objects.create(name="Ausencias Delete", slug="ausencias-delete")
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(enrollment.student, tenant)
+        _create_active_school_year(tenant, teacher_user)
         enrollment.tenant = tenant
         enrollment.save(update_fields=["tenant"])
         teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
@@ -381,6 +490,7 @@ class TestAbsenceAPI:
         teacher_user.tenant = tenant
         teacher_user.active_tenant = tenant
         teacher_user.save(update_fields=["tenant", "active_tenant"])
+        _create_active_school_year(tenant, teacher_user)
         teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         Absence.objects.create(
@@ -397,6 +507,7 @@ class TestAbsenceAPI:
         teacher_user.tenant = tenant
         teacher_user.active_tenant = tenant
         teacher_user.save(update_fields=["tenant", "active_tenant"])
+        _create_active_school_year(tenant, teacher_user)
         teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         Absence.objects.create(
@@ -421,6 +532,7 @@ class TestAbsenceAPI:
         teacher_user.tenant = tenant
         teacher_user.active_tenant = tenant
         teacher_user.save(update_fields=["tenant", "active_tenant"])
+        _create_active_school_year(tenant, teacher_user)
         teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         Absence.objects.create(
@@ -447,6 +559,7 @@ class TestAbsenceAPI:
         teacher_user.tenant = tenant
         teacher_user.active_tenant = tenant
         teacher_user.save(update_fields=["tenant", "active_tenant"])
+        _create_active_school_year(tenant, teacher_user)
         teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         res = teacher_client.get(f"{self.URL}summary/")
@@ -464,12 +577,27 @@ class TestAbsenceAPI:
         assert res.status_code == 403
         assert "Access denied" in str(res.data.get("detail", ""))
 
-    def test_not_enrolled_student_rejected(self, teacher_client, create_user, subject):
+    def test_not_enrolled_student_rejected(
+        self,
+        teacher_client,
+        create_user,
+        subject,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Ausencias NoEnroll", slug="ausencias-noenroll")
+        assign_user_to_tenant(teacher_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         other = create_user(
             email="other@example.com",
             username="other@example.com",
             role=User.Roles.STUDENT,
         )
+        assign_user_to_tenant(other, tenant)
         payload = {
             "student_id": other.id,
             "subject_id": subject.id,
