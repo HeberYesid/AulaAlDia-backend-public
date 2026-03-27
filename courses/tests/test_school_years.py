@@ -184,6 +184,36 @@ class TestSchoolYearAPI:
         year_2027.refresh_from_db()
         assert year_2027.is_active is False
 
+    def test_deactivation_impact_shows_warning_when_no_active_year_remains(
+        self, admin_client, admin_user, assign_user_to_tenant
+    ):
+        tenant = self._assign_admin_to_tenant(
+            admin_client, admin_user, assign_user_to_tenant
+        )
+        active_year = SchoolYear.objects.create(
+            tenant=tenant,
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+            enrollment_open_date="2026-01-10",
+            enrollment_close_date="2026-02-10",
+            evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
+            is_active=True,
+            created_by=admin_user,
+        )
+
+        response = admin_client.get(
+            reverse("school-year-deactivation-impact", kwargs={"pk": active_year.pk})
+        )
+
+        assert response.status_code == 200
+        assert response.data["school_year"]["id"] == active_year.id
+        impact = response.data["impact"]
+        assert impact["active_school_years_before"] == 1
+        assert impact["active_school_years_after"] == 0
+        assert impact["will_have_active_school_year_after"] is False
+        assert "warnings" in response.data
+        assert any("sin año escolar activo" in warning for warning in response.data["warnings"])
+
     def test_tenant_isolation_for_school_year_list(
         self, admin_client, admin_user, assign_user_to_tenant
     ):

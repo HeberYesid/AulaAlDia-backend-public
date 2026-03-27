@@ -12,6 +12,7 @@ from accounts.audit import TenantOperationAuditMixin
 from courses.models import (
     SchoolYear,
     AcademicPeriod,
+    Exercise,
     StudentExerciseResult,
     Enrollment,
     Bulletin,
@@ -212,6 +213,84 @@ class SchoolYearViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             pk=school_year.pk
         ).update(is_active=False, updated_at=timezone.now())
 
+    def _build_deactivation_impact(self, school_year):
+        year_start = school_year.start_date.year
+        year_end = school_year.end_date.year
+
+        active_before = SchoolYear.objects.filter(
+            tenant=school_year.tenant,
+            is_active=True,
+        ).count()
+        active_after = active_before - 1 if school_year.is_active else active_before
+
+        periods_qs = AcademicPeriod.objects.filter(
+            tenant=school_year.tenant,
+            year__gte=year_start,
+            year__lte=year_end,
+        )
+        periods_count = periods_qs.count()
+        open_periods_count = periods_qs.filter(is_closed=False).count()
+
+        exercises_count = Exercise.objects.filter(
+            tenant=school_year.tenant,
+            academic_period__in=periods_qs,
+        ).count()
+        results_count = StudentExerciseResult.objects.filter(
+            tenant=school_year.tenant,
+            exercise__academic_period__in=periods_qs,
+        ).count()
+        bulletins_count = Bulletin.objects.filter(
+            tenant=school_year.tenant,
+            academic_period__in=periods_qs,
+        ).count()
+        enrollments_in_window = Enrollment.objects.filter(
+            tenant=school_year.tenant,
+            created_at__date__gte=school_year.start_date,
+            created_at__date__lte=school_year.end_date,
+        ).count()
+
+        warnings = []
+        if school_year.is_active and active_after == 0:
+            warnings.append(
+                "Tu institución quedará sin año escolar activo hasta que actives o crees uno nuevo."
+            )
+        if open_periods_count > 0:
+            warnings.append(
+                "Hay periodos académicos abiertos dentro de este rango de años; seguirán abiertos, pero sin un año escolar activo asociado."
+            )
+        warnings.append(
+            "La ventana de matrícula de este año dejará de ser la referencia activa en la configuración académica."
+        )
+
+        return {
+            "school_year": {
+                "id": school_year.id,
+                "label": school_year.label,
+                "start_date": school_year.start_date,
+                "end_date": school_year.end_date,
+                "enrollment_open_date": school_year.enrollment_open_date,
+                "enrollment_close_date": school_year.enrollment_close_date,
+                "evaluation_type": school_year.evaluation_type,
+                "is_active": school_year.is_active,
+            },
+            "impact": {
+                "active_school_years_before": active_before,
+                "active_school_years_after": max(active_after, 0),
+                "will_have_active_school_year_after": active_after > 0,
+                "academic_periods_in_range": periods_count,
+                "open_academic_periods_in_range": open_periods_count,
+                "closed_academic_periods_in_range": max(
+                    periods_count - open_periods_count,
+                    0,
+                ),
+                "exercises_linked_to_periods": exercises_count,
+                "student_results_linked_to_periods": results_count,
+                "bulletins_linked_to_periods": bulletins_count,
+                "enrollments_created_in_window": enrollments_in_window,
+            },
+            "warnings": warnings,
+        }
+
     def perform_create(self, serializer):
         tenant = _active_tenant_for_request(self.request)
         if tenant is None:
@@ -259,6 +338,12 @@ class SchoolYearViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
         serializer = self.get_serializer(school_year)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @decorators.action(detail=True, methods=["get"], url_path="deactivation-impact")
+    def deactivation_impact(self, request, pk=None):
+        school_year = self.get_object()
+        payload = self._build_deactivation_impact(school_year)
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class AcademicSettingsView(views.APIView):
