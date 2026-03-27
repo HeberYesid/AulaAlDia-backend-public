@@ -44,6 +44,12 @@ class SimpleUserSerializer(serializers.ModelSerializer):
 
 class SubjectSerializer(serializers.ModelSerializer):
     teacher = SimpleUserSerializer(read_only=True)
+    teacher_id = serializers.PrimaryKeyRelatedField(
+        source="teacher",
+        queryset=User.objects.filter(role=User.Roles.TEACHER),
+        write_only=True,
+        required=True,
+    )
     enrollments_count = serializers.SerializerMethodField()
     # Compatibilidad temporal: Exponer el contexto de malla y curso si están vinculados.
     course_context = serializers.SerializerMethodField()
@@ -55,6 +61,7 @@ class SubjectSerializer(serializers.ModelSerializer):
             "name",
             "code",
             "teacher",
+            "teacher_id",
             "created_at",
             "enrollments_count",
             "course_context",
@@ -66,6 +73,29 @@ class SubjectSerializer(serializers.ModelSerializer):
             "enrollments_count",
             "course_context",
         ]
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        teacher = attrs.get("teacher")
+
+        # teacher_id is only required on create; updates should not reassign teacher.
+        if self.instance:
+            return attrs
+
+        if teacher is None:
+            raise serializers.ValidationError(
+                {"teacher_id": "Este campo es obligatorio."}
+            )
+
+        active_tenant = resolve_active_tenant(request, request.user)
+        if active_tenant and getattr(teacher, "tenant_id", None) != active_tenant.id:
+            raise serializers.ValidationError(
+                {
+                    "teacher_id": "El docente debe pertenecer al tenant activo para crear la materia."
+                }
+            )
+
+        return attrs
 
     def get_course_context(self, obj):
         """Retorna información enriquecida del curso y malla curricular si la materia ya ha sido enlazada en fase 2/3."""
@@ -135,7 +165,6 @@ class SubjectSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"detail": "Este tenant alcanzó el límite de materias de su plan."}
             )
-        validated_data["teacher"] = request.user
         validated_data["tenant"] = active_tenant
         return super().create(validated_data)
 

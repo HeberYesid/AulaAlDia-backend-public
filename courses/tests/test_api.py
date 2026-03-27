@@ -66,28 +66,57 @@ class TestSubjectAPI:
         assert response.status_code == 403
         assert "Access denied" in str(response.data.get("detail", ""))
 
-    def test_create_subject_as_teacher(self, teacher_client):
-        """Test creating subject as teacher"""
+    def test_create_subject_as_teacher_is_forbidden(self, teacher_client, teacher_user):
+        """Teachers cannot create subjects."""
         url = reverse("subject-list")
         data = {
             "name": "Chemistry",
+            "teacher_id": teacher_user.id,
             "description": "Basic Chemistry",
         }
         response = teacher_client.post(url, data, format="json")
 
+        assert response.status_code == 403
+
+    def test_create_subject_as_admin(self, admin_client, admin_user, teacher_user, assign_user_to_tenant):
+        """Admins can create subjects and assign a teacher."""
+        tenant = Tenant.objects.create(name="Colegio Admin", slug="colegio-admin")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        url = reverse("subject-list")
+        data = {
+            "name": "Chemistry",
+            "teacher_id": teacher_user.id,
+            "description": "Basic Chemistry",
+        }
+        response = admin_client.post(url, data, format="json")
+
         assert response.status_code == 201
         subject = Subject.objects.get(name="Chemistry")
         assert subject.code == Subject.build_internal_code(subject.id)
+        assert subject.teacher == teacher_user
 
     def test_create_subject_rejects_similar_name(
-        self, teacher_client, teacher_user, assign_user_to_tenant
+        self,
+        admin_client,
+        admin_user,
+        teacher_user,
+        assign_user_to_tenant,
     ):
         tenant = Tenant.objects.create(name="Colegio API", slug="colegio-api")
+        assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
         Subject.objects.create(name="Historia", tenant=tenant, teacher=teacher_user)
 
         url = reverse("subject-list")
-        response = teacher_client.post(url, {"name": "Histora"}, format="json")
+        response = admin_client.post(
+            url,
+            {"name": "Histora", "teacher_id": teacher_user.id},
+            format="json",
+        )
 
         assert response.status_code == 400
         assert "name" in response.data

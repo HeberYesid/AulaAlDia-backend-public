@@ -28,6 +28,7 @@ from courses.serializers import (
     CSVUploadSerializer,
 )
 from courses.permissions import (
+    IsAdmin,
     IsOwnerTeacherOrAdmin,
     IsTeacherOrAdmin,
 )
@@ -76,14 +77,9 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         return qs.filter(enrollments__student=user).distinct()
 
     def get_permissions(self):
-        if self.action in [
-            "create",
-            "update",
-            "partial_update",
-            "destroy",
-            "upload_enrollments_csv",
-            "upload_results_csv",
-        ]:
+        if self.action in ["create", "update", "partial_update", "destroy"]:
+            return [permissions.IsAuthenticated(), IsAdmin()]
+        if self.action in ["upload_enrollments_csv", "upload_results_csv"]:
             return [
                 permissions.IsAuthenticated(),
                 IsTeacherOrAdmin(),

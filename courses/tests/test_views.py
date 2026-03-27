@@ -14,15 +14,37 @@ User = get_user_model()
 class TestSubjectViewSetAdvanced:
     """Advanced tests for SubjectViewSet"""
 
-    def test_teacher_can_create_subject(self, teacher_client, teacher_user):
-        """Test that teacher can create subject"""
+    def test_teacher_cannot_create_subject(self, teacher_client, teacher_user):
+        """Test that teacher cannot create subject"""
         url = reverse("subject-list")
         data = {
             "name": "Advanced Math",
+            "teacher_id": teacher_user.id,
             "code": "MATH201",
             "description": "Advanced topics",
         }
         response = teacher_client.post(url, data, format="json")
+
+        assert response.status_code == 403
+
+    def test_admin_can_create_subject_with_teacher(
+        self,
+        admin_client,
+        admin_user,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Views Subject Create", slug="views-subject-create")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        url = reverse("subject-list")
+        data = {
+            "name": "Advanced Math",
+            "teacher_id": teacher_user.id,
+        }
+        response = admin_client.post(url, data, format="json")
 
         assert response.status_code == 201
         subject = Subject.objects.get(name="Advanced Math")
@@ -36,10 +58,10 @@ class TestSubjectViewSetAdvanced:
 
         assert response.status_code == 403
 
-    def test_teacher_can_update_own_subject(
+    def test_teacher_cannot_update_own_subject(
         self, teacher_client, teacher_user, assign_user_to_tenant
     ):
-        """Test that teacher can update their own subject"""
+        """Test that teacher cannot update their own subject"""
         tenant = Tenant.objects.create(name="Views Subject A", slug="views-subject-a")
         assign_user_to_tenant(teacher_user, tenant)
         teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
@@ -55,14 +77,14 @@ class TestSubjectViewSetAdvanced:
         data = {"name": "Updated Math"}
         response = teacher_client.patch(url, data, format="json")
 
-        assert response.status_code == 200
+        assert response.status_code == 403
         subject.refresh_from_db()
-        assert subject.name == "Updated Math"
+        assert subject.name == "Math"
 
     def test_teacher_cannot_update_other_teacher_subject(
         self, teacher_client, create_user
     ):
-        """Test that teacher cannot even see another teacher's subject"""
+        """Test that teacher cannot update another teacher's subject."""
         other_teacher = create_user(
             email="other@test.com", username="other@test.com", role=User.Roles.TEACHER
         )
@@ -70,13 +92,11 @@ class TestSubjectViewSetAdvanced:
             name="Math", code="MATH101", teacher=other_teacher
         )
 
-        # Teacher's queryset is filtered - they can't see other teachers' subjects
         url = reverse("subject-detail", kwargs={"pk": subject.pk})
         data = {"name": "Hacked Math"}
         response = teacher_client.patch(url, data, format="json")
 
-        # Returns 404 because subject not in teacher's queryset
-        assert response.status_code == 404
+        assert response.status_code == 403
 
     def test_admin_can_update_any_subject(
         self,
@@ -105,6 +125,26 @@ class TestSubjectViewSetAdvanced:
         assert response.status_code == 200
         subject.refresh_from_db()
         assert subject.name == "Admin Updated Math"
+
+    def test_teacher_cannot_delete_own_subject(
+        self, teacher_client, teacher_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Views Subject Delete", slug="views-subject-delete")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
+        )
+
+        url = reverse("subject-detail", kwargs={"pk": subject.pk})
+        response = teacher_client.delete(url)
+
+        assert response.status_code == 403
+        assert Subject.objects.filter(pk=subject.pk).exists()
 
     def test_get_subject_enrollments(
         self, teacher_client, teacher_user, create_user, assign_user_to_tenant

@@ -59,12 +59,20 @@ class TestSubjectSerializer:
         serializer = SubjectSerializer(subject)
         assert serializer.data["enrollments_count"] == 1
 
-    def test_create_subject_sets_teacher_from_request(self, teacher_user):
-        """Test that teacher is automatically set from request context"""
-        request = MagicMock()
-        request.user = teacher_user
+    def test_create_subject_uses_teacher_id(
+        self, admin_user, teacher_user, assign_user_to_tenant
+    ):
+        """Test that create requires teacher_id and assigns that teacher."""
+        tenant = Tenant.objects.create(name="Tenant Subject Create", slug="tenant-subject-create")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
 
-        data = {"name": "Physics"}
+        request = MagicMock()
+        request.user = admin_user
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
+
+        data = {"name": "Physics", "teacher_id": teacher_user.id}
 
         serializer = SubjectSerializer(data=data, context={"request": request})
         assert serializer.is_valid(), serializer.errors
@@ -82,20 +90,34 @@ class TestSubjectSerializer:
         }
 
         serializer = SubjectSerializer(data=data)
-        # Should be valid because teacher is read_only
-        # (will be set in create method via context)
+        # teacher remains read_only in output serializer contract.
         assert (
             "teacher" not in serializer.fields or serializer.fields["teacher"].read_only
         )
 
+    def test_create_subject_requires_teacher_id(self, admin_user):
+        request = MagicMock()
+        request.user = admin_user
+        request.headers = {}
+        request.query_params = {}
+
+        serializer = SubjectSerializer(
+            data={"name": "Biology"},
+            context={"request": request},
+        )
+
+        assert not serializer.is_valid()
+        assert "teacher_id" in serializer.errors
+
     def test_create_subject_respects_tenant_subject_quota(
-        self, teacher_user, assign_user_to_tenant
+        self, admin_user, teacher_user, assign_user_to_tenant
     ):
         tenant = Tenant.objects.create(
             name="Tenant Plan Subject",
             slug="tenant-plan-subject",
             max_subjects=1,
         )
+        assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
         Subject.objects.create(
             tenant=tenant,
@@ -105,11 +127,11 @@ class TestSubjectSerializer:
         )
 
         request = MagicMock()
-        request.user = teacher_user
+        request.user = admin_user
         request.headers = {"X-Tenant-ID": str(tenant.public_id)}
         request.query_params = {}
 
-        data = {"name": "Nueva materia"}
+        data = {"name": "Nueva materia", "teacher_id": teacher_user.id}
         serializer = SubjectSerializer(data=data, context={"request": request})
         assert serializer.is_valid(), serializer.errors
 
@@ -119,12 +141,13 @@ class TestSubjectSerializer:
         assert "límite de materias" in str(exc_info.value)
 
     def test_create_subject_rejects_equivalent_name(
-        self, teacher_user, assign_user_to_tenant
+        self, admin_user, teacher_user, assign_user_to_tenant
     ):
         tenant = Tenant.objects.create(
             name="Tenant Subject Name",
             slug="tenant-subject-name",
         )
+        assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
         Subject.objects.create(
             tenant=tenant,
@@ -133,24 +156,26 @@ class TestSubjectSerializer:
         )
 
         request = MagicMock()
-        request.user = teacher_user
+        request.user = admin_user
         request.headers = {"X-Tenant-ID": str(tenant.public_id)}
         request.query_params = {}
 
         serializer = SubjectSerializer(
-            data={"name": "história"}, context={"request": request}
+            data={"name": "história", "teacher_id": teacher_user.id},
+            context={"request": request},
         )
 
         assert not serializer.is_valid()
         assert "nombre igual o muy parecido" in str(serializer.errors)
 
     def test_create_subject_rejects_close_typo(
-        self, teacher_user, assign_user_to_tenant
+        self, admin_user, teacher_user, assign_user_to_tenant
     ):
         tenant = Tenant.objects.create(
             name="Tenant Subject Typo",
             slug="tenant-subject-typo",
         )
+        assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
         Subject.objects.create(
             tenant=tenant,
@@ -159,12 +184,13 @@ class TestSubjectSerializer:
         )
 
         request = MagicMock()
-        request.user = teacher_user
+        request.user = admin_user
         request.headers = {"X-Tenant-ID": str(tenant.public_id)}
         request.query_params = {}
 
         serializer = SubjectSerializer(
-            data={"name": "Histora"}, context={"request": request}
+            data={"name": "Histora", "teacher_id": teacher_user.id},
+            context={"request": request},
         )
 
         assert not serializer.is_valid()
