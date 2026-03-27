@@ -124,8 +124,10 @@ packaging==25.0
     # via
     #   backend
     #   gunicorn
-psycopg-binary==3.2.3
+psycopg==3.2.3
     # via backend
+psycopg-binary==3.2.3 ; implementation_name != 'pypy'
+    # via psycopg
 pyasn1==0.6.2
     # via
     #   pyasn1-modules
@@ -220,6 +222,7 @@ tzdata==2025.2
     # via
     #   backend
     #   django
+    #   psycopg
 uritemplate==4.2.0
     # via
     #   backend
