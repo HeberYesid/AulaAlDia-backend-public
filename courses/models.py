@@ -296,6 +296,24 @@ class AcademicPeriod(models.Model):
         if self.sequence <= 0:
             raise ValidationError({"sequence": "La secuencia debe ser mayor a cero."})
 
+        if not self.is_closed:
+            open_periods_qs = AcademicPeriod.objects.filter(
+                tenant=self.tenant,
+                is_closed=False,
+            )
+            if self.pk:
+                open_periods_qs = open_periods_qs.exclude(pk=self.pk)
+
+            if open_periods_qs.exists():
+                raise ValidationError(
+                    {
+                        "is_closed": (
+                            "Solo puede haber un periodo abierto por institución. "
+                            "Cierra el periodo abierto antes de crear o editar otro."
+                        )
+                    }
+                )
+
     def __str__(self) -> str:
         status = " (Cerrado)" if self.is_closed else ""
         return f"{self.year} - {self.effective_name}{status}"

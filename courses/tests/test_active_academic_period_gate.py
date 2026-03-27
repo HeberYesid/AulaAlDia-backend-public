@@ -128,7 +128,7 @@ class TestActiveAcademicPeriodGate:
             sequence=1,
             start_date=today - timedelta(days=20),
             end_date=today - timedelta(days=10),
-            is_closed=False,
+            is_closed=True,
         )
 
         payload = {
@@ -196,7 +196,7 @@ class TestActiveAcademicPeriodGate:
             sequence=2,
             start_date=today - timedelta(days=20),
             end_date=today - timedelta(days=10),
-            is_closed=False,
+            is_closed=True,
         )
 
         subject = Subject.objects.create(

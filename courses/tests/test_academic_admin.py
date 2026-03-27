@@ -142,6 +142,7 @@ class TestAcademicGradeLocks:
             name="Periodo cerrado",
             grading_deadline=timezone.now() - timezone.timedelta(days=1),
             lock_after_deadline=True,
+            is_closed=True,
             created_by=teacher_user,
         )
         exercise = Exercise.objects.create(

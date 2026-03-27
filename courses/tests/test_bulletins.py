@@ -207,6 +207,45 @@ class TestAcademicPeriodAPI:
         assert response.status_code == 400
         assert "year" in response.data
 
+    def test_create_period_rejects_overlapping_open_period(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        assign_user_to_tenant(admin_user, self.tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+        _create_active_school_year(self.tenant, admin_user)
+
+        url = reverse("academic-period-list")
+        first_response = admin_client.post(
+            url,
+            {
+                "year": 2026,
+                "period_number": 1,
+                "start_date": "2026-01-01",
+                "end_date": "2026-03-31",
+            },
+            format="json",
+        )
+
+        assert first_response.status_code == 201
+
+        overlapping_response = admin_client.post(
+            url,
+            {
+                "year": 2026,
+                "period_number": 2,
+                "sequence": 2,
+                "start_date": "2026-03-15",
+                "end_date": "2026-05-15",
+            },
+            format="json",
+        )
+
+        assert overlapping_response.status_code == 400
+        assert "is_closed" in overlapping_response.data
+
     def test_create_period_as_student_forbidden(self, authenticated_client):
         url = reverse("academic-period-list")
         data = {"year": 2026, "period_number": 1}

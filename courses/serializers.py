@@ -1182,6 +1182,7 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
         sequence = attrs.get("sequence", attrs.get("period_number"))
         if sequence is None:
             sequence = getattr(self.instance, "sequence", None)
+        is_closed = attrs.get("is_closed", getattr(self.instance, "is_closed", False))
 
         request = self.context.get("request")
         tenant = None
@@ -1243,6 +1244,24 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
                     "sequence": "Ya existe un periodo con ese orden para el año seleccionado."
                 }
             )
+
+        if not is_closed:
+            open_periods_qs = AcademicPeriod.objects.filter(
+                tenant=tenant,
+                is_closed=False,
+            )
+            if self.instance is not None:
+                open_periods_qs = open_periods_qs.exclude(pk=self.instance.pk)
+
+            if open_periods_qs.exists():
+                raise serializers.ValidationError(
+                    {
+                        "is_closed": (
+                            "Solo puede haber un periodo abierto por institución. "
+                            "Cierra el periodo abierto antes de crear o editar otro."
+                        )
+                    }
+                )
         return attrs
 
     def create(self, validated_data):
