@@ -1222,6 +1222,75 @@ class TestTenantUsersManagementAPI:
         assert teacher_a.email in response_emails
         assert teacher_b.email not in response_emails
 
+    def test_admin_can_filter_users_by_role_status_and_search(
+        self, api_client, admin_user, create_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Filtros", slug="colegio-filtros")
+        assign_user_to_tenant(admin_user, tenant)
+
+        teacher = create_user(
+            email="teacher-filter@example.com",
+            username="teacher-filter@example.com",
+            first_name="Carla",
+            last_name="Docente",
+            role=User.Roles.TEACHER,
+        )
+        assign_user_to_tenant(teacher, tenant)
+
+        student = create_user(
+            email="student-filter@example.com",
+            username="student-filter@example.com",
+            first_name="Ana",
+            last_name="Estudiante",
+            role=User.Roles.STUDENT,
+        )
+        assign_user_to_tenant(student, tenant)
+        student.is_active = False
+        student.save(update_fields=["is_active"])
+
+        api_client.force_authenticate(user=admin_user)
+        response = api_client.get(
+            reverse("tenant-users-list"),
+            {
+                "role": User.Roles.STUDENT,
+                "status": "inactive",
+                "search": "ana",
+            },
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 200
+        response_emails = {item["email"] for item in response.data}
+        assert student.email in response_emails
+        assert teacher.email not in response_emails
+        assert admin_user.email not in response_emails
+
+    def test_admin_list_rejects_invalid_filter_values(
+        self, api_client, admin_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Filtros Invalidos",
+            slug="colegio-filtros-invalidos",
+        )
+        assign_user_to_tenant(admin_user, tenant)
+        api_client.force_authenticate(user=admin_user)
+
+        invalid_role_response = api_client.get(
+            reverse("tenant-users-list"),
+            {"role": "INVALID_ROLE"},
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+        assert invalid_role_response.status_code == 400
+        assert "detail" in invalid_role_response.data
+
+        invalid_status_response = api_client.get(
+            reverse("tenant-users-list"),
+            {"status": "paused"},
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+        assert invalid_status_response.status_code == 400
+        assert "detail" in invalid_status_response.data
+
     @patch("accounts.serializers.send_verification_code_email")
     def test_admin_can_create_tenant_user(
         self, mock_send_verification, api_client, admin_user, assign_user_to_tenant

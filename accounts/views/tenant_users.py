@@ -1,6 +1,7 @@
 """Tenant admin user management views."""
 
 from django.contrib.auth import get_user_model
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 
@@ -49,6 +50,31 @@ class TenantUsersListCreateView(TenantOperationAuditMixin, APIView):
 
     @extend_schema(
         summary="List users in my tenant",
+        parameters=[
+            OpenApiParameter(
+                name="search",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Buscar por nombre, apellido o correo.",
+            ),
+            OpenApiParameter(
+                name="role",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                enum=[role for role, _ in User.Roles.choices],
+                description="Filtrar por rol exacto.",
+            ),
+            OpenApiParameter(
+                name="status",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                enum=["active", "inactive", "all"],
+                description="Filtrar por estado de cuenta.",
+            ),
+        ],
         responses={200: TenantManagedUserSerializer(many=True)},
     )
     def get(self, request):
@@ -56,7 +82,41 @@ class TenantUsersListCreateView(TenantOperationAuditMixin, APIView):
         if error_response:
             return error_response
 
-        users = User.objects.filter(tenant=tenant).order_by(
+        users = User.objects.filter(tenant=tenant)
+        role_filter = request.query_params.get("role", "").strip().upper()
+        status_filter = request.query_params.get("status", "").strip().lower()
+        search_filter = request.query_params.get("search", "").strip()
+
+        if role_filter:
+            allowed_roles = {role for role, _ in User.Roles.choices}
+            if role_filter not in allowed_roles:
+                return Response(
+                    {"detail": "El rol enviado no es válido."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            users = users.filter(role=role_filter)
+
+        if status_filter and status_filter != "all":
+            if status_filter == "active":
+                users = users.filter(is_active=True)
+            elif status_filter == "inactive":
+                users = users.filter(is_active=False)
+            else:
+                return Response(
+                    {
+                        "detail": "El estado enviado no es válido. Usa active, inactive o all."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        if search_filter:
+            users = users.filter(
+                Q(email__icontains=search_filter)
+                | Q(first_name__icontains=search_filter)
+                | Q(last_name__icontains=search_filter)
+            )
+
+        users = users.order_by(
             "-is_active", "first_name", "last_name", "email"
         )
         return Response(TenantManagedUserSerializer(users, many=True).data)
