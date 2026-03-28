@@ -27,6 +27,7 @@ from .views.helpers import _is_tutor, _active_school_year_for_request
 
 class CurriculumBaseViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
+    require_active_school_year = True
 
     def _apply_active_school_year_scope(self, queryset, school_year):
         return queryset
@@ -38,32 +39,30 @@ class CurriculumBaseViewSet(viewsets.ModelViewSet):
             return self.queryset.none()
         school_year = _active_school_year_for_request(
             self.request,
-            require_active_school_year=True,
+            require_active_school_year=self.require_active_school_year,
         )
         qs = self.queryset.filter(tenant=tenant)
+        if school_year is None:
+            return qs
         return self._apply_active_school_year_scope(qs, school_year)
 
 
 class GradeLevelViewSet(CurriculumBaseViewSet):
     queryset = GradeLevel.objects.all()
     serializer_class = GradeLevelSerializer
+    require_active_school_year = False
 
     def _apply_active_school_year_scope(self, queryset, school_year):
-        return queryset.filter(
-            courses__academic_period__year__gte=school_year.start_date.year,
-            courses__academic_period__year__lte=school_year.end_date.year,
-        ).distinct()
+        return queryset
 
 
 class CourseSectionViewSet(CurriculumBaseViewSet):
     queryset = CourseSection.objects.all()
     serializer_class = CourseSectionSerializer
+    require_active_school_year = False
 
     def _apply_active_school_year_scope(self, queryset, school_year):
-        return queryset.filter(
-            courses__academic_period__year__gte=school_year.start_date.year,
-            courses__academic_period__year__lte=school_year.end_date.year,
-        ).distinct()
+        return queryset
 
 
 class CourseViewSet(CurriculumBaseViewSet):
