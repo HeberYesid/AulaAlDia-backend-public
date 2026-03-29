@@ -284,7 +284,7 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             require_active_academic_period=True,
         )
         absence_date = serializer.validated_data.get("date", serializer.instance.date)
-        if not active_period.contains_date(absence_date):
+        if active_period is not None and not active_period.contains_date(absence_date):
             raise ValidationError(
                 {
                     "date": (
@@ -302,7 +302,7 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         absence_date = serializer.validated_data.get("date")
         if absence_date is None:
             raise ValidationError({"date": "La fecha es obligatoria."})
-        if not active_period.contains_date(absence_date):
+        if active_period is not None and not active_period.contains_date(absence_date):
             raise ValidationError(
                 {
                     "date": (

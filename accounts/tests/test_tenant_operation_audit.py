@@ -7,16 +7,17 @@ from accounts.models import Tenant, TenantOperationAudit
 
 @pytest.mark.django_db
 def test_subject_creation_generates_operation_audit(
-    api_client, admin_user, assign_user_to_tenant
+    api_client, admin_user, teacher_user, assign_user_to_tenant
 ):
     tenant = Tenant.objects.create(name="Colegio Auditoria", slug="colegio-auditoria")
     assign_user_to_tenant(admin_user, tenant)
+    assign_user_to_tenant(teacher_user, tenant)
     access_token = str(RefreshToken.for_user(admin_user).access_token)
     api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
 
     response = api_client.post(
         reverse("subject-list"),
-        {"name": "Matemáticas"},
+        {"name": "Matemáticas", "teacher_id": teacher_user.id},
         format="json",
         HTTP_X_TENANT_ID=str(tenant.public_id),
     )

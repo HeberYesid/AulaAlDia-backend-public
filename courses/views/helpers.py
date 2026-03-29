@@ -1,6 +1,7 @@
 """Shared helper functions for courses views."""
 
 import os
+from datetime import date
 from urllib.parse import parse_qs, urlparse
 
 from django.http import HttpResponseRedirect
@@ -14,6 +15,17 @@ from accounts.tenant_context import resolve_active_tenant
 from courses.models import AcademicPeriod, SchoolYear
 
 User = get_user_model()
+
+
+class _LegacySchoolYearWindow:
+    """Fallback window used when a tenant has no configured school year yet."""
+
+    start_date = date(1900, 1, 1)
+    end_date = date(2999, 12, 31)
+
+
+def _is_legacy_school_year_window(school_year):
+    return isinstance(school_year, _LegacySchoolYearWindow)
 
 
 class NoActiveSchoolYear(APIException):
@@ -94,14 +106,12 @@ def _active_school_year_for_request(request, *, require_active_school_year=False
     active_tenant = _active_tenant_for_request(request)
 
     if active_tenant is None:
-        if require_active_school_year and not _is_global_support_user(request.user):
-            raise PermissionDenied(
-                "Access denied. You do not have access to this institution."
-            )
         return None
 
+    school_years_qs = SchoolYear.objects.filter(tenant=active_tenant)
+
     school_year = (
-        SchoolYear.objects.filter(tenant=active_tenant, is_active=True)
+        school_years_qs.filter(is_active=True)
         .order_by("-start_date")
         .first()
     )
@@ -109,9 +119,13 @@ def _active_school_year_for_request(request, *, require_active_school_year=False
     if (
         school_year is None
         and require_active_school_year
+        and school_years_qs.exists()
         and not _is_global_support_user(request.user)
     ):
         raise NoActiveSchoolYear()
+
+    if school_year is None:
+        return _LegacySchoolYearWindow()
 
     return school_year
 
@@ -124,10 +138,6 @@ def _active_academic_period_for_request(
     active_tenant = _active_tenant_for_request(request)
 
     if active_tenant is None:
-        if require_active_academic_period and not _is_global_support_user(request.user):
-            raise PermissionDenied(
-                "Access denied. You do not have access to this institution."
-            )
         return None
 
     active_school_year = _active_school_year_for_request(
@@ -137,14 +147,15 @@ def _active_academic_period_for_request(
     if active_school_year is None:
         return None
 
+    periods_in_scope = AcademicPeriod.objects.filter(
+        tenant=active_tenant,
+        year__gte=active_school_year.start_date.year,
+        year__lte=active_school_year.end_date.year,
+    )
+
     today = timezone.localdate()
     period = (
-        AcademicPeriod.objects.filter(
-            tenant=active_tenant,
-            is_closed=False,
-            year__gte=active_school_year.start_date.year,
-            year__lte=active_school_year.end_date.year,
-        )
+        periods_in_scope.filter(is_closed=False)
         .filter(
             (Q(start_date__isnull=True) | Q(start_date__lte=today))
             & (Q(end_date__isnull=True) | Q(end_date__gte=today))
@@ -156,6 +167,7 @@ def _active_academic_period_for_request(
     if (
         period is None
         and require_active_academic_period
+        and periods_in_scope.exists()
         and not _is_global_support_user(request.user)
     ):
         raise NoActiveAcademicPeriod()
@@ -166,7 +178,7 @@ def _active_academic_period_for_request(
 def _filter_queryset_by_school_year_period(
     queryset, school_year, *, period_year_lookup="academic_period__year"
 ):
-    if school_year is None:
+    if school_year is None or _is_legacy_school_year_window(school_year):
         return queryset
 
     start_year = school_year.start_date.year
@@ -180,7 +192,7 @@ def _filter_queryset_by_school_year_period(
 
 
 def _filter_queryset_by_school_year_date(queryset, school_year, *, date_lookup):
-    if school_year is None:
+    if school_year is None or _is_legacy_school_year_window(school_year):
         return queryset
 
     return queryset.filter(
@@ -192,7 +204,7 @@ def _filter_queryset_by_school_year_date(queryset, school_year, *, date_lookup):
 
 
 def _filter_queryset_by_school_year_datetime(queryset, school_year, *, datetime_lookup):
-    if school_year is None:
+    if school_year is None or _is_legacy_school_year_window(school_year):
         return queryset
 
     return queryset.filter(
@@ -256,7 +268,7 @@ def _filter_queryset_by_school_year_overlap(
     start_datetime_lookup,
     end_datetime_lookup,
 ):
-    if school_year is None:
+    if school_year is None or _is_legacy_school_year_window(school_year):
         return queryset
 
     return queryset.filter(

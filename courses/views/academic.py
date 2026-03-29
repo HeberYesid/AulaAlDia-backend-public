@@ -413,11 +413,12 @@ class ActiveSchoolYearStatusView(views.APIView):
             )
 
         school_year = _active_school_year_for_request(request)
+        has_active_school_year = bool(school_year and getattr(school_year, "id", None))
         payload = {
-            "has_active_school_year": bool(school_year),
+            "has_active_school_year": has_active_school_year,
             "school_year": None,
         }
-        if school_year is not None:
+        if has_active_school_year:
             payload["school_year"] = {
                 "id": school_year.id,
                 "label": school_year.label,
