@@ -34,12 +34,10 @@ def _get_active_school_year_for_subject_or_course_subject(
             }
         )
 
-    school_year = (
-        SchoolYear.objects.filter(tenant=tenant, is_active=True)
-        .order_by("-start_date")
-        .first()
-    )
-    if school_year is None:
+    school_years_qs = SchoolYear.objects.filter(tenant=tenant)
+    school_year = school_years_qs.filter(is_active=True).order_by("-start_date").first()
+
+    if school_year is None and school_years_qs.exists():
         raise ValidationError(
             {
                 "detail": "No hay un año escolar activo para esta institución.",
@@ -158,22 +156,24 @@ def process_results_csv(
         subject_or_course_subject
     )
 
-    active_period = (
-        AcademicPeriod.objects.filter(
-            tenant=tenant,
-            year__gte=school_year.start_date.year,
-            year__lte=school_year.end_date.year,
-            is_closed=False,
+    active_period = None
+    if school_year is not None:
+        active_period = (
+            AcademicPeriod.objects.filter(
+                tenant=tenant,
+                year__gte=school_year.start_date.year,
+                year__lte=school_year.end_date.year,
+                is_closed=False,
+            )
+            .order_by("year", "sequence")
+            .first()
         )
-        .order_by("year", "sequence")
-        .first()
-    )
-    if active_period is None:
-        raise ValidationError(
-            {
-                "detail": "No hay periodos académicos abiertos dentro del año escolar activo.",
-            }
-        )
+        if active_period is None:
+            raise ValidationError(
+                {
+                    "detail": "No hay periodos académicos abiertos dentro del año escolar activo.",
+                }
+            )
 
     decoded = file_obj.read().decode("utf-8", errors="ignore")
     reader = csv.DictReader(io.StringIO(decoded))
@@ -233,8 +233,9 @@ def process_results_csv(
                 "tenant": tenant,
                 "name": ex_name,
                 "order": subject_or_course_subject.exercises.count(),
-                "academic_period": active_period,
             }
+            if active_period is not None:
+                exercise_kwargs["academic_period"] = active_period
             if is_course_subject:
                 exercise_kwargs["course_subject"] = subject_or_course_subject
             else:

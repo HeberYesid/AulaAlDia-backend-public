@@ -6,7 +6,8 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.contrib.auth import get_user_model
 from django.utils.decorators import method_decorator
-from django.db.models import Q
+from django.db.models import Avg, Count, DecimalField, Prefetch, Q, Sum, Value
+from django.db.models.functions import Coalesce
 
 from rest_framework import viewsets, permissions, status, decorators, parsers, views
 from rest_framework.response import Response
@@ -20,6 +21,7 @@ from courses.models import (
     Subject,
     Enrollment,
     AcademicPeriod,
+    StudentExerciseResult,
     get_academic_settings_for_tenant,
     validate_grade_value_for_tenant,
 )
@@ -40,6 +42,7 @@ from .helpers import (
     _is_global_support_user,
     _active_tenant_for_request,
     _active_school_year_for_request,
+    _filter_queryset_by_school_year_period,
     _tenant_scope_or_none,
 )
 
@@ -62,6 +65,57 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 course_subject__course__academic_period__year__lte=school_year.end_date.year,
             )
         ).distinct()
+
+    @staticmethod
+    def _prefetch_filtered_results(enrollments_qs, school_year):
+        filtered_results_qs = _filter_queryset_by_school_year_period(
+            StudentExerciseResult.objects.select_related("exercise"),
+            school_year,
+            period_year_lookup="exercise__academic_period__year",
+        ).filter(exercise__academic_period__isnull=False)
+        return enrollments_qs.prefetch_related(
+            Prefetch(
+                "results",
+                queryset=filtered_results_qs,
+                to_attr="filtered_results",
+            )
+        )
+
+    @staticmethod
+    def _stats_from_prefetched_results(enrollment):
+        filtered_results = getattr(enrollment, "filtered_results", None)
+        if filtered_results is None:
+            return enrollment.stats()
+
+        graded_results = [
+            result for result in filtered_results if result.score is not None
+        ]
+        graded_count = len(graded_results)
+        submitted_count = sum(
+            1
+            for result in filtered_results
+            if result.status == StudentExerciseResult.Status.SUBMITTED
+        )
+        average_score = 0.0
+        if graded_count > 0:
+            average_score = round(
+                sum(float(result.score) for result in graded_results) / graded_count,
+                2,
+            )
+        grade = (
+            float(enrollment.manual_final_grade)
+            if enrollment.manual_final_grade is not None
+            else 0.0
+        )
+
+        return {
+            "total_exercises": graded_count,
+            "graded_count": graded_count,
+            "submitted_count": submitted_count,
+            "average_score": average_score,
+            "grade": grade,
+            "has_manual_grade": enrollment.manual_final_grade is not None,
+        }
 
     def perform_create(self, serializer):
         _active_school_year_for_request(
@@ -324,17 +378,22 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             request,
             require_active_school_year=True,
         )
-        exercises_count = subject.exercises.filter(
-            academic_period__year__gte=active_school_year.start_date.year,
-            academic_period__year__lte=active_school_year.end_date.year,
+        exercises_count = _filter_queryset_by_school_year_period(
+            subject.exercises.all(),
+            active_school_year,
+            period_year_lookup="academic_period__year",
         ).count()
         settings = get_academic_settings_for_tenant(subject.tenant)
-        enrollments = self._active_year_enrollment_queryset(
+        enrollments_qs = self._active_year_enrollment_queryset(
             subject.enrollments.select_related("student").all(),
             active_school_year,
         )
         if _is_tutor(request.user):
-            enrollments = enrollments.filter(student__tutor=request.user)
+            enrollments_qs = enrollments_qs.filter(student__tutor=request.user)
+
+        enrollments = list(
+            self._prefetch_filtered_results(enrollments_qs, active_school_year)
+        )
 
         items = []
         grades = []
@@ -342,7 +401,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         graded_totals = 0
         submitted_totals = 0
         for e in enrollments:
-            s = e.stats()
+            s = self._stats_from_prefetched_results(e)
             items.append(
                 {
                     "enrollment_id": e.id,
@@ -394,6 +453,112 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         )
 
     @extend_schema(
+        summary="Get multiple subject dashboards",
+        description=(
+            "Returns lightweight aggregate metrics for multiple subjects in a single request. "
+            "Use query param ids=1,2,3 to limit response to specific subjects."
+        ),
+        responses={
+            200: inline_serializer(
+                name="SubjectDashboardBatchResponse",
+                fields={
+                    "results": serializers.ListField(child=serializers.DictField()),
+                },
+            )
+        },
+    )
+    @decorators.action(detail=False, methods=["get"], url_path="dashboard-batch")
+    def dashboard_batch(self, request):
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
+
+        subjects_qs = self.get_queryset()
+
+        raw_ids = request.query_params.get("ids", "")
+        if raw_ids:
+            parsed_ids = []
+            for raw_id in raw_ids.split(","):
+                raw_id = raw_id.strip()
+                if not raw_id:
+                    continue
+                try:
+                    parsed_ids.append(int(raw_id))
+                except ValueError:
+                    continue
+            if parsed_ids:
+                subjects_qs = subjects_qs.filter(id__in=parsed_ids)
+            else:
+                return Response({"results": []})
+
+        subjects = list(subjects_qs)
+        if not subjects:
+            return Response({"results": []})
+
+        subject_ids = [subject.id for subject in subjects]
+
+        enrollments_qs = self._active_year_enrollment_queryset(
+            Enrollment.objects.filter(subject_id__in=subject_ids),
+            active_school_year,
+        )
+
+        grades_by_subject = {
+            row["subject_id"]: float(row["avg_grade"] or 0)
+            for row in enrollments_qs.values("subject_id").annotate(
+                avg_grade=Avg(
+                    Coalesce(
+                        "manual_final_grade",
+                        Value(0),
+                        output_field=DecimalField(max_digits=3, decimal_places=2),
+                    )
+                )
+            )
+        }
+
+        subject_results_qs = _filter_queryset_by_school_year_period(
+            StudentExerciseResult.objects.filter(enrollment__subject_id__in=subject_ids),
+            active_school_year,
+            period_year_lookup="exercise__academic_period__year",
+        ).filter(exercise__academic_period__isnull=False)
+
+        results_by_subject = {
+            row["enrollment__subject_id"]: row
+            for row in subject_results_qs.values("enrollment__subject_id").annotate(
+                graded_count=Count("id", filter=Q(score__isnull=False)),
+                submitted_count=Count(
+                    "id",
+                    filter=Q(status=StudentExerciseResult.Status.SUBMITTED),
+                ),
+                score_sum=Sum("score", filter=Q(score__isnull=False)),
+            )
+        }
+
+        payload = []
+        for subject in subjects:
+            result_row = results_by_subject.get(subject.id, {})
+            graded_count = result_row.get("graded_count") or 0
+            submitted_count = result_row.get("submitted_count") or 0
+            score_sum = float(result_row.get("score_sum") or 0)
+            avg_score = round(score_sum / graded_count, 2) if graded_count > 0 else 0.0
+
+            payload.append(
+                {
+                    "subject_id": subject.id,
+                    "subject_code": subject.code,
+                    "subject_name": subject.name,
+                    "aggregates": {
+                        "avg_grade": round(grades_by_subject.get(subject.id, 0.0), 2),
+                        "avg_score": avg_score,
+                        "total_graded_results": graded_count,
+                        "total_submitted_results": submitted_count,
+                    },
+                }
+            )
+
+        return Response({"results": payload})
+
+    @extend_schema(
         summary="Export results CSV",
         description="Download a CSV with all student grades and score stats.",
         responses={(200, "text/csv"): OpenApiTypes.BINARY},
@@ -422,14 +587,16 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 "final_grade",
             ]
         )
-        enrollments = self._active_year_enrollment_queryset(
+        enrollments_qs = self._active_year_enrollment_queryset(
             subject.enrollments.select_related("student").all(),
             active_school_year,
         )
         if _is_tutor(request.user):
-            enrollments = enrollments.filter(student__tutor=request.user)
+            enrollments_qs = enrollments_qs.filter(student__tutor=request.user)
+
+        enrollments = self._prefetch_filtered_results(enrollments_qs, active_school_year)
         for e in enrollments:
-            s = e.stats()
+            s = self._stats_from_prefetched_results(e)
             writer.writerow(
                 [
                     e.student.email,
@@ -497,7 +664,10 @@ class MyEnrollmentsView(views.APIView):
             require_active_school_year=True,
         )
         if active_tenant is None:
-            return Response({"enrollments": []})
+            return Response(
+                {"detail": "Access denied. You do not have access to this institution."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         tenant_filter = {"tenant": active_tenant}
 

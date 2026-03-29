@@ -1,8 +1,30 @@
 import pytest
 from django.contrib.auth import get_user_model
+from django.core.cache import caches
 from rest_framework.test import APIClient
 
 User = get_user_model()
+
+
+@pytest.fixture(autouse=True)
+def isolate_ratelimit_state(settings, request):
+    """Keep rate-limit state isolated across tests to avoid flaky 429 responses."""
+    is_ratelimit_suite = "test_ratelimit.py" in request.node.nodeid
+    settings.RATELIMIT_ENABLE = True if is_ratelimit_suite else False
+
+    for alias in ("default", "ratelimit"):
+        try:
+            caches[alias].clear()
+        except Exception:
+            pass
+
+    yield
+
+    for alias in ("default", "ratelimit"):
+        try:
+            caches[alias].clear()
+        except Exception:
+            pass
 
 
 @pytest.fixture
