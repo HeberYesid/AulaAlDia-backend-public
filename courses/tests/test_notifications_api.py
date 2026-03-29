@@ -109,6 +109,47 @@ class TestCoursesNotificationsAPI:
             Notification.objects.filter(user=teacher_user, is_read=False).count() == 1
         )
 
+    def test_list_exposes_pagination_headers_and_optional_meta(
+        self,
+        authenticated_client,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Notification Pagination", slug="colegio-notification-pagination"
+        )
+        assign_user_to_tenant(student_user, tenant)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        for index in range(3):
+            Notification.objects.create(
+                tenant=tenant,
+                user=student_user,
+                notification_type=Notification.NotificationType.GENERAL,
+                title=f"N{index + 1}",
+                message="Baseline pagination",
+                is_read=False,
+            )
+
+        response = authenticated_client.get("/api/v1/courses/notifications/?limit=2")
+
+        assert response.status_code == 200
+        assert len(response.data) == 2
+        assert response["X-Total-Count"] == "3"
+        assert response["X-Limit"] == "2"
+        assert response["X-Offset"] == "0"
+        assert response["X-Next-Offset"] == "2"
+
+        response_with_meta = authenticated_client.get(
+            "/api/v1/courses/notifications/?limit=2&include_pagination_meta=1"
+        )
+
+        assert response_with_meta.status_code == 200
+        assert response_with_meta.data["count"] == 3
+        assert response_with_meta.data["limit"] == 2
+        assert response_with_meta.data["offset"] == 0
+        assert len(response_with_meta.data["results"]) == 2
+
     def test_student_sees_observation_notification_created_by_teacher(
         self,
         teacher_user,

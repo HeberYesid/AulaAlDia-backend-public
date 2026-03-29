@@ -53,6 +53,9 @@ class TestConversationAPI:
         assert response.status_code == 200
         assert len(response.data) == 1
         assert response.data[0]["id"] == conversation.id
+        assert response["X-Total-Count"] == "1"
+        assert response["X-Limit"] == "100"
+        assert response["X-Offset"] == "0"
 
     def test_start_conversation_success(
         self, api_client, student_user, teacher_user, assign_user_to_tenant

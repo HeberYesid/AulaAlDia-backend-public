@@ -1,3 +1,4 @@
+from django.db.models import Count, Prefetch, Q
 from rest_framework import viewsets, permissions, status, filters, serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -28,9 +29,30 @@ class ConversationViewSet(viewsets.ModelViewSet):
         if not active_tenant:
             return Conversation.objects.none()
 
-        return Conversation.objects.filter(
-            participants=self.request.user,
-            tenant=active_tenant,
+        return (
+            Conversation.objects.filter(
+                participants=self.request.user,
+                tenant=active_tenant,
+            )
+            .prefetch_related(
+                "participants",
+                Prefetch(
+                    "messages",
+                    queryset=Message.objects.select_related("sender").order_by(
+                        "-created_at"
+                    ),
+                    to_attr="prefetched_messages_desc",
+                ),
+            )
+            .annotate(
+                unread_count=Count(
+                    "messages",
+                    filter=Q(messages__is_read=False)
+                    & ~Q(messages__sender=self.request.user),
+                    distinct=True,
+                )
+            )
+            .order_by("-updated_at")
         )
 
     @extend_schema(
@@ -123,7 +145,7 @@ class MessageViewSet(viewsets.ModelViewSet):
         queryset = Message.objects.filter(
             conversation__participants=self.request.user,
             conversation__tenant=active_tenant,
-        )
+        ).select_related("sender")
         conversation_id = self.request.query_params.get("conversation")
         if conversation_id:
             queryset = queryset.filter(conversation_id=conversation_id)
