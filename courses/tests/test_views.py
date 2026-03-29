@@ -229,6 +229,66 @@ class TestSubjectViewSetAdvanced:
         assert "aggregates" in response.data
         assert response.data["total_exercises"] == 1
 
+    def test_subject_dashboard_batch(
+        self, teacher_client, teacher_user, create_user, assign_user_to_tenant
+    ):
+        """Test subject dashboard batch endpoint returns per-subject aggregates"""
+        tenant = Tenant.objects.create(name="Views Subject Batch", slug="views-subject-batch")
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        subject_math = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
+        )
+        subject_science = Subject.objects.create(
+            tenant=tenant,
+            name="Science",
+            code="SCI101",
+            teacher=teacher_user,
+        )
+
+        student_a = create_user(
+            email="batch-a@test.com",
+            username="batch-a@test.com",
+            role=User.Roles.STUDENT,
+        )
+        student_b = create_user(
+            email="batch-b@test.com",
+            username="batch-b@test.com",
+            role=User.Roles.STUDENT,
+        )
+        assign_user_to_tenant(student_a, tenant)
+        assign_user_to_tenant(student_b, tenant)
+
+        Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject_math,
+            student=student_a,
+            manual_final_grade=4.0,
+        )
+        Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject_science,
+            student=student_b,
+            manual_final_grade=2.5,
+        )
+
+        url = reverse("subject-dashboard-batch")
+        response = teacher_client.get(
+            f"{url}?ids={subject_math.id},{subject_science.id}"
+        )
+
+        assert response.status_code == 200
+        assert "results" in response.data
+        assert len(response.data["results"]) == 2
+
+        payload = {item["subject_id"]: item for item in response.data["results"]}
+        assert payload[subject_math.id]["aggregates"]["avg_grade"] == 4.0
+        assert payload[subject_science.id]["aggregates"]["avg_grade"] == 2.5
+
     def test_export_csv(
         self, teacher_client, teacher_user, create_user, assign_user_to_tenant
     ):

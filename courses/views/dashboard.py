@@ -1,5 +1,6 @@
 """Student dashboard and notification views."""
 
+from django.db.models import Count, Prefetch, Q, Sum
 from rest_framework import viewsets, permissions, status, decorators, views
 from rest_framework.response import Response
 
@@ -129,78 +130,130 @@ class StudentDashboardView(views.APIView):
         #     )
 
         active_tenant = _active_tenant_for_request(request)
-        from django.db.models import Q
 
         if active_tenant:
             tenant_q = Q(tenant=active_tenant) | Q(tenant__isnull=True)
         else:
             tenant_q = Q(pk__in=[])
 
-        # Obtener todas las inscripciones del estudiante
-        enrollments = Enrollment.objects.filter(
-            tenant_q,
-            student=user,
-        ).select_related("subject")
-        enrollments = _filter_queryset_by_school_year_datetime(
-            enrollments,
-            active_school_year,
-            datetime_lookup="created_at",
-        )
-
-        # Resumen general
-        all_results = StudentExerciseResult.objects.filter(
-            tenant_q,
-            enrollment__student=user,
-        )
-        all_results = _filter_queryset_by_school_year_period(
-            all_results,
+        filtered_results_queryset = _filter_queryset_by_school_year_period(
+            StudentExerciseResult.objects.select_related("exercise"),
             active_school_year,
             period_year_lookup="exercise__academic_period__year",
         ).filter(exercise__academic_period__isnull=False)
-        total_results = all_results.count()
-        graded_count = all_results.filter(score__isnull=False).count()
-        submitted_count = all_results.filter(
-            status=StudentExerciseResult.Status.SUBMITTED
-        ).count()
-        score_sum = sum(
-            float(result.score) for result in all_results if result.score is not None
+
+        # Obtener todas las inscripciones del estudiante
+        enrollments_queryset = Enrollment.objects.filter(
+            tenant_q,
+            student=user,
+        ).select_related("subject").prefetch_related(
+            Prefetch(
+                "results",
+                queryset=filtered_results_queryset,
+                to_attr="filtered_results",
+            ),
+            Prefetch(
+                "absences",
+                queryset=Absence.objects.only("id", "enrollment_id", "justified"),
+                to_attr="prefetched_absences",
+            ),
         )
+        enrollments_queryset = _filter_queryset_by_school_year_datetime(
+            enrollments_queryset,
+            active_school_year,
+            datetime_lookup="created_at",
+        )
+        enrollments = list(enrollments_queryset)
+
+        # Resumen general
+        all_results_queryset = StudentExerciseResult.objects.filter(
+            tenant_q,
+            enrollment__student=user,
+        )
+        all_results_queryset = _filter_queryset_by_school_year_period(
+            all_results_queryset,
+            active_school_year,
+            period_year_lookup="exercise__academic_period__year",
+        ).filter(exercise__academic_period__isnull=False)
+
+        all_results_summary = all_results_queryset.aggregate(
+            total_results=Count("id"),
+            graded_count=Count("id", filter=Q(score__isnull=False)),
+            submitted_count=Count(
+                "id",
+                filter=Q(status=StudentExerciseResult.Status.SUBMITTED),
+            ),
+            score_sum=Sum("score", filter=Q(score__isnull=False)),
+        )
+
+        total_results = all_results_summary["total_results"] or 0
+        graded_count = all_results_summary["graded_count"] or 0
+        submitted_count = all_results_summary["submitted_count"] or 0
+        score_sum = float(all_results_summary["score_sum"] or 0)
         average_score = round(score_sum / graded_count, 2) if graded_count > 0 else 0
+
+        all_enrolled_subjects = {
+            enrollment.subject_id
+            for enrollment in enrollments
+            if enrollment.subject_id is not None
+        }
+
+        all_subject_exercises = Exercise.objects.filter(
+            subject_id__in=all_enrolled_subjects
+        ).select_related("subject")
+        all_subject_exercises = _filter_queryset_by_school_year_period(
+            all_subject_exercises,
+            active_school_year,
+            period_year_lookup="academic_period__year",
+        ).filter(academic_period__isnull=False)
+        all_subject_exercises = list(all_subject_exercises)
+
+        exercises_by_subject_id = {}
+        for exercise in all_subject_exercises:
+            exercises_by_subject_id.setdefault(exercise.subject_id, []).append(exercise)
 
         # Progreso por materia
         subjects_progress = []
+        completed_exercise_ids = set()
+        total_absences = 0
+        unjustified_absences = 0
+
         for enrollment in enrollments:
             subject = enrollment.subject
 
-            # Obtener todos los ejercicios de la materia
-            all_exercises = Exercise.objects.filter(subject=subject)
-            all_exercises = _filter_queryset_by_school_year_period(
-                all_exercises,
-                active_school_year,
-                period_year_lookup="academic_period__year",
-            ).filter(academic_period__isnull=False)
-            total_exercises = all_exercises.count()
+            if subject is None:
+                continue
 
-            # Obtener resultados del estudiante en esta materia
-            results = StudentExerciseResult.objects.filter(enrollment=enrollment)
-            results = _filter_queryset_by_school_year_period(
-                results,
-                active_school_year,
-                period_year_lookup="exercise__academic_period__year",
-            ).filter(exercise__academic_period__isnull=False)
-            completed_exercises = results.count()
+            subject_exercises = exercises_by_subject_id.get(subject.id, [])
+            total_exercises = len(subject_exercises)
 
-            graded_subject_count = results.filter(score__isnull=False).count()
-            submitted_subject_count = results.filter(
-                status=StudentExerciseResult.Status.SUBMITTED
-            ).count()
-            subject_score_sum = sum(
-                float(result.score) for result in results if result.score is not None
+            results = getattr(enrollment, "filtered_results", [])
+            completed_exercises = len(results)
+
+            graded_results = [
+                result for result in results if result.score is not None
+            ]
+            graded_subject_count = len(graded_results)
+            submitted_subject_count = sum(
+                1
+                for result in results
+                if result.status == StudentExerciseResult.Status.SUBMITTED
             )
+            subject_score_sum = sum(float(result.score) for result in graded_results)
             subject_average_score = (
                 round(subject_score_sum / graded_subject_count, 2)
                 if graded_subject_count > 0
                 else 0
+            )
+
+            completed_subject_exercise_ids = {
+                result.exercise_id for result in results
+            }
+            completed_exercise_ids.update(completed_subject_exercise_ids)
+
+            pending_exercises_count = max(
+                total_exercises - len(completed_subject_exercise_ids),
+                0,
             )
 
             # Calcular porcentaje de completado
@@ -210,9 +263,14 @@ class StudentDashboardView(views.APIView):
                 else 0
             )
 
-            # Ejercicios pendientes de esta materia
-            completed_exercise_ids = results.values_list("exercise_id", flat=True)
-            pending_exercises = all_exercises.exclude(id__in=completed_exercise_ids)
+            enrollment_absences = getattr(enrollment, "prefetched_absences", [])
+            enrollment_total_absences = len(enrollment_absences)
+            enrollment_unjustified_absences = sum(
+                1 for absence in enrollment_absences if not absence.justified
+            )
+
+            total_absences += enrollment_total_absences
+            unjustified_absences += enrollment_unjustified_absences
 
             subjects_progress.append(
                 {
@@ -221,32 +279,24 @@ class StudentDashboardView(views.APIView):
                     "subject_code": subject.code,
                     "total_exercises": total_exercises,
                     "completed_exercises": completed_exercises,
-                    "pending_exercises": pending_exercises.count(),
+                    "pending_exercises": pending_exercises_count,
                     "completion_rate": completion_rate,
                     "graded_count": graded_subject_count,
                     "submitted_count": submitted_subject_count,
                     "average_score": subject_average_score,
-                    "total_absences": enrollment.absences.count(),
-                    "unjustified_absences": enrollment.absences.filter(
-                        justified=False
-                    ).count(),
+                    "total_absences": enrollment_total_absences,
+                    "unjustified_absences": enrollment_unjustified_absences,
                 }
             )
 
         # Ejercicios pendientes (todos)
-        all_enrolled_subjects = enrollments.values_list("subject_id", flat=True)
-        all_subject_exercises = Exercise.objects.filter(
-            subject_id__in=all_enrolled_subjects
-        ).select_related("subject")
-        all_subject_exercises = _filter_queryset_by_school_year_period(
-            all_subject_exercises,
-            active_school_year,
-            period_year_lookup="academic_period__year",
-        ).filter(academic_period__isnull=False)
-        completed_exercise_ids = all_results.values_list("exercise_id", flat=True)
-        pending_exercises_queryset = all_subject_exercises.exclude(
-            id__in=completed_exercise_ids
-        ).order_by("-id")[:10]
+        pending_exercises_pool = [
+            exercise
+            for exercise in all_subject_exercises
+            if exercise.id not in completed_exercise_ids
+        ]
+        pending_exercises_pool.sort(key=lambda exercise: exercise.id, reverse=True)
+        pending_exercises_queryset = pending_exercises_pool[:10]
 
         pending_exercises = []
         for exercise in pending_exercises_queryset:
@@ -264,8 +314,8 @@ class StudentDashboardView(views.APIView):
             )
 
         # Últimos resultados
-        recent_results = all_results.select_related(
-            "exercise__subject", "enrollment"
+        recent_results = all_results_queryset.select_related(
+            "exercise__subject", "enrollment__subject"
         ).order_by("-created_at")[:5]
         recent_results_data = []
         for result in recent_results:
@@ -281,16 +331,6 @@ class StudentDashboardView(views.APIView):
                 }
             )
 
-        # Respuesta
-        # Total absence stats across all subjects
-        total_absences = sum(
-            Absence.objects.filter(enrollment=e).count() for e in enrollments
-        )
-        unjustified_absences = sum(
-            Absence.objects.filter(enrollment=e, justified=False).count()
-            for e in enrollments
-        )
-
         return Response(
             {
                 "summary": {
@@ -298,8 +338,8 @@ class StudentDashboardView(views.APIView):
                     "graded_count": graded_count,
                     "submitted_count": submitted_count,
                     "average_score": average_score,
-                    "total_subjects": enrollments.count(),
-                    "total_pending": pending_exercises_queryset.count(),
+                    "total_subjects": len(enrollments),
+                    "total_pending": len(pending_exercises_pool),
                     "total_absences": total_absences,
                     "unjustified_absences": unjustified_absences,
                 },
