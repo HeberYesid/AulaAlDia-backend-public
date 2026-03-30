@@ -150,6 +150,12 @@ class TestCoursesNotificationsAPI:
         assert response_with_meta.data["offset"] == 0
         assert len(response_with_meta.data["results"]) == 2
 
+        capped_response = authenticated_client.get(
+            "/api/v1/courses/notifications/?limit=500&include_pagination_meta=1"
+        )
+        assert capped_response.status_code == 200
+        assert capped_response.data["limit"] == 100
+
     def test_student_sees_observation_notification_created_by_teacher(
         self,
         teacher_user,

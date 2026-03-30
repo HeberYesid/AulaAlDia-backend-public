@@ -112,7 +112,7 @@ AUTH_USER_MODEL = "accounts.User"
 
 # --- API pagination defaults ---
 API_DEFAULT_PAGE_SIZE = int(os.getenv("API_DEFAULT_PAGE_SIZE", "100"))
-API_MAX_PAGE_SIZE = int(os.getenv("API_MAX_PAGE_SIZE", "200"))
+API_MAX_PAGE_SIZE = int(os.getenv("API_MAX_PAGE_SIZE", "100"))
 
 # --- DRF & JWT ---
 REST_FRAMEWORK = {
@@ -200,6 +200,9 @@ ratelimit_default = "False" if IS_PYTEST_RUN else "True"
 RATELIMIT_ENABLE = os.getenv("RATELIMIT_ENABLE", ratelimit_default) == "True"
 RATELIMIT_USE_CACHE = os.getenv("RATELIMIT_USE_CACHE", "ratelimit")
 SUPPORT_ACCESS_MAX_MINUTES = int(os.getenv("SUPPORT_ACCESS_MAX_MINUTES", "120"))
+SUPPORT_CONTACT_EMAIL = os.getenv(
+    "SUPPORT_CONTACT_EMAIL", "support@aulaaldia.com"
+)
 
 # --- Cookie & Session Security ---
 SESSION_COOKIE_HTTPONLY = True

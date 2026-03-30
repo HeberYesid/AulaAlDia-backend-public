@@ -17,10 +17,14 @@ class AulaAlDiaUser(HttpUser):
     wait_time = between(1, 3)
 
     def on_start(self):
-        self.access_token = None
+        self.access_token = os.getenv("LOADTEST_ACCESS_TOKEN")
         self.active_tenant_id = os.getenv("LOADTEST_TENANT_ID")
         self.last_conversation_id = None
-        self._login()
+
+        # For read-heavy baselines, reuse a pre-generated token to avoid
+        # creating artificial write contention on login updates.
+        if not self.access_token:
+            self._login()
 
     def _auth_headers(self):
         headers = {}

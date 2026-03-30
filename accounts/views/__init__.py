@@ -45,6 +45,8 @@ from .tenant_users import (
     TenantUsersDetailView,
 )
 
+from .support import TenantSupportTicketsView
+
 __all__ = [
     "RegisterView",
     "LoginView",
@@ -76,4 +78,5 @@ __all__ = [
     "SupportAccessSessionView",
     "TenantUsersListCreateView",
     "TenantUsersDetailView",
+    "TenantSupportTicketsView",
 ]

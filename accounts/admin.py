@@ -11,6 +11,7 @@ from .models import (
     TeacherInvitationCode,
     TutorInvitationCode,
     ContactMessage,
+    SupportTicket,
     Tenant,
     TenantAccessAudit,
     GlobalSupportAccessAudit,
@@ -443,6 +444,102 @@ class ContactMessageAdmin(admin.ModelAdmin):
         self.message_user(request, f"{updated} mensaje(s) marcado(s) como no leído(s).")
 
     mark_as_unread.short_description = "Marcar como no leído"
+
+
+@admin.register(SupportTicket)
+class SupportTicketAdmin(admin.ModelAdmin):
+    """Tickets de atención al cliente creados por administradores institucionales."""
+
+    list_display = (
+        "id",
+        "tenant",
+        "subject",
+        "status",
+        "created_by_email",
+        "created_at",
+        "resolved_at",
+    )
+    list_filter = ("status", "tenant", "created_at")
+    search_fields = (
+        "subject",
+        "message",
+        "created_by_email",
+        "created_by__email",
+        "tenant__name",
+        "tenant__slug",
+    )
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+        "created_by",
+        "created_by_email",
+        "resolved_at",
+    )
+    list_per_page = 25
+    actions = ["mark_in_review", "mark_resolved", "reopen_tickets"]
+
+    fieldsets = (
+        (
+            "Contexto",
+            {
+                "fields": (
+                    "tenant",
+                    "created_by",
+                    "created_by_email",
+                    "status",
+                    "created_at",
+                    "updated_at",
+                    "resolved_at",
+                )
+            },
+        ),
+        (
+            "Contenido",
+            {
+                "fields": (
+                    "subject",
+                    "message",
+                )
+            },
+        ),
+    )
+
+    def _bulk_set_status(self, queryset, target_status):
+        updated = 0
+        for ticket in queryset:
+            if ticket.status == target_status:
+                continue
+            ticket.status = target_status
+            ticket.save(update_fields=["status", "resolved_at", "updated_at"])
+            updated += 1
+        return updated
+
+    def mark_in_review(self, request, queryset):
+        updated = self._bulk_set_status(queryset, SupportTicket.Status.IN_REVIEW)
+        self.message_user(
+            request,
+            f"{updated} ticket(s) marcados como En revisión.",
+        )
+
+    mark_in_review.short_description = "Marcar como En revisión"
+
+    def mark_resolved(self, request, queryset):
+        updated = self._bulk_set_status(queryset, SupportTicket.Status.RESOLVED)
+        self.message_user(
+            request,
+            f"{updated} ticket(s) marcados como Resueltos.",
+        )
+
+    mark_resolved.short_description = "Marcar como Resuelto"
+
+    def reopen_tickets(self, request, queryset):
+        updated = self._bulk_set_status(queryset, SupportTicket.Status.OPEN)
+        self.message_user(
+            request,
+            f"{updated} ticket(s) reabiertos.",
+        )
+
+    reopen_tickets.short_description = "Reabrir tickets (Abierto)"
 
 
 @admin.register(Tenant)

@@ -655,3 +655,56 @@ class ContactMessage(models.Model):
 
     def __str__(self):
         return f"{self.name} - {self.get_subject_display()} ({self.created_at.strftime('%Y-%m-%d')})"
+
+
+class SupportTicket(models.Model):
+    """Ticket de atención al cliente creado por administradores institucionales."""
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Abierto"
+        IN_REVIEW = "IN_REVIEW", "En revisión"
+        RESOLVED = "RESOLVED", "Resuelto"
+
+    tenant = models.ForeignKey(
+        "Tenant",
+        on_delete=models.CASCADE,
+        related_name="support_tickets",
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_support_tickets",
+    )
+    created_by_email = models.EmailField(blank=True, default="")
+    subject = models.CharField(max_length=180)
+    message = models.TextField()
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.OPEN,
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["tenant", "created_at"]),
+            models.Index(fields=["tenant", "status", "created_at"]),
+        ]
+        verbose_name = "Ticket de Atención al Cliente"
+        verbose_name_plural = "Tickets de Atención al Cliente"
+
+    def save(self, *args, **kwargs):
+        if self.status == self.Status.RESOLVED and self.resolved_at is None:
+            self.resolved_at = timezone.now()
+        elif self.status != self.Status.RESOLVED and self.resolved_at is not None:
+            self.resolved_at = None
+
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.tenant.slug} :: Ticket #{self.id} :: {self.subject}"

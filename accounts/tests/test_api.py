@@ -8,6 +8,7 @@ from accounts.models import (
     EmailVerificationCode,
     TeacherInvitationCode,
     Tenant,
+    SupportTicket,
     GlobalSupportAccessAudit,
     TenantCommercialAudit,
     TutorInvitationCode,
@@ -1478,3 +1479,171 @@ class TestTenantUsersManagementAPI:
         )
 
         assert response.status_code == 403
+
+
+@pytest.mark.django_db
+class TestTenantSupportTicketsAPI:
+    @patch("accounts.views.support.send_support_ticket_email")
+    def test_admin_can_create_support_ticket_in_own_tenant(
+        self,
+        mock_send_support_email,
+        api_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Soporte", slug="colegio-soporte")
+        assign_user_to_tenant(admin_user, tenant)
+        api_client.force_authenticate(user=admin_user)
+
+        response = api_client.post(
+            reverse("tenant-support-tickets"),
+            {
+                "subject": "Error al generar boletines",
+                "message": "No puedo generar boletines del periodo actual y necesito ayuda.",
+            },
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 201
+        created_ticket = SupportTicket.objects.get(id=response.data["id"])
+        assert created_ticket.tenant_id == tenant.id
+        assert created_ticket.created_by_id == admin_user.id
+        assert created_ticket.created_by_email == admin_user.email
+        assert created_ticket.status == SupportTicket.Status.OPEN
+        mock_send_support_email.assert_called_once_with(created_ticket)
+
+    def test_support_tickets_are_shared_between_admins_same_tenant(
+        self,
+        api_client,
+        admin_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Soporte Compartido",
+            slug="colegio-soporte-compartido",
+        )
+        assign_user_to_tenant(admin_user, tenant)
+
+        second_admin = create_user(
+            email="admin-second@example.com",
+            username="admin-second@example.com",
+            role=User.Roles.ADMIN,
+            is_staff=True,
+            is_superuser=False,
+        )
+        assign_user_to_tenant(second_admin, tenant)
+
+        first_ticket = SupportTicket.objects.create(
+            tenant=tenant,
+            created_by=admin_user,
+            created_by_email=admin_user.email,
+            subject="Incidente uno",
+            message="Primer incidente de soporte.",
+        )
+        second_ticket = SupportTicket.objects.create(
+            tenant=tenant,
+            created_by=second_admin,
+            created_by_email=second_admin.email,
+            subject="Incidente dos",
+            message="Segundo incidente de soporte.",
+        )
+
+        api_client.force_authenticate(user=admin_user)
+        response = api_client.get(
+            reverse("tenant-support-tickets"),
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 200
+        returned_ids = {item["id"] for item in response.data}
+        assert first_ticket.id in returned_ids
+        assert second_ticket.id in returned_ids
+
+    def test_admin_cannot_read_support_tickets_from_other_tenant(
+        self,
+        api_client,
+        admin_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        tenant_a = Tenant.objects.create(name="Colegio A", slug="soporte-colegio-a")
+        tenant_b = Tenant.objects.create(name="Colegio B", slug="soporte-colegio-b")
+
+        assign_user_to_tenant(admin_user, tenant_a)
+
+        admin_b = create_user(
+            email="admin-b@example.com",
+            username="admin-b@example.com",
+            role=User.Roles.ADMIN,
+            is_staff=True,
+            is_superuser=False,
+        )
+        assign_user_to_tenant(admin_b, tenant_b)
+
+        SupportTicket.objects.create(
+            tenant=tenant_a,
+            created_by=admin_user,
+            created_by_email=admin_user.email,
+            subject="Ticket A",
+            message="Mensaje A de soporte.",
+        )
+        ticket_b = SupportTicket.objects.create(
+            tenant=tenant_b,
+            created_by=admin_b,
+            created_by_email=admin_b.email,
+            subject="Ticket B",
+            message="Mensaje B de soporte.",
+        )
+
+        api_client.force_authenticate(user=admin_user)
+        response = api_client.get(
+            reverse("tenant-support-tickets"),
+            HTTP_X_TENANT_ID=str(tenant_a.public_id),
+        )
+
+        assert response.status_code == 200
+        returned_ids = {item["id"] for item in response.data}
+        assert ticket_b.id not in returned_ids
+
+    def test_non_admin_cannot_access_support_tickets(
+        self,
+        api_client,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Rol", slug="colegio-rol")
+        assign_user_to_tenant(teacher_user, tenant)
+        api_client.force_authenticate(user=teacher_user)
+
+        response = api_client.get(
+            reverse("tenant-support-tickets"),
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 403
+
+    def test_support_ticket_create_requires_valid_fields(
+        self,
+        api_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Validacion", slug="colegio-validacion")
+        assign_user_to_tenant(admin_user, tenant)
+        api_client.force_authenticate(user=admin_user)
+
+        response = api_client.post(
+            reverse("tenant-support-tickets"),
+            {
+                "subject": "A",
+                "message": "corto",
+            },
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+
+        assert response.status_code == 400
+        assert "subject" in response.data
+        assert "message" in response.data

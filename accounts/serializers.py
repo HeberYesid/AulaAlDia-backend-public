@@ -13,6 +13,7 @@ from rest_framework_simplejwt.exceptions import InvalidToken
 from .utils import send_verification_code_email, verify_turnstile_token, get_client_ip
 from .models import (
     ContactMessage,
+    SupportTicket,
     TeacherInvitationCode,
     Tenant,
     TenantCommercialAudit,
@@ -631,6 +632,73 @@ class ContactMessageSerializer(serializers.Serializer):
                 "El mensaje no puede exceder 2000 caracteres"
             )
         return value
+
+
+class SupportTicketCreateSerializer(serializers.Serializer):
+    subject = serializers.CharField(
+        required=True,
+        min_length=5,
+        max_length=180,
+        error_messages={
+            "required": "El asunto es obligatorio.",
+            "min_length": "El asunto debe tener al menos 5 caracteres.",
+            "max_length": "El asunto no puede exceder 180 caracteres.",
+        },
+    )
+    message = serializers.CharField(
+        required=True,
+        min_length=10,
+        max_length=4000,
+        error_messages={
+            "required": "El mensaje es obligatorio.",
+            "min_length": "El mensaje debe tener al menos 10 caracteres.",
+            "max_length": "El mensaje no puede exceder 4000 caracteres.",
+        },
+    )
+
+    def validate_subject(self, value):
+        subject = value.strip()
+        if not subject:
+            raise serializers.ValidationError("El asunto no puede estar vacío.")
+        return subject
+
+    def validate_message(self, value):
+        message = value.strip()
+        if not message:
+            raise serializers.ValidationError("El mensaje no puede estar vacío.")
+        return message
+
+
+class SupportTicketSerializer(serializers.ModelSerializer):
+    tenant_id = serializers.UUIDField(source="tenant.public_id", read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+
+    class Meta:
+        model = SupportTicket
+        fields = [
+            "id",
+            "tenant_id",
+            "created_by",
+            "created_by_name",
+            "created_by_email",
+            "subject",
+            "message",
+            "status",
+            "status_label",
+            "created_at",
+            "updated_at",
+            "resolved_at",
+        ]
+        read_only_fields = fields
+
+    def get_created_by_name(self, obj):
+        user = getattr(obj, "created_by", None)
+        if not user:
+            return obj.created_by_email or ""
+
+        full_name = f"{user.first_name} {user.last_name}".strip()
+        return full_name or user.email
 
 
 class GoogleLoginSerializer(serializers.Serializer):
