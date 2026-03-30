@@ -64,6 +64,28 @@ class User(AbstractUser):
         blank=True,
         help_text="Fin de la sesión temporal de soporte global",
     )
+    legal_consent_version = models.CharField(
+        max_length=40,
+        blank=True,
+        default="",
+        help_text="Versión de documentos legales aceptada durante el registro.",
+    )
+    legal_consent_accepted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Fecha y hora en la que se aceptaron términos y tratamiento de datos.",
+    )
+    legal_consent_ip = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        help_text="IP desde la que se aceptó el consentimiento legal.",
+    )
+    legal_consent_user_agent = models.CharField(
+        max_length=1000,
+        blank=True,
+        default="",
+        help_text="User-Agent reportado al aceptar el consentimiento legal.",
+    )
 
     def clean(self):
         super().clean()
@@ -643,6 +665,32 @@ class ContactMessage(models.Model):
         max_length=50, choices=Subject.choices, help_text="Asunto del mensaje"
     )
     message = models.TextField(help_text="Contenido del mensaje")
+    legal_consent_accepted = models.BooleanField(
+        default=False,
+        help_text="Confirma si el remitente autorizó el tratamiento de datos.",
+    )
+    legal_consent_version = models.CharField(
+        max_length=40,
+        blank=True,
+        default="",
+        help_text="Versión de documentos legales aceptada en el formulario de contacto.",
+    )
+    legal_consent_accepted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Fecha y hora de la aceptación legal en el formulario de contacto.",
+    )
+    legal_consent_ip = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        help_text="IP desde la que se envió el consentimiento legal del formulario.",
+    )
+    legal_consent_user_agent = models.CharField(
+        max_length=1000,
+        blank=True,
+        default="",
+        help_text="User-Agent reportado al enviar el consentimiento legal del formulario.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     is_read = models.BooleanField(
         default=False, help_text="Marca si el mensaje fue leído"

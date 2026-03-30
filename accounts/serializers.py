@@ -81,6 +81,25 @@ def _validate_turnstile_for_email(email, turnstile_token, request):
     logger.debug("Turnstile validado correctamente para %s", email)
 
 
+def _capture_legal_consent(attrs, request):
+    if attrs.get("legal_acceptance") is not True:
+        raise serializers.ValidationError(
+            {
+                "legal_acceptance": (
+                    "Debes aceptar la política de privacidad, términos y habeas data para continuar."
+                )
+            }
+        )
+
+    attrs["legal_consent_version"] = settings.LEGAL_CONSENT_VERSION
+    attrs["legal_consent_accepted_at"] = timezone.now()
+    attrs["legal_consent_ip"] = get_client_ip(request)
+    attrs["legal_consent_user_agent"] = (
+        request.META.get("HTTP_USER_AGENT", "")[:1000] if request else ""
+    )
+    return attrs
+
+
 def _validate_tenant_scoped_registration(attrs, request):
     email = attrs.get("email", "").lower().strip()
     turnstile_token = attrs.get("turnstile_token")
@@ -94,6 +113,7 @@ def _validate_tenant_scoped_registration(attrs, request):
             {"tenant": "Debes registrar el usuario desde una institución activa."}
         )
 
+    _capture_legal_consent(attrs, request)
     _validate_turnstile_for_email(email, turnstile_token, request)
     attrs["email"] = email
     attrs["tenant"] = tenant
@@ -108,6 +128,7 @@ def _validate_invitation_registration(attrs, request, invitation_model):
     if User.objects.filter(email=email).exists():
         raise serializers.ValidationError({"email": "Este email ya está registrado."})
 
+    _capture_legal_consent(attrs, request)
     _validate_turnstile_for_email(email, turnstile_token, request)
 
     related_fields = ["tenant"]
@@ -185,7 +206,12 @@ def _validate_invitation_registration(attrs, request, invitation_model):
 
 def _create_tenant_scoped_user(validated_data, role, *, send_verification=True):
     validated_data.pop("turnstile_token", None)
+    validated_data.pop("legal_acceptance", None)
     tenant = validated_data.pop("tenant")
+    legal_consent_version = validated_data.pop("legal_consent_version", "")
+    legal_consent_accepted_at = validated_data.pop("legal_consent_accepted_at", None)
+    legal_consent_ip = validated_data.pop("legal_consent_ip", None)
+    legal_consent_user_agent = validated_data.pop("legal_consent_user_agent", "")
 
     email = validated_data["email"].lower().strip()
     password = validated_data["password"]
@@ -200,6 +226,10 @@ def _create_tenant_scoped_user(validated_data, role, *, send_verification=True):
         role=role,
         tenant=tenant,
         active_tenant=tenant,
+        legal_consent_version=legal_consent_version,
+        legal_consent_accepted_at=legal_consent_accepted_at,
+        legal_consent_ip=legal_consent_ip,
+        legal_consent_user_agent=legal_consent_user_agent,
     )
     user.set_password(password)
     user.is_active = True
@@ -289,6 +319,7 @@ class RegisterSerializer(serializers.ModelSerializer):
     role = serializers.ChoiceField(
         choices=[User.Roles.STUDENT], default=User.Roles.STUDENT
     )
+    legal_acceptance = serializers.BooleanField(write_only=True, required=True)
     turnstile_token = serializers.CharField(write_only=True, required=True)
 
     class Meta:
@@ -299,6 +330,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "role",
+            "legal_acceptance",
             "turnstile_token",
         ]
 
@@ -509,6 +541,7 @@ class RegisterTeacherSerializer(serializers.ModelSerializer):
         write_only=True, validators=[validate_password_strength]
     )
     invitation_code = serializers.CharField(write_only=True, required=True)
+    legal_acceptance = serializers.BooleanField(write_only=True, required=True)
     turnstile_token = serializers.CharField(write_only=True, required=True)
 
     class Meta:
@@ -519,6 +552,7 @@ class RegisterTeacherSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "invitation_code",
+            "legal_acceptance",
             "turnstile_token",
         ]
 
@@ -535,6 +569,7 @@ class RegisterTutorSerializer(serializers.ModelSerializer):
         write_only=True, validators=[validate_password_strength]
     )
     invitation_code = serializers.CharField(write_only=True, required=True)
+    legal_acceptance = serializers.BooleanField(write_only=True, required=True)
     turnstile_token = serializers.CharField(write_only=True, required=True)
 
     class Meta:
@@ -545,6 +580,7 @@ class RegisterTutorSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "invitation_code",
+            "legal_acceptance",
             "turnstile_token",
         ]
 
@@ -599,6 +635,14 @@ class ContactMessageSerializer(serializers.Serializer):
         required=True,
         error_messages={"required": "Debes completar la verificación de seguridad"},
     )
+    legal_acceptance = serializers.BooleanField(
+        required=True,
+        error_messages={
+            "required": (
+                "Debes aceptar el tratamiento de datos personales para enviar el mensaje"
+            )
+        },
+    )
 
     def validate_email(self, value):
         """Validar formato de email"""
@@ -630,6 +674,13 @@ class ContactMessageSerializer(serializers.Serializer):
         if len(value) > 2000:
             raise serializers.ValidationError(
                 "El mensaje no puede exceder 2000 caracteres"
+            )
+        return value
+
+    def validate_legal_acceptance(self, value):
+        if value is not True:
+            raise serializers.ValidationError(
+                "Debes aceptar el tratamiento de datos personales para enviar el mensaje"
             )
         return value
 

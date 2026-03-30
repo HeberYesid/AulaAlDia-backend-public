@@ -388,19 +388,40 @@ class ContactMessageAdmin(admin.ModelAdmin):
         "name",
         "email",
         "subject_display",
+        "legal_consent_accepted",
         "message_preview",
         "created_at",
         "is_read",
     )
     list_filter = ("is_read", "subject", "created_at")
     search_fields = ("name", "email", "message")
-    readonly_fields = ("created_at", "message_formatted")
+    readonly_fields = (
+        "created_at",
+        "message_formatted",
+        "legal_consent_accepted",
+        "legal_consent_version",
+        "legal_consent_accepted_at",
+        "legal_consent_ip",
+        "legal_consent_user_agent",
+    )
     actions = ["mark_as_read", "mark_as_unread"]
     list_per_page = 20
 
     fieldsets = (
         ("Información del Remitente", {"fields": ("name", "email")}),
         ("Mensaje", {"fields": ("subject", "message_formatted")}),
+        (
+            "Consentimiento legal",
+            {
+                "fields": (
+                    "legal_consent_accepted",
+                    "legal_consent_version",
+                    "legal_consent_accepted_at",
+                    "legal_consent_ip",
+                    "legal_consent_user_agent",
+                )
+            },
+        ),
         ("Estado", {"fields": ("is_read", "created_at")}),
     )
 

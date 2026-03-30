@@ -34,6 +34,7 @@ class TestRegistrationAPI:
             "first_name": "New",
             "last_name": "Student",
             "role": "STUDENT",
+            "legal_acceptance": True,
             "turnstile_token": "fake_token",
         }
         response = api_client.post(
@@ -60,6 +61,7 @@ class TestRegistrationAPI:
             "first_name": "New",
             "last_name": "Student",
             "role": "STUDENT",
+            "legal_acceptance": True,
             "turnstile_token": "fake_token",
         }
 
@@ -81,6 +83,7 @@ class TestRegistrationAPI:
                 "first_name": "Teacher",
                 "last_name": "Public",
                 "role": "TEACHER",
+                "legal_acceptance": True,
                 "turnstile_token": "fake_token",
             },
             format="json",
@@ -105,6 +108,7 @@ class TestRegistrationAPI:
                 "first_name": "Tutor",
                 "last_name": "Public",
                 "role": "TUTOR",
+                "legal_acceptance": True,
                 "turnstile_token": "fake_token",
             },
             format="json",
@@ -170,6 +174,7 @@ class TestRegistrationAPI:
             "password": "testpass123",
             "first_name": "Test",
             "last_name": "User",
+            "legal_acceptance": True,
             "turnstile_token": "invalid_token",
         }
         response = api_client.post(url, data, format="json")
@@ -187,6 +192,7 @@ class TestRegistrationAPI:
             "password": "testpass123",
             "first_name": "Test",
             "last_name": "User",
+            "legal_acceptance": True,
             "turnstile_token": "fake_token",
         }
         response = api_client.post(url, data, format="json")
@@ -346,6 +352,7 @@ class TestTeacherRegistrationAPI:
             "first_name": "New",
             "last_name": "Teacher",
             "invitation_code": invitation.code,
+            "legal_acceptance": True,
             "turnstile_token": "fake_token",
         }
         response = api_client.post(
@@ -395,6 +402,7 @@ class TestTeacherRegistrationAPI:
                 "first_name": "New",
                 "last_name": "Tutor",
                 "invitation_code": invitation.code,
+                "legal_acceptance": True,
                 "turnstile_token": "fake_token",
             },
             format="json",
@@ -424,6 +432,7 @@ class TestTeacherRegistrationAPI:
                 "first_name": "Test",
                 "last_name": "Teacher",
                 "invitation_code": "INVALID123",
+                "legal_acceptance": True,
                 "turnstile_token": "fake_token",
             },
             format="json",

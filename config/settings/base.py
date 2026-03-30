@@ -203,6 +203,7 @@ SUPPORT_ACCESS_MAX_MINUTES = int(os.getenv("SUPPORT_ACCESS_MAX_MINUTES", "120"))
 SUPPORT_CONTACT_EMAIL = os.getenv(
     "SUPPORT_CONTACT_EMAIL", "support@aulaaldia.com"
 )
+LEGAL_CONSENT_VERSION = os.getenv("LEGAL_CONSENT_VERSION", "2026-03-30")
 
 # --- Cookie & Session Security ---
 SESSION_COOKIE_HTTPONLY = True

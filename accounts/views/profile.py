@@ -6,6 +6,8 @@ from rest_framework.response import Response
 from rest_framework import status, permissions, serializers
 
 from django.contrib.auth import get_user_model
+from django.conf import settings
+from django.utils import timezone
 
 from drf_spectacular.utils import (
     extend_schema,
@@ -204,6 +206,11 @@ class ContactMessageView(APIView):
             email=serializer.validated_data["email"],
             subject=serializer.validated_data["subject"],
             message=serializer.validated_data["message"],
+            legal_consent_accepted=serializer.validated_data["legal_acceptance"],
+            legal_consent_version=settings.LEGAL_CONSENT_VERSION,
+            legal_consent_accepted_at=timezone.now(),
+            legal_consent_ip=remote_ip,
+            legal_consent_user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000],
         )
 
         return Response(
