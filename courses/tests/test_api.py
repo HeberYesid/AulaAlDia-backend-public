@@ -5,6 +5,7 @@ from courses.models import (
     Subject,
     Enrollment,
     Exercise,
+    Absence,
     StudentExerciseResult,
     SchoolYear,
 )
@@ -244,6 +245,67 @@ class TestEnrollmentAPI:
 
         assert response.status_code == 200
         assert len(response.data["enrollments"]) == 2
+
+    def test_list_my_enrollments_includes_stats_counts(
+        self,
+        authenticated_client,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Enrollments Stats", slug="colegio-enrollments-stats"
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
+        )
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            student=student_user,
+            subject=subject,
+        )
+
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            subject=subject,
+            name="Ex 1",
+            order=1,
+        )
+        StudentExerciseResult.objects.create(
+            tenant=tenant,
+            enrollment=enrollment,
+            exercise=exercise,
+            status=StudentExerciseResult.Status.SUBMITTED,
+            score=4.5,
+        )
+        Absence.objects.create(
+            tenant=tenant,
+            enrollment=enrollment,
+            date="2026-02-10",
+            justified=False,
+        )
+
+        authenticated_client.force_authenticate(user=student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        response = authenticated_client.get(reverse("my-enrollments"))
+
+        assert response.status_code == 200
+        assert len(response.data["enrollments"]) == 1
+
+        stats = response.data["enrollments"][0]["stats"]
+        assert stats["graded_count"] == 1
+        assert stats["submitted_count"] == 1
+        assert stats["average_score"] == 4.5
+        assert stats["total_absences"] == 1
+        assert stats["unjustified_absences"] == 1
 
     def test_cannot_enroll_twice(
         self,
