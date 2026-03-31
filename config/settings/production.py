@@ -2,7 +2,7 @@
 Production settings.
 Active when DJANGO_ENV=production.
 Requires the following environment variables to be set:
-  DJANGO_SECRET_KEY, DATABASE_URL, CORS_ALLOWED_ORIGINS
+    DJANGO_SECRET_KEY, DATABASE_URL, CORS_ALLOWED_ORIGINS, DJANGO_ALLOWED_HOSTS
 """
 
 import dj_database_url
@@ -12,8 +12,22 @@ from .base import *
 DEBUG = False
 
 # --- Hosts ---
-_allowed_hosts_env = os.getenv("DJANGO_ALLOWED_HOSTS", "")
-ALLOWED_HOSTS = [h.strip() for h in _allowed_hosts_env.split(",") if h.strip()] or ["*"]
+_allowed_hosts_env = os.getenv("DJANGO_ALLOWED_HOSTS", "").strip()
+if not _allowed_hosts_env:
+    raise RuntimeError(
+        "DJANGO_ALLOWED_HOSTS environment variable is required in production."
+    )
+
+ALLOWED_HOSTS = [h.strip() for h in _allowed_hosts_env.split(",") if h.strip()]
+if not ALLOWED_HOSTS:
+    raise RuntimeError(
+        "DJANGO_ALLOWED_HOSTS must include at least one valid host in production."
+    )
+
+if "*" in ALLOWED_HOSTS:
+    raise RuntimeError(
+        "DJANGO_ALLOWED_HOSTS cannot include wildcard '*' in production."
+    )
 
 # Add Railway dynamic domain if present
 _railway_domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
@@ -88,7 +102,7 @@ if _railway_domain:
 # --- Cookie Security (HTTPS) ---
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
-SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "False") == "True"
+SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "True").strip().lower() == "true"
 SECURE_HSTS_SECONDS = 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True
