@@ -221,14 +221,26 @@ X_FRAME_OPTIONS = "DENY"
 
 # --- Content Security Policy ---
 _DEFAULT_SRC = ("'self'",)
+_DJANGO_ENV = os.getenv("DJANGO_ENV", "local").strip().lower()
+_IS_PRODUCTION_ENV = _DJANGO_ENV == "production"
+_ALLOW_UNSAFE_INLINE_SCRIPTS = (
+    os.getenv(
+        "CSP_ALLOW_UNSAFE_INLINE_SCRIPTS",
+        "False" if _IS_PRODUCTION_ENV else "True",
+    )
+    .strip()
+    .lower()
+    == "true"
+)
 _SCRIPT_SRC = (
     "'self'",
-    "'unsafe-inline'",
-    "'unsafe-eval'",
     "https://accounts.google.com",
     "https://cdn.jsdelivr.net",
     "https://aulaaldia-production-2b1d.up.railway.app",
 )
+if _ALLOW_UNSAFE_INLINE_SCRIPTS:
+    _SCRIPT_SRC = ("'unsafe-inline'", *_SCRIPT_SRC)
+
 _STYLE_SRC = (
     "'self'",
     "'unsafe-inline'",
