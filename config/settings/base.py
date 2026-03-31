@@ -115,6 +115,12 @@ AUTH_USER_MODEL = "accounts.User"
 API_DEFAULT_PAGE_SIZE = int(os.getenv("API_DEFAULT_PAGE_SIZE", "100"))
 API_MAX_PAGE_SIZE = int(os.getenv("API_MAX_PAGE_SIZE", "100"))
 
+# --- CSV upload safety limits ---
+CSV_UPLOAD_MAX_FILE_SIZE_BYTES = int(
+    os.getenv("CSV_UPLOAD_MAX_FILE_SIZE_BYTES", str(2 * 1024 * 1024))
+)
+CSV_UPLOAD_MAX_ROWS = int(os.getenv("CSV_UPLOAD_MAX_ROWS", "5000"))
+
 # --- DRF & JWT ---
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (

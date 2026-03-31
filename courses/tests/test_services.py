@@ -77,6 +77,39 @@ class TestProcessEnrollmentsCSV:
         assert result["existed"] == 1
         assert len(result["errors"]) == 1
 
+    @pytest.mark.django_db
+    def test_enrollments_csv_invalid_email(self, test_subject):
+        csv_content = "email,first_name,last_name\ninvalid-email,John,Doe\nvalid@test.com,Jane,Doe"
+        file_obj = io.BytesIO(csv_content.encode("utf-8"))
+
+        result = process_enrollments_csv(test_subject, file_obj)
+
+        assert result["created"] == 1
+        assert len(result["errors"]) == 1
+        assert "Email inválido" in result["errors"][0]["error"]
+
+    @pytest.mark.django_db
+    def test_enrollments_csv_rejects_too_many_rows(self, test_subject, settings):
+        settings.CSV_UPLOAD_MAX_ROWS = 1
+        csv_content = "email\nstudent1@test.com\nstudent2@test.com"
+        file_obj = io.BytesIO(csv_content.encode("utf-8"))
+
+        with pytest.raises(ValidationError) as exc:
+            process_enrollments_csv(test_subject, file_obj)
+
+        assert "máximo de 1 filas" in str(exc.value)
+
+    @pytest.mark.django_db
+    def test_enrollments_csv_rejects_oversized_file(self, test_subject, settings):
+        settings.CSV_UPLOAD_MAX_FILE_SIZE_BYTES = 10
+        csv_content = "email\nstudent1@test.com\n"
+        file_obj = io.BytesIO(csv_content.encode("utf-8"))
+
+        with pytest.raises(ValidationError) as exc:
+            process_enrollments_csv(test_subject, file_obj)
+
+        assert "excede el tamaño máximo" in str(exc.value)
+
 class TestNormalizeResultScore:
     
     @pytest.mark.django_db
@@ -163,3 +196,59 @@ student2@test.com,Ex 1,4.5, # user exists but not enrolled
         
         assert result["created"] == 0
         assert len(result["errors"]) == 4
+
+    @pytest.mark.django_db
+    @patch("courses.services.get_grade_bounds_for_tenant")
+    def test_results_csv_invalid_student_email_format(self, mock_get_bounds, setup_data):
+        mock_get_bounds.return_value = (0.0, 5.0)
+        test_subject, student_user, _ = setup_data
+
+        csv_content = (
+            "student_email,exercise_name,score,comment\n"
+            "bad-email,Ex 1,4.5,invalid\n"
+            f"{student_user.email},Ex 1,4.7,ok\n"
+        )
+        file_obj = io.BytesIO(csv_content.encode("utf-8"))
+
+        result = process_results_csv(test_subject, file_obj)
+
+        assert result["created"] == 1
+        assert len(result["errors"]) == 1
+        assert "Email de estudiante inválido" in result["errors"][0]["error"]
+
+    @pytest.mark.django_db
+    @patch("courses.services.get_grade_bounds_for_tenant")
+    def test_results_csv_rejects_too_many_rows(self, mock_get_bounds, setup_data, settings):
+        mock_get_bounds.return_value = (0.0, 5.0)
+        settings.CSV_UPLOAD_MAX_ROWS = 1
+        test_subject, student_user, _ = setup_data
+
+        csv_content = (
+            "student_email,exercise_name,score\n"
+            f"{student_user.email},Ex 1,4.5\n"
+            f"{student_user.email},Ex 2,4.2\n"
+        )
+        file_obj = io.BytesIO(csv_content.encode("utf-8"))
+
+        with pytest.raises(ValidationError) as exc:
+            process_results_csv(test_subject, file_obj)
+
+        assert "máximo de 1 filas" in str(exc.value)
+
+    @pytest.mark.django_db
+    @patch("courses.services.get_grade_bounds_for_tenant")
+    def test_results_csv_rejects_long_exercise_name(self, mock_get_bounds, setup_data):
+        mock_get_bounds.return_value = (0.0, 5.0)
+        test_subject, student_user, _ = setup_data
+        long_name = "E" * 201
+        csv_content = (
+            "student_email,exercise_name,score\n"
+            f"{student_user.email},{long_name},4.5\n"
+        )
+        file_obj = io.BytesIO(csv_content.encode("utf-8"))
+
+        result = process_results_csv(test_subject, file_obj)
+
+        assert result["created"] == 0
+        assert len(result["errors"]) == 1
+        assert "exercise_name excede el máximo" in result["errors"][0]["error"]

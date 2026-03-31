@@ -2,7 +2,10 @@ from __future__ import annotations
 import csv
 import io
 from typing import Dict, Any, Union
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.validators import validate_email
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError
 from .models import (
     Enrollment,
@@ -16,6 +19,96 @@ from .models import (
 )
 
 User = get_user_model()
+
+DEFAULT_CSV_UPLOAD_MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024
+DEFAULT_CSV_UPLOAD_MAX_ROWS = 5000
+_USER_FIRST_NAME_MAX_LENGTH = User._meta.get_field("first_name").max_length or 150
+_USER_LAST_NAME_MAX_LENGTH = User._meta.get_field("last_name").max_length or 150
+
+
+def _csv_upload_limits() -> tuple[int, int]:
+    max_file_size_bytes = int(
+        getattr(
+            settings,
+            "CSV_UPLOAD_MAX_FILE_SIZE_BYTES",
+            DEFAULT_CSV_UPLOAD_MAX_FILE_SIZE_BYTES,
+        )
+    )
+    max_rows = int(getattr(settings, "CSV_UPLOAD_MAX_ROWS", DEFAULT_CSV_UPLOAD_MAX_ROWS))
+    return max_file_size_bytes, max_rows
+
+
+def _read_csv_text(file_obj, *, max_file_size_bytes: int) -> str:
+    declared_size = getattr(file_obj, "size", None)
+    if declared_size is not None and declared_size > max_file_size_bytes:
+        raise ValidationError(
+            {
+                "detail": (
+                    f"El archivo CSV excede el tamaño máximo permitido de "
+                    f"{max_file_size_bytes} bytes."
+                )
+            }
+        )
+
+    content = file_obj.read()
+    if isinstance(content, str):
+        decoded = content
+        measured_size = len(decoded.encode("utf-8"))
+    else:
+        measured_size = len(content)
+        if measured_size > max_file_size_bytes:
+            raise ValidationError(
+                {
+                    "detail": (
+                        f"El archivo CSV excede el tamaño máximo permitido de "
+                        f"{max_file_size_bytes} bytes."
+                    )
+                }
+            )
+        try:
+            decoded = content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValidationError(
+                {
+                    "detail": (
+                        "No se pudo decodificar el CSV. Usa codificación UTF-8 "
+                        "(con o sin BOM)."
+                    )
+                }
+            ) from exc
+
+    if declared_size is None and measured_size > max_file_size_bytes:
+        raise ValidationError(
+            {
+                "detail": (
+                    f"El archivo CSV excede el tamaño máximo permitido de "
+                    f"{max_file_size_bytes} bytes."
+                )
+            }
+        )
+
+    return decoded
+
+
+def _ensure_required_columns(reader: csv.DictReader, required_columns: set[str], *, detail: str):
+    if not reader.fieldnames:
+        raise ValidationError({"detail": detail})
+
+    normalized_fieldnames = [c.strip().lower() for c in reader.fieldnames]
+    if not required_columns.issubset(set(normalized_fieldnames)):
+        raise ValidationError({"detail": detail})
+
+
+def _is_empty_csv_row(row: dict) -> bool:
+    return all(not (value or "").strip() for value in row.values())
+
+
+def _is_valid_email(email: str) -> bool:
+    try:
+        validate_email(email)
+    except DjangoValidationError:
+        return False
+    return True
 
 
 def _get_active_school_year_for_subject_or_course_subject(
@@ -59,28 +152,72 @@ def process_enrollments_csv(
         subject_or_course_subject
     )
 
-    decoded = file_obj.read().decode("utf-8", errors="ignore")
+    max_file_size_bytes, max_rows = _csv_upload_limits()
+    decoded = _read_csv_text(file_obj, max_file_size_bytes=max_file_size_bytes)
     reader = csv.DictReader(io.StringIO(decoded))
 
     required_cols = {"email"}
-    fieldnames = [c.strip().lower() for c in (reader.fieldnames or [])]
-    if not required_cols.issubset(set(fieldnames)):
+    _ensure_required_columns(
+        reader,
+        required_cols,
+        detail="CSV inválido. Debe tener columnas: email, (opcional) first_name, last_name.",
+    )
+
+    rows = []
+    for row_num, row in enumerate(reader, start=2):
+        if _is_empty_csv_row(row):
+            continue
+        rows.append((row_num, row))
+
+    if len(rows) > max_rows:
         raise ValidationError(
             {
-                "detail": "CSV inválido. Debe tener columnas: email, (opcional) first_name, last_name."
+                "detail": (
+                    "El CSV excede el máximo de "
+                    f"{max_rows} filas de datos permitidas."
+                )
             }
         )
 
     created, existed, errors = 0, 0, []
 
-    for i, row in enumerate(reader, start=2):
+    for i, row in rows:
+
         email = (row.get("email") or "").strip().lower()
         if not email:
             errors.append({"row": i, "error": "Email vacío"})
             continue
 
+        if not _is_valid_email(email):
+            errors.append({"row": i, "error": "Email inválido"})
+            continue
+
         first_name = (row.get("first_name") or "").strip()
         last_name = (row.get("last_name") or "").strip()
+
+        if len(first_name) > _USER_FIRST_NAME_MAX_LENGTH:
+            errors.append(
+                {
+                    "row": i,
+                    "error": (
+                        "first_name excede el máximo permitido de "
+                        f"{_USER_FIRST_NAME_MAX_LENGTH} caracteres"
+                    ),
+                }
+            )
+            continue
+
+        if len(last_name) > _USER_LAST_NAME_MAX_LENGTH:
+            errors.append(
+                {
+                    "row": i,
+                    "error": (
+                        "last_name excede el máximo permitido de "
+                        f"{_USER_LAST_NAME_MAX_LENGTH} caracteres"
+                    ),
+                }
+            )
+            continue
 
         # Create or verify user exists
         student, _ = User.objects.get_or_create(
@@ -175,19 +312,35 @@ def process_results_csv(
                 }
             )
 
-    decoded = file_obj.read().decode("utf-8", errors="ignore")
+    max_file_size_bytes, max_rows = _csv_upload_limits()
+    decoded = _read_csv_text(file_obj, max_file_size_bytes=max_file_size_bytes)
     reader = csv.DictReader(io.StringIO(decoded))
 
     required = {"student_email", "exercise_name", "score"}
-    fieldnames = [c.strip().lower() for c in (reader.fieldnames or [])]
-    if not required.issubset(set(fieldnames)):
+    _ensure_required_columns(
+        reader,
+        required,
+        detail="CSV inválido. Debe tener columnas: student_email, exercise_name, score.",
+    )
+
+    rows = []
+    for row_num, row in enumerate(reader, start=2):
+        if _is_empty_csv_row(row):
+            continue
+        rows.append((row_num, row))
+
+    if len(rows) > max_rows:
         raise ValidationError(
             {
-                "detail": "CSV inválido. Debe tener columnas: student_email, exercise_name, score."
+                "detail": (
+                    "El CSV excede el máximo de "
+                    f"{max_rows} filas de datos permitidas."
+                )
             }
         )
 
     created, updated, skipped, errors = 0, 0, 0, []
+    exercise_name_max_length = Exercise._meta.get_field("name").max_length or 200
 
     # Pre-fetch exercises to minimize DB hits
     exercise_cache: Dict[str, Exercise] = {
@@ -195,7 +348,8 @@ def process_results_csv(
     }
 
     is_course_subject = isinstance(subject_or_course_subject, CourseSubject)
-    for i, row in enumerate(reader, start=2):
+    for i, row in rows:
+
         email = (row.get("student_email") or "").strip().lower()
         ex_name = (row.get("exercise_name") or "").strip()
         score_val = normalize_result_score(row.get("score"), subject_or_course_subject)
@@ -203,6 +357,22 @@ def process_results_csv(
 
         if not email or not ex_name or score_val is None:
             errors.append({"row": i, "error": "Datos inválidos en columnas requeridas"})
+            continue
+
+        if not _is_valid_email(email):
+            errors.append({"row": i, "error": "Email de estudiante inválido"})
+            continue
+
+        if len(ex_name) > exercise_name_max_length:
+            errors.append(
+                {
+                    "row": i,
+                    "error": (
+                        "exercise_name excede el máximo permitido de "
+                        f"{exercise_name_max_length} caracteres"
+                    ),
+                }
+            )
             continue
 
         try:
@@ -232,7 +402,7 @@ def process_results_csv(
             exercise_kwargs = {
                 "tenant": tenant,
                 "name": ex_name,
-                "order": subject_or_course_subject.exercises.count(),
+                "order": len(exercise_cache) + 1,
             }
             if active_period is not None:
                 exercise_kwargs["academic_period"] = active_period
