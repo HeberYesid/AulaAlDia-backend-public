@@ -685,6 +685,42 @@ class ContactMessageSerializer(serializers.Serializer):
         return value
 
 
+class WaitlistEntrySerializer(serializers.Serializer):
+    """Serializer para altas en la waitlist pública de la landing."""
+
+    name = serializers.CharField(
+        max_length=120,
+        required=True,
+        error_messages={
+            "required": "El nombre es obligatorio.",
+            "max_length": "El nombre no puede exceder 120 caracteres.",
+        },
+    )
+    email = serializers.EmailField(
+        required=True,
+        error_messages={
+            "required": "El correo electrónico es obligatorio.",
+            "invalid": "Ingresa un correo electrónico válido.",
+        },
+    )
+
+    def validate_name(self, value):
+        name = value.strip()
+        if not name:
+            raise serializers.ValidationError("El nombre no puede estar vacío.")
+        if len(name) < 2:
+            raise serializers.ValidationError(
+                "El nombre debe tener al menos 2 caracteres."
+            )
+        return name
+
+    def validate_email(self, value):
+        email = value.lower().strip()
+        if not email:
+            raise serializers.ValidationError("El correo electrónico es obligatorio.")
+        return email
+
+
 class SupportTicketCreateSerializer(serializers.Serializer):
     subject = serializers.CharField(
         required=True,

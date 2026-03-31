@@ -11,6 +11,7 @@ from .models import (
     TeacherInvitationCode,
     TutorInvitationCode,
     ContactMessage,
+    WaitlistEntry,
     SupportTicket,
     Tenant,
     TenantAccessAudit,
@@ -465,6 +466,18 @@ class ContactMessageAdmin(admin.ModelAdmin):
         self.message_user(request, f"{updated} mensaje(s) marcado(s) como no leído(s).")
 
     mark_as_unread.short_description = "Marcar como no leído"
+
+
+@admin.register(WaitlistEntry)
+class WaitlistEntryAdmin(admin.ModelAdmin):
+    """Registros de la waitlist pública de la landing."""
+
+    list_display = ("id", "name", "email", "created_at")
+    list_filter = ("created_at",)
+    search_fields = ("name", "email")
+    readonly_fields = ("created_at",)
+    ordering = ("-created_at",)
+    list_per_page = 25
 
 
 @admin.register(SupportTicket)

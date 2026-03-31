@@ -21,6 +21,7 @@ from .profile import (
     ProfileView,
     CheckUserExistsView,
     ContactMessageView,
+    WaitlistJoinView,
 )
 
 from .invitations import (
@@ -65,6 +66,7 @@ __all__ = [
     "ProfileView",
     "CheckUserExistsView",
     "ContactMessageView",
+    "WaitlistJoinView",
     "TeacherInvitationDetailView",
     "TutorInvitationDetailView",
     "StudentTutorInvitationView",

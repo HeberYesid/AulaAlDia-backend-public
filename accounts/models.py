@@ -705,6 +705,26 @@ class ContactMessage(models.Model):
         return f"{self.name} - {self.get_subject_display()} ({self.created_at.strftime('%Y-%m-%d')})"
 
 
+class WaitlistEntry(models.Model):
+    """Registro de interesados en la waitlist pública de la landing."""
+
+    name = models.CharField(max_length=120, help_text="Nombre de la persona interesada")
+    email = models.EmailField(
+        unique=True,
+        help_text="Correo único para seguimiento de la waitlist.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["created_at"])]
+        verbose_name = "Registro de Waitlist"
+        verbose_name_plural = "Registros de Waitlist"
+
+    def __str__(self):
+        return f"{self.email} ({self.created_at.strftime('%Y-%m-%d')})"
+
+
 class SupportTicket(models.Model):
     """Ticket de atención al cliente creado por administradores institucionales."""
 

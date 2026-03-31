@@ -190,6 +190,61 @@ class TestRateLimitRegister:
 
 
 @pytest.mark.django_db
+class TestRateLimitWaitlist:
+    """Test rate limiting on public waitlist endpoint."""
+
+    def test_waitlist_allows_10_attempts(self, api_client):
+        url = reverse("waitlist")
+        request_meta = {
+            "REMOTE_ADDR": "203.0.113.80",
+            "HTTP_X_FORWARDED_FOR": "203.0.113.80",
+        }
+
+        for i in range(10):
+            response = api_client.post(
+                url,
+                {
+                    "name": f"Waitlist User {i}",
+                    "email": f"waitlist-{i}@example.com",
+                },
+                format="json",
+                **request_meta,
+            )
+            assert response.status_code != status.HTTP_429_TOO_MANY_REQUESTS
+
+    def test_waitlist_blocks_11th_attempt(self, api_client):
+        url = reverse("waitlist")
+        request_meta = {
+            "REMOTE_ADDR": "203.0.113.81",
+            "HTTP_X_FORWARDED_FOR": "203.0.113.81",
+        }
+
+        for i in range(10):
+            api_client.post(
+                url,
+                {
+                    "name": f"Waitlist User {i}",
+                    "email": f"waitlist-block-{i}@example.com",
+                },
+                format="json",
+                **request_meta,
+            )
+
+        blocked_response = api_client.post(
+            url,
+            {
+                "name": "Waitlist Block",
+                "email": "waitlist-block-extra@example.com",
+            },
+            format="json",
+            **request_meta,
+        )
+
+        assert blocked_response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert blocked_response.json()["error"] == "rate_limit_exceeded"
+
+
+@pytest.mark.django_db
 class TestRateLimitVerifyCode:
     """Test rate limiting on code verification endpoint"""
 

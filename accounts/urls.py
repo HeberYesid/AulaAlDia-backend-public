@@ -16,6 +16,7 @@ from .views import (
     ResetPasswordView,
     CheckUserExistsView,
     ContactMessageView,
+    WaitlistJoinView,
     GoogleLoginView,
     CompleteGoogleRegistrationView,
     TenantProvisionView,
@@ -71,6 +72,7 @@ urlpatterns = [
     path("reset-password/", ResetPasswordView.as_view(), name="reset-password"),
     path("check-user-exists/", CheckUserExistsView.as_view(), name="check-user-exists"),
     path("contact/", ContactMessageView.as_view(), name="contact"),
+    path("waitlist/", WaitlistJoinView.as_view(), name="waitlist"),
     path(
         "support-access/session/",
         SupportAccessSessionView.as_view(),
