@@ -21,9 +21,9 @@ from courses.models import (
     Enrollment,
     Exercise,
     StudentExerciseResult,
-    Notification,
 )
 from accounts.models import Tenant
+from notifications.models import Notification
 
 User = get_user_model()
 
@@ -618,11 +618,11 @@ class TestNotificationSerializer:
     def test_serialize_notification(self, student_user):
         """Test serializing a notification"""
         notification = Notification.objects.create(
-            user=student_user,
-            notification_type="INFO",
+            recipient=student_user,
+            type=Notification.Type.GENERAL,
             title="Test Notification",
             message="This is a test",
-            link="/test",
+            link_url="/test",
         )
 
         serializer = NotificationSerializer(notification)
@@ -630,15 +630,16 @@ class TestNotificationSerializer:
 
         assert data["title"] == "Test Notification"
         assert data["message"] == "This is a test"
-        assert data["notification_type"] == "INFO"
+        assert data["notification_type"] == Notification.Type.GENERAL
+        assert data["link"] == "/test"
         assert data["is_read"] is False
         assert "time_ago" in data
 
     def test_time_ago_field_recent(self, student_user):
         """Test time_ago field for recent notification"""
         notification = Notification.objects.create(
-            user=student_user,
-            notification_type="INFO",
+            recipient=student_user,
+            type=Notification.Type.GENERAL,
             title="Recent",
             message="Just now",
         )
@@ -656,7 +657,10 @@ class TestNotificationSerializer:
         from datetime import timedelta
 
         notification = Notification.objects.create(
-            user=student_user, notification_type="INFO", title="Old", message="Long ago"
+            recipient=student_user,
+            type=Notification.Type.GENERAL,
+            title="Old",
+            message="Long ago",
         )
 
         # Manually set created_at to past

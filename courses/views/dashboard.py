@@ -1,7 +1,7 @@
 """Student dashboard and notification views."""
 
 from django.db.models import Count, Prefetch, Q, Sum
-from rest_framework import viewsets, permissions, status, decorators, views
+from rest_framework import viewsets, permissions, decorators, views
 from rest_framework.response import Response
 
 from courses.models import (
@@ -9,16 +9,16 @@ from courses.models import (
     Exercise,
     StudentExerciseResult,
     Absence,
-    Notification,
 )
 from courses.serializers import NotificationSerializer
+from notifications.models import Notification
 
 from .helpers import (
     _active_tenant_for_request,
     _active_school_year_for_request,
     _filter_queryset_by_school_year_datetime,
     _filter_queryset_by_school_year_period,
-    _tenant_scope_or_none,
+    _is_global_support_user,
 )
 
 
@@ -32,31 +32,67 @@ class NotificationViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        """Return notifications for the current user"""
+        """Return notifications for the current user."""
         role = getattr(self.request.user, "role", None)
-        require_active_tenant = (
-            role in {"TEACHER", "ADMIN", "TUTOR"}
-            and self.action
-            in {"list", "mark_all_read", "mark_read", "unread_count", "delete_all"}
+        active_tenant = _active_tenant_for_request(self.request)
+
+        if active_tenant is None and not _is_global_support_user(self.request.user):
+            return Notification.objects.none()
+
+        if role in {"TEACHER", "ADMIN", "TUTOR"} and not _is_global_support_user(
+            self.request.user
+        ):
+            _active_school_year_for_request(
+                self.request,
+                require_active_school_year=True,
+            )
+
+        return Notification.objects.filter(recipient=self.request.user).order_by(
+            "-created_at"
         )
-        qs = Notification.objects.filter(user=self.request.user)
-        qs = _tenant_scope_or_none(
-            qs,
-            "tenant",
-            self.request,
-            require_active_tenant=require_active_tenant,
-            require_active_school_year=True,
-        )
-        active_school_year = _active_school_year_for_request(
-            self.request,
-            require_active_school_year=True,
-        )
-        qs = _filter_queryset_by_school_year_datetime(
-            qs,
-            active_school_year,
-            datetime_lookup="created_at",
-        )
-        return qs.order_by("-created_at")
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.get_queryset()
+        total_count = queryset.count()
+
+        def _parse_non_negative_int(raw_value, default_value):
+            try:
+                parsed_value = int(raw_value)
+            except (TypeError, ValueError):
+                return default_value
+            return max(parsed_value, 0)
+
+        limit = _parse_non_negative_int(request.query_params.get("limit"), 100)
+        limit = min(limit, 100)
+        offset = _parse_non_negative_int(request.query_params.get("offset"), 0)
+
+        paginated_queryset = queryset[offset : offset + limit]
+        serializer = self.get_serializer(paginated_queryset, many=True)
+
+        include_meta = str(
+            request.query_params.get("include_pagination_meta", "")
+        ).lower() in {"1", "true", "yes"}
+
+        next_offset = offset + limit if (offset + limit) < total_count else None
+
+        if include_meta:
+            response = Response(
+                {
+                    "count": total_count,
+                    "limit": limit,
+                    "offset": offset,
+                    "next_offset": next_offset,
+                    "results": serializer.data,
+                }
+            )
+        else:
+            response = Response(serializer.data)
+
+        response["X-Total-Count"] = str(total_count)
+        response["X-Limit"] = str(limit)
+        response["X-Offset"] = str(offset)
+        response["X-Next-Offset"] = "" if next_offset is None else str(next_offset)
+        return response
 
     def get_permissions(self):
         # Users can only list and update their own notifications

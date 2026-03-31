@@ -8,6 +8,8 @@ class Notification(models.Model):
     class Type(models.TextChoices):
         ENROLLMENT_CREATED = "ENROLLMENT_CREATED", "Inscripción creada"
         RESULTS_UPDATED = "RESULTS_UPDATED", "Resultados actualizados"
+        OBSERVATION_CREATED = "OBSERVATION_CREATED", "Observación creada"
+        ABSENCE_RECORDED = "ABSENCE_RECORDED", "Falta registrada"
         REPORT_READY = "REPORT_READY", "Reporte listo"
         NEW_MESSAGE = "NEW_MESSAGE", "Nuevo mensaje"
         GENERAL = "GENERAL", "General"

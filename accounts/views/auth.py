@@ -20,7 +20,7 @@ from google.auth.transport import requests as google_requests
 from drf_spectacular.utils import extend_schema, OpenApiTypes
 
 from accounts.models import EmailVerificationCode, TenantAccessAudit
-from courses.models import Notification
+from notifications.models import Notification
 from accounts.serializers import (
     RegisterSerializer,
     LoginSerializer,
@@ -311,8 +311,8 @@ class ChangePasswordView(APIView):
 
         # Crear notificación de seguridad
         Notification.objects.create(
-            user=user,
-            notification_type="GENERAL",
+            recipient=user,
+            type=Notification.Type.GENERAL,
             title=" Contraseña actualizada",
             message=f"Tu contraseña fue cambiada exitosamente el {timezone.now().strftime('%d/%m/%Y a las %H:%M')}. Si no fuiste tú, contacta al administrador inmediatamente.",
             is_read=False,
@@ -431,8 +431,8 @@ class ResetPasswordView(APIView):
 
         # Crear notificación de seguridad
         Notification.objects.create(
-            user=user,
-            notification_type="GENERAL",
+            recipient=user,
+            type=Notification.Type.GENERAL,
             title="🔐 Contraseña restablecida",
             message=f"Tu contraseña fue restablecida exitosamente el {timezone.now().strftime('%d/%m/%Y a las %H:%M')}. Si no fuiste tú, contacta al administrador inmediatamente.",
             is_read=False,

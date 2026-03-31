@@ -24,8 +24,9 @@ from django.core.exceptions import ValidationError  # noqa: E402
 from django.utils import timezone  # noqa: E402
 
 from accounts.models import Tenant  # noqa: E402
-from courses.models import AcademicPeriod, Enrollment, Notification, SchoolYear, Subject  # noqa: E402
+from courses.models import AcademicPeriod, Enrollment, SchoolYear, Subject  # noqa: E402
 from messaging.models import Conversation, Message  # noqa: E402
+from notifications.models import Notification  # noqa: E402
 
 
 User = get_user_model()
@@ -189,8 +190,8 @@ def ensure_enrollments(*, tenant: Tenant, student, teacher, total_enrollments: i
     return created
 
 
-def ensure_notifications(*, tenant: Tenant, user, total_notifications: int):
-    existing_count = Notification.objects.filter(tenant=tenant, user=user).count()
+def ensure_notifications(*, user, total_notifications: int):
+    existing_count = Notification.objects.filter(recipient=user).count()
     if existing_count >= total_notifications:
         return 0
 
@@ -198,13 +199,12 @@ def ensure_notifications(*, tenant: Tenant, user, total_notifications: int):
     for idx in range(existing_count + 1, total_notifications + 1):
         to_create.append(
             Notification(
-                tenant=tenant,
-                user=user,
-                notification_type=Notification.NotificationType.GENERAL,
+                recipient=user,
+                type=Notification.Type.GENERAL,
                 title=f"Alerta baseline {idx}",
                 message="Notificacion de prueba para baseline de carga.",
                 is_read=idx % 4 == 0,
-                link="/notifications",
+                link_url="/notifications",
             )
         )
 
@@ -308,7 +308,6 @@ def main():
         total_enrollments=total_enrollments,
     )
     created_notifications = ensure_notifications(
-        tenant=tenant,
         user=student,
         total_notifications=total_notifications,
     )

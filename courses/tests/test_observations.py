@@ -3,7 +3,8 @@ from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
 from accounts.models import Tenant
-from courses.models import Subject, Observation, Notification
+from courses.models import Subject, Observation
+from notifications.models import Notification
 
 User = get_user_model()
 
@@ -141,8 +142,8 @@ class TestObservationSignals:
             description="Student was disrupting class.",
         )
         notif = Notification.objects.filter(
-            user=student_user,
-            notification_type="OBSERVATION_CREATED",
+            recipient=student_user,
+            type=Notification.Type.OBSERVATION_CREATED,
         )
         assert notif.exists()
         assert "Disrupting class" in notif.first().message
@@ -159,8 +160,8 @@ class TestObservationSignals:
             description="Student was absent from all classes.",
         )
         notif = Notification.objects.filter(
-            user=tutor_user,
-            notification_type="OBSERVATION_CREATED",
+            recipient=tutor_user,
+            type=Notification.Type.OBSERVATION_CREATED,
         )
         assert notif.exists()
         assert "StudentWithTutor" in notif.first().message
@@ -177,9 +178,9 @@ class TestObservationSignals:
             description="Arrived late.",
         )
         # Only student should get a notification (no tutor)
-        notifs = Notification.objects.filter(notification_type="OBSERVATION_CREATED")
+        notifs = Notification.objects.filter(type=Notification.Type.OBSERVATION_CREATED)
         assert notifs.count() == 1
-        assert notifs.first().user == student_user
+        assert notifs.first().recipient == student_user
 
     def test_notification_link_points_to_observer(self, teacher_user, student_user):
         Observation.objects.create(
@@ -190,10 +191,10 @@ class TestObservationSignals:
             description="Great work today.",
         )
         notif = Notification.objects.filter(
-            user=student_user,
-            notification_type="OBSERVATION_CREATED",
+            recipient=student_user,
+            type=Notification.Type.OBSERVATION_CREATED,
         ).first()
-        assert notif.link == "/observer"
+        assert notif.link_url == "/observer"
 
 
 # ── API Tests ──────────────────────────────────────────────────────────────
