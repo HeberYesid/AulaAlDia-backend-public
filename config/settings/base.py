@@ -57,6 +57,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "accounts.middleware.TenantOperationAuditMiddleware",
+    "accounts.middleware.ApiRequestObservabilityMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -205,6 +206,20 @@ SUPPORT_CONTACT_EMAIL = os.getenv(
 )
 LEGAL_CONSENT_VERSION = os.getenv("LEGAL_CONSENT_VERSION", "2026-03-30")
 
+# --- API Observability ---
+API_REQUEST_LOGGING_ENABLED = (
+    os.getenv(
+        "API_REQUEST_LOGGING_ENABLED",
+        "False" if IS_PYTEST_RUN else "True",
+    )
+    .strip()
+    .lower()
+    == "true"
+)
+API_SLOW_REQUEST_THRESHOLD_MS = int(
+    os.getenv("API_SLOW_REQUEST_THRESHOLD_MS", "800")
+)
+
 # --- Cookie & Session Security ---
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
@@ -273,6 +288,7 @@ CONTENT_SECURITY_POLICY = {
 # --- Logging / Observability ---
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 AUDIT_LOG_LEVEL = os.getenv("AUDIT_LOG_LEVEL", "INFO")
+API_LOG_LEVEL = os.getenv("API_LOG_LEVEL", LOG_LEVEL)
 
 LOGGING = {
     "version": 1,
@@ -302,6 +318,11 @@ LOGGING = {
         "aulaaldia.audit": {
             "handlers": ["audit_console"],
             "level": AUDIT_LOG_LEVEL,
+            "propagate": False,
+        },
+        "aulaaldia.api": {
+            "handlers": ["audit_console"],
+            "level": API_LOG_LEVEL,
             "propagate": False,
         },
     },
