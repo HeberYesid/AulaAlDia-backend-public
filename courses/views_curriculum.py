@@ -23,10 +23,11 @@ from .serializers_curriculum import (
 from .serializers import EnrollmentSerializer
 from .models import Enrollment, validate_grade_value_for_tenant
 from .views.helpers import _is_tutor, _active_school_year_for_request
+from .permissions import IsAdmin, IsTeacherOrAdmin
 
 
 class CurriculumBaseViewSet(viewsets.ModelViewSet):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
     require_active_school_year = True
 
     def _apply_active_school_year_scope(self, queryset, school_year):
@@ -168,6 +169,11 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
     queryset = CourseSubject.objects.all()
     serializer_class = CourseSubjectSerializer
 
+    def get_permissions(self):
+        if self.action == "enrollments":
+            return [permissions.IsAuthenticated(), IsTeacherOrAdmin()]
+        return super().get_permissions()
+
     def _apply_active_school_year_scope(self, queryset, school_year):
         return queryset.filter(
             course__academic_period__isnull=False,
@@ -178,6 +184,14 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
     @action(detail=True, methods=["get", "post", "patch"], url_path="enrollments")
     def enrollments(self, request, pk=None):
         course_subject = self.get_object()
+        if (
+            getattr(request.user, "role", None) == "TEACHER"
+            and course_subject.teacher_id != request.user.id
+        ):
+            return Response(
+                {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
+            )
+
         school_year = _active_school_year_for_request(
             request,
             require_active_school_year=True,
@@ -245,11 +259,19 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
                 )
 
             try:
+                parsed_grade = float(manual_final_grade)
+            except (TypeError, ValueError):
+                return Response(
+                    {"detail": "manual_final_grade debe ser un número válido."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            try:
                 enrollment = enrollments_base.get(id=enrollment_id)
                 validate_grade_value_for_tenant(
-                    manual_final_grade, course_subject.course.tenant
+                    parsed_grade, course_subject.course.tenant
                 )
-                enrollment.manual_final_grade = manual_final_grade
+                enrollment.manual_final_grade = round(parsed_grade, 2)
                 enrollment.save(update_fields=["manual_final_grade"])
                 return Response(EnrollmentSerializer(enrollment).data)
             except Enrollment.DoesNotExist:

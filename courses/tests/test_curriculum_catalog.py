@@ -1,9 +1,19 @@
 import pytest
 from django.urls import reverse
+from django.contrib.auth import get_user_model
 
 from accounts.models import Tenant
-from courses.models import SchoolYear
-from courses.models_curriculum import CourseSection, GradeLevel
+from courses.models import SchoolYear, AcademicPeriod, Enrollment
+from courses.models_curriculum import (
+    CourseSection,
+    GradeLevel,
+    Course,
+    Curriculum,
+    CurriculumSubject,
+    CourseSubject,
+)
+
+User = get_user_model()
 
 
 def _create_active_school_year(tenant, created_by):
@@ -15,6 +25,20 @@ def _create_active_school_year(tenant, created_by):
         enrollment_close_date="2026-03-10",
         evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
         is_active=True,
+        created_by=created_by,
+    )
+
+
+def _create_open_academic_period(tenant, created_by, year=2026):
+    return AcademicPeriod.objects.create(
+        tenant=tenant,
+        year=year,
+        period_number=1,
+        sequence=1,
+        name=f"Periodo {year}-1",
+        start_date=f"{year}-01-15",
+        end_date=f"{year}-03-15",
+        lock_after_deadline=False,
         created_by=created_by,
     )
 
@@ -125,3 +149,192 @@ class TestCurriculumCatalogAPI:
         assert response.status_code == 200
         section.refresh_from_db()
         assert section.is_active is False
+
+
+@pytest.mark.django_db
+class TestCurriculumCatalogPermissions:
+    def _assign_user_to_tenant_and_client(self, user, client, tenant, assign_user_to_tenant):
+        assign_user_to_tenant(user, tenant)
+        client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+    def _build_course_subject_fixture(
+        self,
+        *,
+        tenant,
+        owner_teacher,
+        admin_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        assign_user_to_tenant(owner_teacher, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
+        _create_active_school_year(tenant, admin_user)
+        period = _create_open_academic_period(tenant, admin_user)
+
+        grade_level = GradeLevel.objects.create(tenant=tenant, name="8", order=8)
+        section = CourseSection.objects.create(tenant=tenant, name="A")
+        course = Course.objects.create(
+            tenant=tenant,
+            grade_level=grade_level,
+            section=section,
+            display_name="8A",
+            academic_period=period,
+        )
+        curriculum = Curriculum.objects.create(
+            tenant=tenant,
+            name="Malla Octavo",
+            scope_type=Curriculum.ScopeType.GRADE,
+            grade_level=grade_level,
+        )
+        curriculum_subject = CurriculumSubject.objects.create(
+            tenant=tenant,
+            curriculum=curriculum,
+            name="Matemáticas",
+            code="MAT8",
+            order=1,
+        )
+        course_subject = CourseSubject.objects.create(
+            tenant=tenant,
+            course=course,
+            curriculum_subject=curriculum_subject,
+            teacher=owner_teacher,
+            code="MAT8A",
+        )
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            course_subject=course_subject,
+            student=student_user,
+        )
+        return course_subject, enrollment
+
+    def test_student_cannot_create_grade_level(
+        self,
+        authenticated_client,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Permisos", slug="colegio-permisos")
+        self._assign_user_to_tenant_and_client(
+            student_user,
+            authenticated_client,
+            tenant,
+            assign_user_to_tenant,
+        )
+
+        response = authenticated_client.post(
+            reverse("grade-level-list"),
+            {"name": "6", "order": 1},
+            format="json",
+        )
+
+        assert response.status_code == 403
+
+    def test_teacher_cannot_update_grade_level(
+        self,
+        teacher_client,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Permisos Teacher",
+            slug="colegio-permisos-teacher",
+        )
+        self._assign_user_to_tenant_and_client(
+            teacher_user,
+            teacher_client,
+            tenant,
+            assign_user_to_tenant,
+        )
+        grade = GradeLevel.objects.create(tenant=tenant, name="7", order=7)
+
+        response = teacher_client.patch(
+            reverse("grade-level-detail", kwargs={"pk": grade.pk}),
+            {"is_active": False},
+            format="json",
+        )
+
+        assert response.status_code == 403
+
+    def test_teacher_cannot_patch_enrollment_grade_for_other_teacher_course_subject(
+        self,
+        teacher_client,
+        teacher_user,
+        admin_user,
+        student_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Materias Teacher",
+            slug="colegio-materias-teacher",
+        )
+        self._assign_user_to_tenant_and_client(
+            teacher_user,
+            teacher_client,
+            tenant,
+            assign_user_to_tenant,
+        )
+
+        owner_teacher = create_user(
+            email="owner.teacher@example.com",
+            username="owner.teacher@example.com",
+            role=User.Roles.TEACHER,
+        )
+        course_subject, enrollment = self._build_course_subject_fixture(
+            tenant=tenant,
+            owner_teacher=owner_teacher,
+            admin_user=admin_user,
+            student_user=student_user,
+            assign_user_to_tenant=assign_user_to_tenant,
+        )
+
+        response = teacher_client.patch(
+            reverse("course-subject-enrollments", kwargs={"pk": course_subject.pk}),
+            {
+                "enrollment_id": enrollment.id,
+                "manual_final_grade": "4.20",
+            },
+            format="json",
+        )
+
+        enrollment.refresh_from_db()
+        assert response.status_code == 403
+        assert enrollment.manual_final_grade is None
+
+    def test_owner_teacher_can_patch_enrollment_grade_for_course_subject(
+        self,
+        teacher_client,
+        teacher_user,
+        admin_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Owner", slug="colegio-owner")
+        self._assign_user_to_tenant_and_client(
+            teacher_user,
+            teacher_client,
+            tenant,
+            assign_user_to_tenant,
+        )
+
+        course_subject, enrollment = self._build_course_subject_fixture(
+            tenant=tenant,
+            owner_teacher=teacher_user,
+            admin_user=admin_user,
+            student_user=student_user,
+            assign_user_to_tenant=assign_user_to_tenant,
+        )
+
+        response = teacher_client.patch(
+            reverse("course-subject-enrollments", kwargs={"pk": course_subject.pk}),
+            {
+                "enrollment_id": enrollment.id,
+                "manual_final_grade": "4.20",
+            },
+            format="json",
+        )
+
+        enrollment.refresh_from_db()
+        assert response.status_code == 200
+        assert float(enrollment.manual_final_grade) == 4.2
