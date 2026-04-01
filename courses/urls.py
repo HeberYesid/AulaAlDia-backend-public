@@ -21,6 +21,11 @@ from .views import (
     BulletinDetailView,
 )
 
+from .views.academic import (
+    AdminBulletinsView,
+    AdminBulletinDetailView,
+)
+
 from .views_curriculum import (
     GradeLevelViewSet,
     CourseSectionViewSet,
@@ -76,5 +81,11 @@ urlpatterns = [
         "my-bulletins/<int:pk>/",
         BulletinDetailView.as_view(),
         name="bulletin-detail",
+    ),
+    path("admin-bulletins/", AdminBulletinsView.as_view(), name="admin-bulletins"),
+    path(
+        "admin-bulletins/<int:pk>/",
+        AdminBulletinDetailView.as_view(),
+        name="admin-bulletin-detail",
     ),
 ]
