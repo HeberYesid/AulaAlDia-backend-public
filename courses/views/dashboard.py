@@ -234,19 +234,21 @@ class StudentDashboardView(views.APIView):
             if enrollment.subject_id is not None
         }
 
-        all_subject_exercises = Exercise.objects.filter(
+        subject_exercises_queryset = Exercise.objects.filter(
             subject_id__in=all_enrolled_subjects
-        ).select_related("subject")
-        all_subject_exercises = _filter_queryset_by_school_year_period(
-            all_subject_exercises,
+        )
+        subject_exercises_queryset = _filter_queryset_by_school_year_period(
+            subject_exercises_queryset,
             active_school_year,
             period_year_lookup="academic_period__year",
         ).filter(academic_period__isnull=False)
-        all_subject_exercises = list(all_subject_exercises)
 
-        exercises_by_subject_id = {}
-        for exercise in all_subject_exercises:
-            exercises_by_subject_id.setdefault(exercise.subject_id, []).append(exercise)
+        subject_total_exercises = {
+            row["subject_id"]: row["total"]
+            for row in subject_exercises_queryset.values("subject_id").annotate(
+                total=Count("id")
+            )
+        }
 
         # Progreso por materia
         subjects_progress = []
@@ -260,8 +262,7 @@ class StudentDashboardView(views.APIView):
             if subject is None:
                 continue
 
-            subject_exercises = exercises_by_subject_id.get(subject.id, [])
-            total_exercises = len(subject_exercises)
+            total_exercises = subject_total_exercises.get(subject.id, 0)
 
             results = getattr(enrollment, "filtered_results", [])
             completed_exercises = len(results)
@@ -326,13 +327,13 @@ class StudentDashboardView(views.APIView):
             )
 
         # Ejercicios pendientes (todos)
-        pending_exercises_pool = [
-            exercise
-            for exercise in all_subject_exercises
-            if exercise.id not in completed_exercise_ids
-        ]
-        pending_exercises_pool.sort(key=lambda exercise: exercise.id, reverse=True)
-        pending_exercises_queryset = pending_exercises_pool[:10]
+        pending_exercises_base_queryset = subject_exercises_queryset.exclude(
+            id__in=completed_exercise_ids
+        )
+        total_pending_count = pending_exercises_base_queryset.count()
+        pending_exercises_queryset = pending_exercises_base_queryset.select_related(
+            "subject"
+        ).order_by("-id")[:10]
 
         pending_exercises = []
         for exercise in pending_exercises_queryset:
@@ -375,7 +376,7 @@ class StudentDashboardView(views.APIView):
                     "submitted_count": submitted_count,
                     "average_score": average_score,
                     "total_subjects": len(enrollments),
-                    "total_pending": len(pending_exercises_pool),
+                    "total_pending": total_pending_count,
                     "total_absences": total_absences,
                     "unjustified_absences": unjustified_absences,
                 },
