@@ -17,6 +17,7 @@ from .models import (
     Bulletin,
     BulletinEntry,
     Absence,
+    TeacherEvaluation,
     CalendarEvent,
     Announcement,
     validate_grade_value_for_tenant,
@@ -82,9 +83,7 @@ class SubjectSerializer(serializers.ModelSerializer):
             return attrs
 
         if teacher is None:
-            raise serializers.ValidationError(
-                {"teacher_id": "Este campo es obligatorio."}
-            )
+            raise serializers.ValidationError({"teacher_id": "Este campo es obligatorio."})
 
         active_tenant = resolve_active_tenant(request, request.user)
         if active_tenant and getattr(teacher, "tenant_id", None) != active_tenant.id:
@@ -108,9 +107,7 @@ class SubjectSerializer(serializers.ModelSerializer):
         return {
             "course_id": course.id if course else None,
             "course_name": course.display_name if course else None,
-            "grade_level": course.grade_level.name
-            if course and course.grade_level
-            else None,
+            "grade_level": course.grade_level.name if course and course.grade_level else None,
             "section": course.section.name if course and course.section else None,
             "curriculum_subject_id": curr_subj.id if curr_subj else None,
             "curriculum_id": curr_subj.curriculum.id
@@ -135,9 +132,9 @@ class SubjectSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Este campo no puede estar en blanco.")
 
         current_name = getattr(self.instance, "name", "")
-        if self.instance and normalize_subject_name(
-            current_name
-        ) == normalize_subject_name(cleaned_name):
+        if self.instance and normalize_subject_name(current_name) == normalize_subject_name(
+            cleaned_name
+        ):
             return cleaned_name
 
         request = self.context.get("request")
@@ -151,9 +148,7 @@ class SubjectSerializer(serializers.ModelSerializer):
             exclude_pk=getattr(self.instance, "pk", None),
         )
         if conflicting_name:
-            raise serializers.ValidationError(
-                build_subject_name_conflict_message(conflicting_name)
-            )
+            raise serializers.ValidationError(build_subject_name_conflict_message(conflicting_name))
 
         return cleaned_name
 
@@ -223,9 +218,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
 
         if user_role == "TEACHER" and teacher_id != request.user.id:
             raise serializers.ValidationError(
-                {
-                    "detail": "Solo el profesor dueño de la materia puede inscribir estudiantes."
-                }
+                {"detail": "Solo el profesor dueño de la materia puede inscribir estudiantes."}
             )
 
         # Store subject in attrs for create method
@@ -260,10 +253,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             student.set_unusable_password()
             student.save(update_fields=["password"])
 
-        if (
-            tenant
-            and not Enrollment.objects.filter(tenant=tenant, student=student).exists()
-        ):
+        if tenant and not Enrollment.objects.filter(tenant=tenant, student=student).exists():
             if tenant.is_student_limit_reached():
                 raise serializers.ValidationError(
                     {
@@ -350,9 +340,7 @@ class ExerciseSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         subject = attrs.get("subject", getattr(self.instance, "subject", None))
-        course_subject = attrs.get(
-            "course_subject", getattr(self.instance, "course_subject", None)
-        )
+        course_subject = attrs.get("course_subject", getattr(self.instance, "course_subject", None))
 
         # Must have exactly one of subject or course_subject
         if not subject and not course_subject:
@@ -363,9 +351,7 @@ class ExerciseSerializer(serializers.ModelSerializer):
             )
         if subject and course_subject:
             raise serializers.ValidationError(
-                {
-                    "detail": "No se puede proporcionar subject y course_subject al mismo tiempo."
-                }
+                {"detail": "No se puede proporcionar subject y course_subject al mismo tiempo."}
             )
 
         academic_period = attrs.get(
@@ -443,14 +429,10 @@ class ExerciseSerializer(serializers.ModelSerializer):
 
 
 class StudentExerciseResultSerializer(serializers.ModelSerializer):
-    student_email = serializers.EmailField(
-        source="enrollment.student.email", read_only=True
-    )
+    student_email = serializers.EmailField(source="enrollment.student.email", read_only=True)
     student_name = serializers.SerializerMethodField()
     exercise_name = serializers.CharField(source="exercise.name", read_only=True)
-    subject_id = serializers.IntegerField(
-        source="enrollment.subject.id", read_only=True
-    )
+    subject_id = serializers.IntegerField(source="enrollment.subject.id", read_only=True)
     has_submission_file = serializers.SerializerMethodField()
     submission_download_url = serializers.SerializerMethodField()
 
@@ -503,9 +485,7 @@ class StudentExerciseResultSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         score = attrs.get("score")
-        enrollment = attrs.get("enrollment") or getattr(
-            self.instance, "enrollment", None
-        )
+        enrollment = attrs.get("enrollment") or getattr(self.instance, "enrollment", None)
         tenant = getattr(enrollment, "tenant", None)
         if score is not None:
             validate_grade_value_for_tenant(score, tenant)
@@ -625,16 +605,12 @@ class CalendarEventSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         subject = attrs.get("subject", getattr(self.instance, "subject", None))
-        course_subject = attrs.get(
-            "course_subject", getattr(self.instance, "course_subject", None)
-        )
+        course_subject = attrs.get("course_subject", getattr(self.instance, "course_subject", None))
 
         # Enforce that only one is provided if either is provided
         if subject and course_subject:
             raise serializers.ValidationError(
-                {
-                    "detail": "No se puede proporcionar subject y course_subject al mismo tiempo."
-                }
+                {"detail": "No se puede proporcionar subject y course_subject al mismo tiempo."}
             )
         return attrs
 
@@ -673,9 +649,7 @@ class ObservationSerializer(serializers.ModelSerializer):
     teacher_name = serializers.SerializerMethodField()
     student_name = serializers.SerializerMethodField()
     student_email = serializers.EmailField(write_only=True, required=True)
-    student_email_display = serializers.EmailField(
-        source="student.email", read_only=True
-    )
+    student_email_display = serializers.EmailField(source="student.email", read_only=True)
     subject_name = serializers.CharField(source="subject.name", read_only=True)
     course_subject_name = serializers.CharField(
         source="course_subject.curriculum_subject.name", read_only=True
@@ -686,9 +660,7 @@ class ObservationSerializer(serializers.ModelSerializer):
     subject = serializers.PrimaryKeyRelatedField(
         queryset=Subject.objects.all(), required=False, allow_null=True
     )
-    category_display = serializers.CharField(
-        source="get_category_display", read_only=True
-    )
+    category_display = serializers.CharField(source="get_category_display", read_only=True)
 
     class Meta:
         model = Observation
@@ -728,9 +700,7 @@ class ObservationSerializer(serializers.ModelSerializer):
                 f"No se encontr\u00f3 ning\u00fan usuario con el email {email}."
             )
         if student.role != "STUDENT":
-            raise serializers.ValidationError(
-                f"El usuario {email} no es un estudiante."
-            )
+            raise serializers.ValidationError(f"El usuario {email} no es un estudiante.")
         return email
 
     def validate_subject(self, value):
@@ -759,16 +729,12 @@ class ObservationSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         subject = attrs.get("subject", getattr(self.instance, "subject", None))
-        course_subject = attrs.get(
-            "course_subject", getattr(self.instance, "course_subject", None)
-        )
+        course_subject = attrs.get("course_subject", getattr(self.instance, "course_subject", None))
 
         # Enforce that only one is provided if either is provided
         if subject and course_subject:
             raise serializers.ValidationError(
-                {
-                    "detail": "No se puede proporcionar subject y course_subject al mismo tiempo."
-                }
+                {"detail": "No se puede proporcionar subject y course_subject al mismo tiempo."}
             )
         return attrs
 
@@ -813,12 +779,8 @@ class AbsenceSerializer(serializers.ModelSerializer):
         source="enrollment.course_subject.name", read_only=True
     )
     subject_id = serializers.IntegerField(write_only=True, required=False)
-    subject_name = serializers.CharField(
-        source="enrollment.subject.name", read_only=True
-    )
-    subject_code = serializers.CharField(
-        source="enrollment.subject.code", read_only=True
-    )
+    subject_name = serializers.CharField(source="enrollment.subject.name", read_only=True)
+    subject_code = serializers.CharField(source="enrollment.subject.code", read_only=True)
     recorded_by_name = serializers.SerializerMethodField()
 
     class Meta:
@@ -857,13 +819,9 @@ class AbsenceSerializer(serializers.ModelSerializer):
         try:
             student = User.objects.get(id=value)
         except User.DoesNotExist:
-            raise serializers.ValidationError(
-                f"No se encontró ningún estudiante con id {value}."
-            )
+            raise serializers.ValidationError(f"No se encontró ningún estudiante con id {value}.")
         if student.role != "STUDENT":
-            raise serializers.ValidationError(
-                f"El usuario con id {value} no es un estudiante."
-            )
+            raise serializers.ValidationError(f"El usuario con id {value} no es un estudiante.")
         return value
 
     def validate_student_email(self, value):
@@ -875,9 +833,7 @@ class AbsenceSerializer(serializers.ModelSerializer):
                 f"No se encontr\u00f3 ning\u00fan usuario con el email {email}."
             )
         if student.role != "STUDENT":
-            raise serializers.ValidationError(
-                f"El usuario {email} no es un estudiante."
-            )
+            raise serializers.ValidationError(f"El usuario {email} no es un estudiante.")
         return email
 
     def validate(self, attrs):
@@ -894,9 +850,7 @@ class AbsenceSerializer(serializers.ModelSerializer):
 
         if not course_subject_id and not subject_id:
             raise serializers.ValidationError(
-                {
-                    "detail": "Debes especificar la asignatura (course_subject_id o subject_id)."
-                }
+                {"detail": "Debes especificar la asignatura (course_subject_id o subject_id)."}
             )
 
         if (course_subject_id or subject_id) and (student_id or email):
@@ -913,9 +867,7 @@ class AbsenceSerializer(serializers.ModelSerializer):
                     )
                 except CourseSubject.DoesNotExist:
                     raise serializers.ValidationError(
-                        {
-                            "detail": f"La asignatura con id {course_subject_id} no existe."
-                        }
+                        {"detail": f"La asignatura con id {course_subject_id} no existe."}
                     )
                 except Enrollment.DoesNotExist:
                     raise serializers.ValidationError(
@@ -926,9 +878,7 @@ class AbsenceSerializer(serializers.ModelSerializer):
             else:
                 try:
                     subject = Subject.objects.get(id=subject_id)
-                    enrollment = Enrollment.objects.get(
-                        student=student, subject=subject
-                    )
+                    enrollment = Enrollment.objects.get(student=student, subject=subject)
                 except Subject.DoesNotExist:
                     raise serializers.ValidationError(
                         {"detail": f"La asignatura con id {subject_id} no existe."}
@@ -944,27 +894,17 @@ class AbsenceSerializer(serializers.ModelSerializer):
             request = self.context.get("request")
             user = request.user if request else None
             if user and user.role == "TEACHER":
-                if (
-                    course_subject_id
-                    and enrollment.course_subject.teacher_id != user.id
-                ):
+                if course_subject_id and enrollment.course_subject.teacher_id != user.id:
                     raise serializers.ValidationError(
-                        {
-                            "detail": "Solo puedes registrar faltas en materias que te pertenecen."
-                        }
+                        {"detail": "Solo puedes registrar faltas en materias que te pertenecen."}
                     )
                 elif subject_id and enrollment.subject.teacher_id != user.id:
                     raise serializers.ValidationError(
-                        {
-                            "detail": "Solo puedes registrar faltas en materias que te pertenecen."
-                        }
+                        {"detail": "Solo puedes registrar faltas en materias que te pertenecen."}
                     )
 
             # Check for duplicate
-            if (
-                date
-                and Absence.objects.filter(enrollment=enrollment, date=date).exists()
-            ):
+            if date and Absence.objects.filter(enrollment=enrollment, date=date).exists():
                 if not self.instance:  # Only check on create, not update
                     raise serializers.ValidationError(
                         {
@@ -993,9 +933,7 @@ class AbsenceSerializer(serializers.ModelSerializer):
 
         if course_subject_id:
             course_subject = CourseSubject.objects.get(id=course_subject_id)
-            enrollment = Enrollment.objects.get(
-                student=student, course_subject=course_subject
-            )
+            enrollment = Enrollment.objects.get(student=student, course_subject=course_subject)
         else:
             subject = Subject.objects.get(id=subject_id)
             enrollment = Enrollment.objects.get(student=student, subject=subject)
@@ -1019,6 +957,225 @@ class AbsenceSerializer(serializers.ModelSerializer):
         validated_data.pop("subject_id", None)
         validated_data.pop("_enrollment", None)
         return super().update(instance, validated_data)
+
+
+class TeacherEvaluationSerializer(serializers.ModelSerializer):
+    enrollment_id = serializers.PrimaryKeyRelatedField(
+        source="enrollment",
+        queryset=Enrollment.objects.select_related(
+            "student",
+            "subject",
+            "subject__teacher",
+            "course_subject",
+            "course_subject__teacher",
+            "course_subject__curriculum_subject",
+        ),
+        write_only=True,
+    )
+    subject_id = serializers.SerializerMethodField()
+    course_subject_id = serializers.SerializerMethodField()
+    subject_name = serializers.SerializerMethodField()
+    subject_code = serializers.SerializerMethodField()
+    teacher_id = serializers.IntegerField(source="teacher.id", read_only=True)
+    teacher_name = serializers.SerializerMethodField()
+    overall_score = serializers.SerializerMethodField()
+
+    class Meta:
+        model = TeacherEvaluation
+        fields = [
+            "id",
+            "enrollment_id",
+            "subject_id",
+            "course_subject_id",
+            "subject_name",
+            "subject_code",
+            "teacher_id",
+            "teacher_name",
+            "academic_period",
+            "clarity_score",
+            "methodology_score",
+            "engagement_score",
+            "respect_score",
+            "overall_score",
+            "comment",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "subject_id",
+            "course_subject_id",
+            "subject_name",
+            "subject_code",
+            "teacher_id",
+            "teacher_name",
+            "academic_period",
+            "overall_score",
+            "created_at",
+            "updated_at",
+        ]
+
+    @staticmethod
+    def _subject_from_enrollment(enrollment):
+        if enrollment.subject_id and enrollment.subject:
+            return {
+                "subject_id": enrollment.subject.id,
+                "course_subject_id": None,
+                "subject_name": enrollment.subject.name,
+                "subject_code": enrollment.subject.code,
+            }
+
+        if enrollment.course_subject_id and enrollment.course_subject:
+            curriculum_subject = enrollment.course_subject.curriculum_subject
+            return {
+                "subject_id": None,
+                "course_subject_id": enrollment.course_subject.id,
+                "subject_name": (
+                    curriculum_subject.name
+                    if curriculum_subject is not None
+                    else enrollment.course_subject.code
+                ),
+                "subject_code": enrollment.course_subject.code,
+            }
+
+        return {
+            "subject_id": None,
+            "course_subject_id": None,
+            "subject_name": "Materia no disponible",
+            "subject_code": "SIN_MATERIA",
+        }
+
+    @staticmethod
+    def _teacher_from_enrollment(enrollment):
+        if (
+            enrollment.course_subject_id
+            and enrollment.course_subject
+            and enrollment.course_subject.teacher_id
+        ):
+            return enrollment.course_subject.teacher
+
+        if enrollment.subject_id and enrollment.subject and enrollment.subject.teacher_id:
+            return enrollment.subject.teacher
+
+        return None
+
+    @staticmethod
+    def _is_enrollment_active_in_school_year(enrollment, school_year):
+        if school_year is None:
+            return False
+
+        created_date = enrollment.created_at.date()
+        if school_year.start_date <= created_date <= school_year.end_date:
+            return True
+
+        if (
+            enrollment.course_subject_id
+            and enrollment.course_subject
+            and enrollment.course_subject.course
+            and enrollment.course_subject.course.academic_period
+        ):
+            year = enrollment.course_subject.course.academic_period.year
+            return school_year.start_date.year <= year <= school_year.end_date.year
+
+        return False
+
+    def get_subject_id(self, obj):
+        return self._subject_from_enrollment(obj.enrollment)["subject_id"]
+
+    def get_course_subject_id(self, obj):
+        return self._subject_from_enrollment(obj.enrollment)["course_subject_id"]
+
+    def get_subject_name(self, obj):
+        return self._subject_from_enrollment(obj.enrollment)["subject_name"]
+
+    def get_subject_code(self, obj):
+        return self._subject_from_enrollment(obj.enrollment)["subject_code"]
+
+    def get_teacher_name(self, obj):
+        teacher = obj.teacher
+        if teacher is None:
+            return ""
+        return f"{teacher.first_name} {teacher.last_name}".strip() or teacher.email
+
+    def get_overall_score(self, obj):
+        return obj.overall_score
+
+    def validate_comment(self, value):
+        trimmed = (value or "").strip()
+        if len(trimmed) > 1200:
+            raise serializers.ValidationError("El comentario no puede superar los 1200 caracteres.")
+        return trimmed
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is None or getattr(user, "role", None) != "STUDENT":
+            raise serializers.ValidationError(
+                {"detail": ("Solo los estudiantes pueden registrar evaluaciones docentes.")}
+            )
+
+        enrollment = attrs.get("enrollment")
+        if enrollment is None:
+            raise serializers.ValidationError({"enrollment_id": "Este campo es requerido."})
+
+        if enrollment.student_id != user.id:
+            raise serializers.ValidationError(
+                {"detail": ("Solo puedes evaluar materias en las que estás inscrito.")}
+            )
+
+        active_tenant = self.context.get("active_tenant")
+        if active_tenant and enrollment.tenant_id != active_tenant.id:
+            raise serializers.ValidationError(
+                {"detail": ("La inscripción no pertenece a la institución activa.")}
+            )
+
+        active_school_year = self.context.get("active_school_year")
+        if not self._is_enrollment_active_in_school_year(enrollment, active_school_year):
+            raise serializers.ValidationError(
+                {"detail": ("Solo puedes evaluar materias activas del año escolar vigente.")}
+            )
+
+        teacher = self._teacher_from_enrollment(enrollment)
+        if teacher is None:
+            raise serializers.ValidationError(
+                {"detail": ("Esta materia no tiene docente asignado para ser evaluado.")}
+            )
+
+        active_period = self.context.get("active_period")
+        duplicate_qs = TeacherEvaluation.objects.filter(enrollment=enrollment)
+        if active_tenant is not None:
+            duplicate_qs = duplicate_qs.filter(tenant=active_tenant)
+        else:
+            duplicate_qs = duplicate_qs.filter(tenant__isnull=True)
+
+        if active_period is None:
+            duplicate_qs = duplicate_qs.filter(academic_period__isnull=True)
+        else:
+            duplicate_qs = duplicate_qs.filter(academic_period=active_period)
+
+        if duplicate_qs.exists():
+            raise serializers.ValidationError(
+                {
+                    "detail": (
+                        "Ya registraste una evaluación para esta materia en el periodo vigente."
+                    )
+                }
+            )
+
+        attrs["_resolved_teacher"] = teacher
+        return attrs
+
+    def create(self, validated_data):
+        teacher = validated_data.pop("_resolved_teacher")
+        enrollment = validated_data["enrollment"]
+        active_tenant = self.context.get("active_tenant")
+        active_period = self.context.get("active_period")
+
+        validated_data["teacher"] = teacher
+        validated_data["tenant"] = active_tenant or enrollment.tenant
+        validated_data["academic_period"] = active_period
+
+        return super().create(validated_data)
 
 
 # ---------------------------------------------------------------------------
@@ -1081,9 +1238,7 @@ class SchoolYearSerializer(serializers.ModelSerializer):
 
         if start_date and end_date and start_date > end_date:
             raise serializers.ValidationError(
-                {
-                    "end_date": "La fecha fin debe ser posterior o igual a la fecha inicio."
-                }
+                {"end_date": "La fecha fin debe ser posterior o igual a la fecha inicio."}
             )
 
         if (
@@ -1121,11 +1276,7 @@ class SchoolYearSerializer(serializers.ModelSerializer):
                 overlap_qs = overlap_qs.exclude(pk=self.instance.pk)
             if overlap_qs.exists():
                 raise serializers.ValidationError(
-                    {
-                        "start_date": (
-                            "El rango de fechas se solapa con otro año escolar existente."
-                        )
-                    }
+                    {"start_date": ("El rango de fechas se solapa con otro año escolar existente.")}
                 )
 
         return attrs
@@ -1240,9 +1391,7 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
             conflict_qs = conflict_qs.exclude(pk=self.instance.pk)
         if conflict_qs.exists():
             raise serializers.ValidationError(
-                {
-                    "sequence": "Ya existe un periodo con ese orden para el año seleccionado."
-                }
+                {"sequence": "Ya existe un periodo con ese orden para el año seleccionado."}
             )
 
         if not is_closed:
@@ -1299,15 +1448,9 @@ class AcademicSettingsDetailSerializer(AcademicSettingsSerializer):
 
 
 class BulletinEntrySerializer(serializers.ModelSerializer):
-    subject_name = serializers.CharField(
-        source="enrollment.subject.name", read_only=True
-    )
-    subject_code = serializers.CharField(
-        source="enrollment.subject.code", read_only=True
-    )
-    student_email = serializers.EmailField(
-        source="enrollment.student.email", read_only=True
-    )
+    subject_name = serializers.CharField(source="enrollment.subject.name", read_only=True)
+    subject_code = serializers.CharField(source="enrollment.subject.code", read_only=True)
+    student_email = serializers.EmailField(source="enrollment.student.email", read_only=True)
 
     class Meta:
         model = BulletinEntry
@@ -1333,9 +1476,7 @@ class BulletinSerializer(serializers.ModelSerializer):
     entries = BulletinEntrySerializer(many=True, read_only=True)
     period_label = serializers.SerializerMethodField()
     year = serializers.IntegerField(source="academic_period.year", read_only=True)
-    period_number = serializers.IntegerField(
-        source="academic_period.period_number", read_only=True
-    )
+    period_number = serializers.IntegerField(source="academic_period.period_number", read_only=True)
     average_grade = serializers.SerializerMethodField()
     student_email = serializers.EmailField(source="student.email", read_only=True)
     student_name = serializers.SerializerMethodField()
@@ -1372,9 +1513,7 @@ class BulletinListSerializer(serializers.ModelSerializer):
 
     period_label = serializers.SerializerMethodField()
     year = serializers.IntegerField(source="academic_period.year", read_only=True)
-    period_number = serializers.IntegerField(
-        source="academic_period.period_number", read_only=True
-    )
+    period_number = serializers.IntegerField(source="academic_period.period_number", read_only=True)
     average_grade = serializers.SerializerMethodField()
     total_subjects = serializers.SerializerMethodField()
 
@@ -1400,3 +1539,44 @@ class BulletinListSerializer(serializers.ModelSerializer):
 
     def get_total_subjects(self, obj):
         return obj.entries.count()
+
+
+class AdminBulletinListSerializer(serializers.ModelSerializer):
+    """Bulletin list serializer for institutional admin view."""
+
+    period_label = serializers.SerializerMethodField()
+    year = serializers.IntegerField(source="academic_period.year", read_only=True)
+    period_number = serializers.IntegerField(source="academic_period.period_number", read_only=True)
+    average_grade = serializers.SerializerMethodField()
+    total_subjects = serializers.SerializerMethodField()
+    student_email = serializers.EmailField(source="student.email", read_only=True)
+    student_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Bulletin
+        fields = [
+            "id",
+            "student",
+            "student_email",
+            "student_name",
+            "academic_period",
+            "period_label",
+            "year",
+            "period_number",
+            "average_grade",
+            "total_subjects",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_period_label(self, obj):
+        return str(obj.academic_period)
+
+    def get_average_grade(self, obj):
+        return obj.average_grade()
+
+    def get_total_subjects(self, obj):
+        return obj.entries.count()
+
+    def get_student_name(self, obj):
+        return f"{obj.student.first_name} {obj.student.last_name}".strip()
