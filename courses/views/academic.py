@@ -3,6 +3,7 @@
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from django.db import transaction
+from django.db.models import Q
 
 from rest_framework import viewsets, permissions, status, decorators, views
 from rest_framework.response import Response
@@ -54,9 +55,7 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         role = getattr(self.request.user, "role", None)
-        require_active_tenant = (
-            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
-        )
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
         qs = _tenant_scope_or_none(
             AcademicPeriod.objects.all(),
             "tenant",
@@ -87,93 +86,94 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        period.is_closed = True
-        period.closed_at = timezone.now()
-        period.save(update_fields=["is_closed", "closed_at"])
-
         # Gather all enrollments that have exercises in this period
-        results_qs = StudentExerciseResult.objects.filter(
-            exercise__academic_period=period
-        )
+        results_qs = StudentExerciseResult.objects.filter(exercise__academic_period=period)
         if active_tenant:
             results_qs = results_qs.filter(tenant=active_tenant)
         elif not _is_global_support_user(request.user):
             results_qs = results_qs.none()
 
         enrollment_ids = results_qs.values_list("enrollment_id", flat=True).distinct()
-        enrollments = Enrollment.objects.filter(id__in=enrollment_ids).select_related(
-            "student", "subject"
+        enrollments = (
+            Enrollment.objects.filter(id__in=enrollment_ids)
+            .select_related("student", "subject", "course_subject")
+            .order_by("student_id", "id")
         )
 
         bulletins_created = 0
+        student_ids_with_bulletin = set()
 
-        for enrollment in enrollments:
-            student = enrollment.student
-            # Create or get bulletin for this student + period
-            bulletin, created = Bulletin.objects.get_or_create(
-                student=student,
-                academic_period=period,
-                defaults={"tenant": enrollment.tenant},
-            )
+        with transaction.atomic():
+            period.is_closed = True
+            period.closed_at = timezone.now()
+            period.save(update_fields=["is_closed", "closed_at"])
 
-            if not created:
-                # Bulletin already exists — skip to avoid overwriting
-                continue
+            for enrollment in enrollments:
+                student = enrollment.student
 
-            # Compute period-scoped stats
-            period_stats = enrollment.stats(academic_period=period)
-
-            # Compile observations for this student + subject during the period
-            obs_qs = Observation.objects.filter(
-                student=student,
-                subject=enrollment.subject,
-                created_at__gte=period.created_at,
-                created_at__lte=period.closed_at,
-            ).order_by("created_at")
-
-            obs_lines = []
-            for obs in obs_qs:
-                obs_lines.append(
-                    f"[{obs.get_category_display()}] {obs.title}: {obs.description}"
+                bulletin, created = Bulletin.objects.get_or_create(
+                    student=student,
+                    academic_period=period,
+                    defaults={"tenant": enrollment.tenant},
                 )
-            observations_summary = "\n".join(obs_lines)
+                if created:
+                    bulletins_created += 1
 
-            BulletinEntry.objects.create(
-                tenant=enrollment.tenant,
-                bulletin=bulletin,
-                enrollment=enrollment,
-                grade=period_stats["grade"],
-                average_score=period_stats["average_score"],
-                graded_count=period_stats["graded_count"],
-                submitted_count=period_stats["submitted_count"],
-                total_exercises=period_stats["total_exercises"],
-                observations_summary=observations_summary,
-                absence_count=period_stats.get("total_absences", 0),
-                unjustified_absence_count=period_stats.get("unjustified_absences", 0),
-            )
+                period_stats = enrollment.stats(academic_period=period)
 
-            bulletins_created += 1
+                obs_qs = Observation.objects.filter(student=student)
+                if enrollment.subject_id:
+                    obs_qs = obs_qs.filter(subject_id=enrollment.subject_id)
+                elif enrollment.course_subject_id:
+                    obs_qs = obs_qs.filter(course_subject_id=enrollment.course_subject_id)
+                else:
+                    obs_qs = obs_qs.none()
 
-        # Send REPORT_READY notifications to all students who got a bulletin
-        bulletin_qs = Bulletin.objects.filter(academic_period=period)
-        if active_tenant:
-            bulletin_qs = bulletin_qs.filter(tenant=active_tenant)
-        elif not _is_global_support_user(request.user):
-            bulletin_qs = bulletin_qs.none()
+                if period.start_date:
+                    obs_qs = obs_qs.filter(created_at__date__gte=period.start_date)
+                else:
+                    obs_qs = obs_qs.filter(created_at__gte=period.created_at)
 
-        student_ids = bulletin_qs.values_list("student_id", flat=True).distinct()
-        notifs = [
-            NotifModel(
-                recipient_id=sid,
-                type=NotifModel.Type.REPORT_READY,
-                title=f"\U0001f4cb Bolet\u00edn {period} disponible",
-                message=f"Tu bolet\u00edn para {period} ya est\u00e1 disponible. Revisa tus notas.",
-                link_url="/my-bulletins",
-            )
-            for sid in student_ids
-        ]
-        if notifs:
-            NotifModel.objects.bulk_create(notifs)
+                if period.end_date:
+                    obs_qs = obs_qs.filter(created_at__date__lte=period.end_date)
+                elif period.closed_at:
+                    obs_qs = obs_qs.filter(created_at__lte=period.closed_at)
+
+                observations_summary = "\n".join(
+                    f"[{obs.get_category_display()}] {obs.title}: {obs.description}"
+                    for obs in obs_qs.order_by("created_at")
+                )
+
+                BulletinEntry.objects.get_or_create(
+                    bulletin=bulletin,
+                    enrollment=enrollment,
+                    defaults={
+                        "tenant": enrollment.tenant,
+                        "grade": period_stats["grade"],
+                        "average_score": period_stats["average_score"],
+                        "graded_count": period_stats["graded_count"],
+                        "submitted_count": period_stats["submitted_count"],
+                        "total_exercises": period_stats["total_exercises"],
+                        "observations_summary": observations_summary,
+                        "absence_count": period_stats.get("total_absences", 0),
+                        "unjustified_absence_count": period_stats.get("unjustified_absences", 0),
+                    },
+                )
+
+                student_ids_with_bulletin.add(student.id)
+
+            notifs = [
+                NotifModel(
+                    recipient_id=sid,
+                    type=NotifModel.Type.REPORT_READY,
+                    title=f"\U0001f4cb Bolet\u00edn {period} disponible",
+                    message=f"Tu bolet\u00edn para {period} ya est\u00e1 disponible. Revisa tus notas.",
+                    link_url="/my-bulletins",
+                )
+                for sid in student_ids_with_bulletin
+            ]
+            if notifs:
+                NotifModel.objects.bulk_create(notifs)
 
         return Response(
             {
@@ -365,16 +365,12 @@ class AcademicSettingsView(views.APIView):
         tenant = _active_tenant_for_request(request)
         if tenant is None:
             return Response(
-                {
-                    "detail": "No hay una institución activa para cargar configuración académica."
-                },
+                {"detail": "No hay una institución activa para cargar configuración académica."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         settings = get_academic_settings_for_tenant(tenant)
-        serializer = AcademicSettingsDetailSerializer(
-            settings, context={"request": request}
-        )
+        serializer = AcademicSettingsDetailSerializer(settings, context={"request": request})
         return Response(serializer.data)
 
     def patch(self, request):
@@ -406,9 +402,7 @@ class ActiveSchoolYearStatusView(views.APIView):
         tenant = _active_tenant_for_request(request)
         if tenant is None:
             return Response(
-                {
-                    "detail": "No hay una institución activa para consultar el año escolar."
-                },
+                {"detail": "No hay una institución activa para consultar el año escolar."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -426,6 +420,129 @@ class ActiveSchoolYearStatusView(views.APIView):
                 "end_date": school_year.end_date,
             }
         return Response(payload, status=status.HTTP_200_OK)
+
+
+class AdminBulletinsView(views.APIView):
+    """List institution bulletins for admin users in active school year."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        if getattr(user, "role", None) != "ADMIN" and not _is_global_support_user(user):
+            return Response(
+                {"detail": "No tienes permiso para consultar boletines institucionales."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        active_tenant = _active_tenant_for_request(request)
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
+
+        bulletin_qs = Bulletin.objects.select_related(
+            "student", "academic_period"
+        ).prefetch_related("entries")
+
+        if _is_global_support_user(user):
+            pass
+        elif active_tenant:
+            bulletin_qs = bulletin_qs.filter(tenant=active_tenant)
+        else:
+            return Response({"bulletins": []})
+
+        bulletin_qs = _filter_queryset_by_school_year_period(
+            bulletin_qs,
+            active_school_year,
+            period_year_lookup="academic_period__year",
+        )
+
+        year = request.query_params.get("year")
+        if year:
+            bulletin_qs = bulletin_qs.filter(academic_period__year=year)
+
+        period_number = request.query_params.get("period_number")
+        if period_number:
+            bulletin_qs = bulletin_qs.filter(academic_period__period_number=period_number)
+
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            for term in [value for value in search.split() if value]:
+                bulletin_qs = bulletin_qs.filter(
+                    Q(student__first_name__icontains=term)
+                    | Q(student__last_name__icontains=term)
+                    | Q(student__email__icontains=term)
+                )
+
+        bulletin_qs = bulletin_qs.order_by(
+            "-academic_period__year",
+            "-academic_period__period_number",
+            "student__first_name",
+            "student__last_name",
+            "student__email",
+        ).distinct()
+
+        payload = []
+        for bulletin in bulletin_qs:
+            payload.append(
+                {
+                    "id": bulletin.id,
+                    "student": bulletin.student_id,
+                    "student_email": bulletin.student.email,
+                    "student_name": (
+                        f"{bulletin.student.first_name} {bulletin.student.last_name}"
+                    ).strip(),
+                    "academic_period": bulletin.academic_period_id,
+                    "period_label": str(bulletin.academic_period),
+                    "year": bulletin.academic_period.year,
+                    "period_number": bulletin.academic_period.period_number,
+                    "average_grade": bulletin.average_grade(),
+                    "total_subjects": len(bulletin.entries.all()),
+                    "created_at": bulletin.created_at,
+                }
+            )
+        return Response({"bulletins": payload})
+
+
+class AdminBulletinDetailView(views.APIView):
+    """Retrieve an institutional bulletin detail for admin users."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        user = request.user
+        if getattr(user, "role", None) != "ADMIN" and not _is_global_support_user(user):
+            return Response(
+                {"detail": "No tienes permiso para consultar boletines institucionales."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        active_tenant = _active_tenant_for_request(request)
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
+        bulletin_queryset = Bulletin.objects.select_related(
+            "student", "academic_period"
+        ).prefetch_related("entries__enrollment__subject", "entries__enrollment__student")
+
+        if _is_global_support_user(user):
+            pass
+        elif active_tenant:
+            bulletin_queryset = bulletin_queryset.filter(tenant=active_tenant)
+        else:
+            bulletin_queryset = bulletin_queryset.none()
+
+        bulletin_queryset = _filter_queryset_by_school_year_period(
+            bulletin_queryset,
+            active_school_year,
+            period_year_lookup="academic_period__year",
+        )
+
+        bulletin = get_object_or_404(bulletin_queryset, pk=pk)
+        serializer = BulletinSerializer(bulletin)
+        return Response(serializer.data)
 
 
 class MyBulletinsView(views.APIView):

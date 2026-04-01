@@ -8,6 +8,7 @@ from .models import (
     Notification,
     Observation,
     Absence,
+    TeacherEvaluation,
     AcademicPeriod,
     Bulletin,
     BulletinEntry,
@@ -94,6 +95,30 @@ class AbsenceAdmin(admin.ModelAdmin):
     )
     list_filter = ("justified", "date", "enrollment__subject")
     readonly_fields = ("created_at",)
+    list_per_page = 50
+
+
+@admin.register(TeacherEvaluation)
+class TeacherEvaluationAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "teacher",
+        "enrollment",
+        "academic_period",
+        "clarity_score",
+        "methodology_score",
+        "engagement_score",
+        "respect_score",
+        "created_at",
+    )
+    search_fields = (
+        "teacher__email",
+        "enrollment__student__email",
+        "enrollment__subject__code",
+        "enrollment__course_subject__code",
+    )
+    list_filter = ("academic_period", "teacher", "tenant")
+    readonly_fields = ("created_at", "updated_at")
     list_per_page = 50
 
 

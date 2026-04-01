@@ -65,11 +65,7 @@ def _resolve_tenant_from_instance(instance):
         if teacher_tenant:
             return teacher_tenant
 
-    if (
-        hasattr(instance, "enrollment")
-        and instance.enrollment
-        and instance.enrollment.student_id
-    ):
+    if hasattr(instance, "enrollment") and instance.enrollment and instance.enrollment.student_id:
         student_tenant = getattr(instance.enrollment.student, "tenant", None)
         if student_tenant:
             return student_tenant
@@ -114,9 +110,7 @@ def validate_grade_value_for_tenant(value, tenant):
         raise ValidationError("La nota debe ser numérica.") from exc
 
     if grade < min_grade or grade > max_grade:
-        raise ValidationError(
-            f"La nota debe estar entre {min_grade:.2f} y {max_grade:.2f}."
-        )
+        raise ValidationError(f"La nota debe estar entre {min_grade:.2f} y {max_grade:.2f}.")
 
 
 class SchoolYear(models.Model):
@@ -132,12 +126,8 @@ class SchoolYear(models.Model):
     )
     start_date = models.DateField(help_text="Fecha de inicio del año escolar")
     end_date = models.DateField(help_text="Fecha de fin del año escolar")
-    enrollment_open_date = models.DateField(
-        help_text="Fecha de apertura de matrículas"
-    )
-    enrollment_close_date = models.DateField(
-        help_text="Fecha de cierre de matrículas"
-    )
+    enrollment_open_date = models.DateField(help_text="Fecha de apertura de matrículas")
+    enrollment_close_date = models.DateField(help_text="Fecha de cierre de matrículas")
     evaluation_type = models.CharField(
         max_length=20,
         choices=EvaluationType.choices,
@@ -404,9 +394,7 @@ class AcademicSettings(models.Model):
 
     def clean(self):
         if self.min_grade >= self.max_grade:
-            raise ValidationError(
-                {"max_grade": "La nota máxima debe ser mayor que la mínima."}
-            )
+            raise ValidationError({"max_grade": "La nota máxima debe ser mayor que la mínima."})
         if not (self.min_grade <= self.passing_grade <= self.max_grade):
             raise ValidationError(
                 {
@@ -460,14 +448,9 @@ class Subject(models.Model):
 
         if self.pk:
             original_name = (
-                type(self)
-                .objects.filter(pk=self.pk)
-                .values_list("name", flat=True)
-                .first()
+                type(self).objects.filter(pk=self.pk).values_list("name", flat=True).first()
             )
-            if normalize_subject_name(original_name) == normalize_subject_name(
-                self.name
-            ):
+            if normalize_subject_name(original_name) == normalize_subject_name(self.name):
                 return
 
         conflicting_name = find_similar_subject_name(
@@ -476,9 +459,7 @@ class Subject(models.Model):
             exclude_pk=self.pk,
         )
         if conflicting_name:
-            raise ValidationError(
-                {"name": build_subject_name_conflict_message(conflicting_name)}
-            )
+            raise ValidationError({"name": build_subject_name_conflict_message(conflicting_name)})
 
     def save(self, *args, **kwargs):
         needs_internal_code = not self.code
@@ -520,9 +501,7 @@ class Enrollment(models.Model):
         null=True,
         blank=True,
     )
-    student = models.ForeignKey(
-        User, on_delete=models.CASCADE, related_name="enrollments"
-    )
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name="enrollments")
     manual_final_grade = models.DecimalField(
         max_digits=3,
         decimal_places=2,
@@ -586,20 +565,12 @@ class Enrollment(models.Model):
         average_score = 0.0
         if total > 0:
             average_score = round(
-                sum(
-                    float(result.score)
-                    for result in graded_qs
-                    if result.score is not None
-                )
+                sum(float(result.score) for result in graded_qs if result.score is not None)
                 / total,
                 2,
             )
 
-        grade = (
-            float(self.manual_final_grade)
-            if self.manual_final_grade is not None
-            else 0.0
-        )
+        grade = float(self.manual_final_grade) if self.manual_final_grade is not None else 0.0
 
         # Absence stats
         absence_qs = self.absences.all()
@@ -609,9 +580,7 @@ class Enrollment(models.Model):
             if academic_period.end_date:
                 absence_qs = absence_qs.filter(date__lte=academic_period.end_date)
             elif academic_period.closed_at:
-                absence_qs = absence_qs.filter(
-                    date__lte=academic_period.closed_at.date()
-                )
+                absence_qs = absence_qs.filter(date__lte=academic_period.closed_at.date())
         total_absences = absence_qs.count()
         justified_absences = absence_qs.filter(justified=True).count()
         unjustified_absences = total_absences - justified_absences
@@ -661,12 +630,8 @@ class Exercise(models.Model):
     )
     name = models.CharField(max_length=200)
     order = models.PositiveIntegerField(default=0)
-    deadline = models.DateTimeField(
-        null=True, blank=True, help_text="Fecha límite de entrega"
-    )
-    description = models.TextField(
-        blank=True, null=True, help_text="Descripción del ejercicio"
-    )
+    deadline = models.DateTimeField(null=True, blank=True, help_text="Fecha límite de entrega")
+    description = models.TextField(blank=True, null=True, help_text="Descripción del ejercicio")
     attachment = models.FileField(
         upload_to=exercise_attachment_upload_path,
         null=True,
@@ -739,15 +704,9 @@ class StudentExerciseResult(models.Model):
         blank=True,
         related_name="student_exercise_results",
     )
-    enrollment = models.ForeignKey(
-        Enrollment, on_delete=models.CASCADE, related_name="results"
-    )
-    exercise = models.ForeignKey(
-        Exercise, on_delete=models.CASCADE, related_name="results"
-    )
-    status = models.CharField(
-        max_length=10, choices=Status.choices, null=True, blank=True
-    )
+    enrollment = models.ForeignKey(Enrollment, on_delete=models.CASCADE, related_name="results")
+    exercise = models.ForeignKey(Exercise, on_delete=models.CASCADE, related_name="results")
+    status = models.CharField(max_length=10, choices=Status.choices, null=True, blank=True)
     score = models.DecimalField(
         max_digits=3,
         decimal_places=2,
@@ -839,9 +798,7 @@ class CalendarEvent(models.Model):
     description = models.TextField(blank=True, null=True)
     start_time = models.DateTimeField()
     end_time = models.DateTimeField()
-    event_type = models.CharField(
-        max_length=10, choices=EventType.choices, default=EventType.OTHER
-    )
+    event_type = models.CharField(max_length=10, choices=EventType.choices, default=EventType.OTHER)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -994,9 +951,7 @@ class Absence(models.Model):
         help_text="Inscripción del estudiante en la materia",
     )
     date = models.DateField(help_text="Fecha de la falta")
-    justified = models.BooleanField(
-        default=False, help_text="Indica si la falta fue justificada"
-    )
+    justified = models.BooleanField(default=False, help_text="Indica si la falta fue justificada")
     reason = models.TextField(
         blank=True,
         null=True,
@@ -1039,14 +994,117 @@ class Absence(models.Model):
             source_code = self.enrollment.subject.code
         else:
             source_code = "SIN_MATERIA"
-        return (
-            f"{self.enrollment.student.email} - "
-            f"{source_code} - {self.date} ({status})"
-        )
+        return f"{self.enrollment.student.email} - {source_code} - {self.date} ({status})"
 
     def save(self, *args, **kwargs):
         if self.tenant_id is None and self.enrollment_id and self.enrollment.tenant_id:
             self.tenant = self.enrollment.tenant
+        super().save(*args, **kwargs)
+
+
+class TeacherEvaluation(models.Model):
+    """Anonymous student feedback about the teacher of an active subject."""
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="teacher_evaluations",
+    )
+    enrollment = models.ForeignKey(
+        Enrollment,
+        on_delete=models.CASCADE,
+        related_name="teacher_evaluations",
+    )
+    teacher = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="teacher_evaluations_received",
+        limit_choices_to={"role": "TEACHER"},
+    )
+    academic_period = models.ForeignKey(
+        AcademicPeriod,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="teacher_evaluations",
+        help_text="Periodo académico vigente al momento de la evaluación.",
+    )
+    clarity_score = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
+    methodology_score = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
+    engagement_score = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
+    respect_score = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
+    comment = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Evaluación Docente"
+        verbose_name_plural = "Evaluaciones Docentes"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "enrollment", "academic_period"],
+                name="courses_teacher_eval_unique_tenant_enrollment_period",
+            ),
+            models.UniqueConstraint(
+                fields=["enrollment", "academic_period"],
+                condition=models.Q(tenant__isnull=True),
+                name="courses_teacher_eval_unique_enrollment_period_when_tenant_null",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "teacher", "academic_period"]),
+            models.Index(fields=["teacher", "academic_period"]),
+            models.Index(fields=["tenant", "enrollment"]),
+        ]
+
+    @property
+    def overall_score(self) -> float:
+        scores = [
+            self.clarity_score,
+            self.methodology_score,
+            self.engagement_score,
+            self.respect_score,
+        ]
+        return round(sum(scores) / len(scores), 2)
+
+    def __str__(self) -> str:
+        if self.enrollment.subject_id and self.enrollment.subject:
+            subject_label = self.enrollment.subject.code
+        elif self.enrollment.course_subject_id and self.enrollment.course_subject:
+            subject_label = self.enrollment.course_subject.code
+        else:
+            subject_label = "SIN_MATERIA"
+        return f"Evaluación a {self.teacher.email} en {subject_label} ({self.overall_score:.2f})"
+
+    def save(self, *args, **kwargs):
+        if self.tenant_id is None and self.enrollment_id and self.enrollment.tenant_id:
+            self.tenant = self.enrollment.tenant
+
+        if self.teacher_id is None and self.enrollment_id:
+            if (
+                self.enrollment.course_subject_id
+                and self.enrollment.course_subject
+                and self.enrollment.course_subject.teacher_id
+            ):
+                self.teacher = self.enrollment.course_subject.teacher
+            elif (
+                self.enrollment.subject_id
+                and self.enrollment.subject
+                and self.enrollment.subject.teacher_id
+            ):
+                self.teacher = self.enrollment.subject.teacher
+
         super().save(*args, **kwargs)
 
 
@@ -1073,12 +1131,8 @@ class Notification(models.Model):
         blank=True,
         related_name="course_notifications",
     )
-    user = models.ForeignKey(
-        User, on_delete=models.CASCADE, related_name="course_notifications"
-    )
-    notification_type = models.CharField(
-        max_length=25, choices=NotificationType.choices
-    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="course_notifications")
+    notification_type = models.CharField(max_length=25, choices=NotificationType.choices)
     title = models.CharField(max_length=200)
     message = models.TextField()
     is_read = models.BooleanField(default=False)
@@ -1112,9 +1166,7 @@ class Bulletin(models.Model):
         blank=True,
         related_name="bulletins",
     )
-    student = models.ForeignKey(
-        User, on_delete=models.CASCADE, related_name="bulletins"
-    )
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name="bulletins")
     academic_period = models.ForeignKey(
         AcademicPeriod, on_delete=models.CASCADE, related_name="bulletins"
     )
@@ -1165,9 +1217,7 @@ class BulletinEntry(models.Model):
         blank=True,
         related_name="bulletin_entries",
     )
-    bulletin = models.ForeignKey(
-        Bulletin, on_delete=models.CASCADE, related_name="entries"
-    )
+    bulletin = models.ForeignKey(Bulletin, on_delete=models.CASCADE, related_name="entries")
     enrollment = models.ForeignKey(
         Enrollment, on_delete=models.CASCADE, related_name="bulletin_entries"
     )

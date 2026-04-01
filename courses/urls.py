@@ -13,12 +13,18 @@ from .views import (
     AnnouncementViewSet,
     ObservationViewSet,
     AbsenceViewSet,
+    TeacherEvaluationViewSet,
     SchoolYearViewSet,
     AcademicPeriodViewSet,
     AcademicSettingsView,
     ActiveSchoolYearStatusView,
     MyBulletinsView,
     BulletinDetailView,
+)
+
+from .views.academic import (
+    AdminBulletinsView,
+    AdminBulletinDetailView,
 )
 
 from .views_curriculum import (
@@ -39,6 +45,11 @@ router.register(r"calendar", CalendarViewSet, basename="calendar")
 router.register(r"announcements", AnnouncementViewSet, basename="announcement")
 router.register(r"observations", ObservationViewSet, basename="observation")
 router.register(r"absences", AbsenceViewSet, basename="absence")
+router.register(
+    r"teacher-evaluations",
+    TeacherEvaluationViewSet,
+    basename="teacher-evaluation",
+)
 router.register(r"school-years", SchoolYearViewSet, basename="school-year")
 router.register(r"academic-periods", AcademicPeriodViewSet, basename="academic-period")
 
@@ -47,16 +58,12 @@ router.register(r"grade-levels", GradeLevelViewSet, basename="grade-level")
 router.register(r"course-sections", CourseSectionViewSet, basename="course-section")
 router.register(r"courses", CourseViewSet, basename="course")
 router.register(r"curriculums", CurriculumViewSet, basename="curriculum")
-router.register(
-    r"curriculum-subjects", CurriculumSubjectViewSet, basename="curriculum-subject"
-)
+router.register(r"curriculum-subjects", CurriculumSubjectViewSet, basename="curriculum-subject")
 router.register(r"course-subjects", CourseSubjectViewSet, basename="course-subject")
 
 urlpatterns = [
     path("", include(router.urls)),
-    path(
-        "academic-settings/", AcademicSettingsView.as_view(), name="academic-settings"
-    ),
+    path("academic-settings/", AcademicSettingsView.as_view(), name="academic-settings"),
     path(
         "active-school-year-status/",
         ActiveSchoolYearStatusView.as_view(),
@@ -68,13 +75,17 @@ urlpatterns = [
         name="enrollment-results",
     ),
     path("my-enrollments/", MyEnrollmentsView.as_view(), name="my-enrollments"),
-    path(
-        "student-dashboard/", StudentDashboardView.as_view(), name="student-dashboard"
-    ),
+    path("student-dashboard/", StudentDashboardView.as_view(), name="student-dashboard"),
     path("my-bulletins/", MyBulletinsView.as_view(), name="my-bulletins"),
     path(
         "my-bulletins/<int:pk>/",
         BulletinDetailView.as_view(),
         name="bulletin-detail",
+    ),
+    path("admin-bulletins/", AdminBulletinsView.as_view(), name="admin-bulletins"),
+    path(
+        "admin-bulletins/<int:pk>/",
+        AdminBulletinDetailView.as_view(),
+        name="admin-bulletin-detail",
     ),
 ]
