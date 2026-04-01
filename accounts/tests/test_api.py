@@ -9,6 +9,7 @@ from accounts.models import (
     TeacherInvitationCode,
     Tenant,
     SupportTicket,
+    ContactMessage,
     GlobalSupportAccessAudit,
     TenantCommercialAudit,
     TutorInvitationCode,
@@ -372,7 +373,6 @@ class TestTeacherRegistrationAPI:
         invitation.refresh_from_db()
         assert invitation.used is True
         assert invitation.used_by == user
-
     @patch("accounts.serializers.send_verification_code_email")
     @patch("accounts.serializers.verify_turnstile_token", return_value=True)
     def test_register_tutor_success(
@@ -1656,3 +1656,27 @@ class TestTenantSupportTicketsAPI:
         assert response.status_code == 400
         assert "subject" in response.data
         assert "message" in response.data
+
+
+@pytest.mark.django_db
+class TestContactMessageAPI:
+    @patch("accounts.views.profile.verify_turnstile_token", return_value=True)
+    def test_contact_message_accepts_habeas_data_subject(self, mock_turnstile, api_client):
+        response = api_client.post(
+            reverse("contact"),
+            {
+                "name": "Ana Pérez",
+                "email": "ana@example.com",
+                "subject": ContactMessage.Subject.HABEAS_DATA,
+                "message": "Solicito la supresión y revocatoria de mis datos personales.",
+                "legal_acceptance": True,
+                "turnstile_token": "fake-token",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201, response.data
+        assert ContactMessage.objects.filter(
+            email="ana@example.com",
+            subject=ContactMessage.Subject.HABEAS_DATA,
+        ).exists()

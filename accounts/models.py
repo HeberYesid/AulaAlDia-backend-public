@@ -655,6 +655,7 @@ class ContactMessage(models.Model):
         REGISTRO = "registro", "Problema con Registro"
         CALIFICACIONES = "calificaciones", "Consulta sobre Calificaciones"
         PROFESOR = "profesor", "Solicitud de Acceso como Profesor"
+        HABEAS_DATA = "habeas_data", "Solicitud de Habeas Data / Revocatoria"
         BUG = "bug", "Reportar un Error"
         SUGERENCIA = "sugerencia", "Sugerencia o Mejora"
         OTRO = "otro", "Otro"
