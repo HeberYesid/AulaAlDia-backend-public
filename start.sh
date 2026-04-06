@@ -3,6 +3,9 @@
 
 set -o errexit
 
+echo "Checking for pending migrations..."
+uv run python manage.py check_pending_migrations --warn-only
+
 echo "Running database migrations..."
 uv run python manage.py migrate --noinput
 
