@@ -209,6 +209,65 @@ def send_tutor_invitation_email(invitation) -> None:
     _send_email(invitation.email, subject, plain_text, html_content)
 
 
+def send_support_ticket_email(ticket) -> None:
+    """Envía un aviso por email cuando se crea un ticket de atención al cliente."""
+    support_email = getattr(settings, "SUPPORT_CONTACT_EMAIL", "").strip()
+    if not support_email:
+        logger.warning(
+            "SUPPORT_CONTACT_EMAIL no configurado; ticket %s guardado sin notificación.",
+            getattr(ticket, "id", None),
+        )
+        return
+
+    tenant_name = getattr(ticket.tenant, "effective_display_name", "") or getattr(
+        ticket.tenant, "name", "Institución"
+    )
+    requester_name = (
+        f"{ticket.created_by.first_name} {ticket.created_by.last_name}".strip()
+        if getattr(ticket, "created_by", None)
+        else ""
+    )
+    requester_identity = requester_name or ticket.created_by_email or "Sin remitente"
+
+    frontend_url = getattr(settings, "FRONTEND_URL", "").rstrip("/")
+    admin_path = f"{frontend_url}/admin/support" if frontend_url else ""
+
+    subject = f"[AulaAlDia] Nuevo ticket #{ticket.id} - {tenant_name}"
+    plain_text = "\n".join(
+        [
+            "Se registró un nuevo ticket de atención al cliente.",
+            "",
+            f"Ticket ID: {ticket.id}",
+            f"Institución: {tenant_name}",
+            f"Estado: {ticket.get_status_display()}",
+            f"Creado por: {requester_identity}",
+            f"Correo remitente: {ticket.created_by_email or 'No disponible'}",
+            f"Asunto: {ticket.subject}",
+            "",
+            "Mensaje:",
+            ticket.message,
+            "",
+            f"Fecha de creación: {ticket.created_at.isoformat()}",
+            f"Panel sugerido: {admin_path or 'No disponible'}",
+        ]
+    )
+
+    html_content = (
+        "<h2>Nuevo ticket de atención al cliente</h2>"
+        f"<p><strong>Ticket ID:</strong> {ticket.id}</p>"
+        f"<p><strong>Institución:</strong> {tenant_name}</p>"
+        f"<p><strong>Estado:</strong> {ticket.get_status_display()}</p>"
+        f"<p><strong>Creado por:</strong> {requester_identity}</p>"
+        f"<p><strong>Correo remitente:</strong> {ticket.created_by_email or 'No disponible'}</p>"
+        f"<p><strong>Asunto:</strong> {ticket.subject}</p>"
+        f"<p><strong>Mensaje:</strong><br>{ticket.message}</p>"
+        f"<p><strong>Fecha de creación:</strong> {ticket.created_at.isoformat()}</p>"
+        f"<p><strong>Panel sugerido:</strong> {admin_path or 'No disponible'}</p>"
+    )
+
+    _send_email(support_email, subject, plain_text, html_content)
+
+
 def verify_turnstile_token(token: str, remote_ip: str = None) -> bool:
     """
     Verifies a Cloudflare Turnstile token.

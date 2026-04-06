@@ -74,6 +74,7 @@ class TestRegisterSerializer:
             "first_name": "New",
             "last_name": "User",
             "role": User.Roles.STUDENT,
+            "legal_acceptance": True,
             "turnstile_token": "valid_token",
         }
 
@@ -108,6 +109,7 @@ class TestRegisterSerializer:
         data = {
             "email": "newuser@test.com",
             "password": "securepass123",
+            "legal_acceptance": True,
             "turnstile_token": "valid_token",
         }
 
@@ -131,6 +133,7 @@ class TestRegisterSerializer:
         data = {
             "email": "test@test.com",
             "password": "password123",
+            "legal_acceptance": True,
             "turnstile_token": "invalid_token",
         }
 
@@ -158,6 +161,7 @@ class TestRegisterSerializer:
         data = {
             "email": "test@test.com",
             "password": "short",  # Less than 8 characters
+            "legal_acceptance": True,
             "turnstile_token": "valid_token",
         }
 
@@ -182,6 +186,7 @@ class TestRegisterSerializer:
         data = {
             "email": "TeSt@TeSt.CoM",
             "password": "password123",
+            "legal_acceptance": True,
             "turnstile_token": "valid_token",
         }
 
@@ -211,6 +216,7 @@ class TestRegisterSerializer:
         data = {
             "email": "test@test.com",
             "password": "password123",
+            "legal_acceptance": True,
             "turnstile_token": "valid_token",
         }
 
@@ -478,6 +484,7 @@ class TestRegisterTeacherSerializer:
             "first_name": "New",
             "last_name": "Teacher",
             "invitation_code": invitation.code,
+            "legal_acceptance": True,
             "turnstile_token": "valid_token",
         }
 
@@ -509,6 +516,7 @@ class TestRegisterTeacherSerializer:
             "email": "teacher@test.com",
             "password": "securepass123",
             "invitation_code": "INVALID123",
+            "legal_acceptance": True,
             "turnstile_token": "valid_token",
         }
 
@@ -549,6 +557,7 @@ class TestRegisterTeacherSerializer:
             "email": "teacher@test.com",
             "password": "securepass123",
             "invitation_code": invitation.code,
+            "legal_acceptance": True,
             "turnstile_token": "valid_token",
         }
 
@@ -595,6 +604,7 @@ class TestRegisterTutorSerializer:
             "first_name": "New",
             "last_name": "Tutor",
             "invitation_code": invitation.code,
+            "legal_acceptance": True,
             "turnstile_token": "valid_token",
         }
 
@@ -643,6 +653,7 @@ class TestRegisterTutorSerializer:
             "email": "tutor@test.com",
             "password": "securepass123",
             "invitation_code": invitation.code,
+            "legal_acceptance": True,
             "turnstile_token": "valid_token",
         }
 

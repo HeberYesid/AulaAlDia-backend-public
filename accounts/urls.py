@@ -16,6 +16,7 @@ from .views import (
     ResetPasswordView,
     CheckUserExistsView,
     ContactMessageView,
+    WaitlistJoinView,
     GoogleLoginView,
     CompleteGoogleRegistrationView,
     TenantProvisionView,
@@ -30,6 +31,7 @@ from .views import (
     TenantBrandingConfigView,
     TenantUsersListCreateView,
     TenantUsersDetailView,
+    TenantSupportTicketsView,
 )
 
 urlpatterns = [
@@ -70,6 +72,7 @@ urlpatterns = [
     path("reset-password/", ResetPasswordView.as_view(), name="reset-password"),
     path("check-user-exists/", CheckUserExistsView.as_view(), name="check-user-exists"),
     path("contact/", ContactMessageView.as_view(), name="contact"),
+    path("waitlist/", WaitlistJoinView.as_view(), name="waitlist"),
     path(
         "support-access/session/",
         SupportAccessSessionView.as_view(),
@@ -104,6 +107,11 @@ urlpatterns = [
         "tenant-users/<int:user_id>/",
         TenantUsersDetailView.as_view(),
         name="tenant-users-detail",
+    ),
+    path(
+        "tenant-support-tickets/",
+        TenantSupportTicketsView.as_view(),
+        name="tenant-support-tickets",
     ),
     path("tenants/create/", TenantProvisionView.as_view(), name="tenant-create"),
     path("token/refresh/", TenantTokenRefreshView.as_view(), name="token_refresh"),

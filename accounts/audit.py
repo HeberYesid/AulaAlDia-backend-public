@@ -46,7 +46,7 @@ RESOURCE_LABELS = {
     "support-access-session": ("support_session", "Sesión de soporte"),
     "student-tutor-invitation": ("student_tutor_invitation", "Invitación de acudiente"),
     "tenant-users": ("user", "Usuario"),
-    "teacher-attendance": ("teacher_attendance_shift", "Asistencia docente"),
+    "tenant-support-tickets": ("support_ticket", "Ticket de soporte"),
 }
 RESOURCE_CATEGORIES = {
     "subject": TenantOperationAudit.Category.ACADEMIC,
@@ -64,6 +64,7 @@ RESOURCE_CATEGORIES = {
     "register-tutor": TenantOperationAudit.Category.USER_MANAGEMENT,
     "student-tutor-invitation": TenantOperationAudit.Category.USER_MANAGEMENT,
     "tenant-users": TenantOperationAudit.Category.USER_MANAGEMENT,
+    "tenant-support-tickets": TenantOperationAudit.Category.OTHER,
     "select-tenant": TenantOperationAudit.Category.ACCESS,
     "support-access-session": TenantOperationAudit.Category.ACCESS,
     "tenant-commercial-config": TenantOperationAudit.Category.CONFIGURATION,
@@ -329,6 +330,15 @@ def _build_operation_descriptor(request, payload):
         else:
             action = "USER_EXECUTED"
             summary = "Ejecutó una operación de usuarios"
+    elif view_name == "tenant-support-tickets":
+        category = TenantOperationAudit.Category.OTHER
+        target_type = "support_ticket"
+        if method == "POST":
+            action = "SUPPORT_TICKET_CREATED"
+            summary = "Creó un ticket de soporte"
+        else:
+            action = "SUPPORT_TICKET_EXECUTED"
+            summary = "Gestionó tickets de soporte"
     else:
         verb = {
             "POST": "EXECUTED",

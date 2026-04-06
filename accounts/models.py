@@ -64,6 +64,28 @@ class User(AbstractUser):
         blank=True,
         help_text="Fin de la sesión temporal de soporte global",
     )
+    legal_consent_version = models.CharField(
+        max_length=40,
+        blank=True,
+        default="",
+        help_text="Versión de documentos legales aceptada durante el registro.",
+    )
+    legal_consent_accepted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Fecha y hora en la que se aceptaron términos y tratamiento de datos.",
+    )
+    legal_consent_ip = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        help_text="IP desde la que se aceptó el consentimiento legal.",
+    )
+    legal_consent_user_agent = models.CharField(
+        max_length=1000,
+        blank=True,
+        default="",
+        help_text="User-Agent reportado al aceptar el consentimiento legal.",
+    )
 
     def clean(self):
         super().clean()
@@ -643,6 +665,32 @@ class ContactMessage(models.Model):
         max_length=50, choices=Subject.choices, help_text="Asunto del mensaje"
     )
     message = models.TextField(help_text="Contenido del mensaje")
+    legal_consent_accepted = models.BooleanField(
+        default=False,
+        help_text="Confirma si el remitente autorizó el tratamiento de datos.",
+    )
+    legal_consent_version = models.CharField(
+        max_length=40,
+        blank=True,
+        default="",
+        help_text="Versión de documentos legales aceptada en el formulario de contacto.",
+    )
+    legal_consent_accepted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Fecha y hora de la aceptación legal en el formulario de contacto.",
+    )
+    legal_consent_ip = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        help_text="IP desde la que se envió el consentimiento legal del formulario.",
+    )
+    legal_consent_user_agent = models.CharField(
+        max_length=1000,
+        blank=True,
+        default="",
+        help_text="User-Agent reportado al enviar el consentimiento legal del formulario.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     is_read = models.BooleanField(
         default=False, help_text="Marca si el mensaje fue leído"
@@ -655,3 +703,76 @@ class ContactMessage(models.Model):
 
     def __str__(self):
         return f"{self.name} - {self.get_subject_display()} ({self.created_at.strftime('%Y-%m-%d')})"
+
+
+class WaitlistEntry(models.Model):
+    """Registro de interesados en la waitlist pública de la landing."""
+
+    name = models.CharField(max_length=120, help_text="Nombre de la persona interesada")
+    email = models.EmailField(
+        unique=True,
+        help_text="Correo único para seguimiento de la waitlist.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["created_at"])]
+        verbose_name = "Registro de Waitlist"
+        verbose_name_plural = "Registros de Waitlist"
+
+    def __str__(self):
+        return f"{self.email} ({self.created_at.strftime('%Y-%m-%d')})"
+
+
+class SupportTicket(models.Model):
+    """Ticket de atención al cliente creado por administradores institucionales."""
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Abierto"
+        IN_REVIEW = "IN_REVIEW", "En revisión"
+        RESOLVED = "RESOLVED", "Resuelto"
+
+    tenant = models.ForeignKey(
+        "Tenant",
+        on_delete=models.CASCADE,
+        related_name="support_tickets",
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_support_tickets",
+    )
+    created_by_email = models.EmailField(blank=True, default="")
+    subject = models.CharField(max_length=180)
+    message = models.TextField()
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.OPEN,
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["tenant", "created_at"]),
+            models.Index(fields=["tenant", "status", "created_at"]),
+        ]
+        verbose_name = "Ticket de Atención al Cliente"
+        verbose_name_plural = "Tickets de Atención al Cliente"
+
+    def save(self, *args, **kwargs):
+        if self.status == self.Status.RESOLVED and self.resolved_at is None:
+            self.resolved_at = timezone.now()
+        elif self.status != self.Status.RESOLVED and self.resolved_at is not None:
+            self.resolved_at = None
+
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.tenant.slug} :: Ticket #{self.id} :: {self.subject}"

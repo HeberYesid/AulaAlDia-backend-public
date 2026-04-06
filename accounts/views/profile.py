@@ -6,6 +6,9 @@ from rest_framework.response import Response
 from rest_framework import status, permissions, serializers
 
 from django.contrib.auth import get_user_model
+from django.conf import settings
+from django.utils import timezone
+from django.utils.decorators import method_decorator
 
 from drf_spectacular.utils import (
     extend_schema,
@@ -17,11 +20,13 @@ from drf_spectacular.utils import (
 from accounts.serializers import (
     UserSerializer,
     ContactMessageSerializer,
+    WaitlistEntrySerializer,
 )
 from accounts.utils import get_client_ip, verify_turnstile_token
 from accounts.tenant_context import resolve_active_tenant
 from accounts.audit import TenantOperationAuditMixin
-from accounts.models import ContactMessage
+from accounts.models import ContactMessage, WaitlistEntry
+from accounts.ratelimit import apply_ratelimit
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -204,12 +209,63 @@ class ContactMessageView(APIView):
             email=serializer.validated_data["email"],
             subject=serializer.validated_data["subject"],
             message=serializer.validated_data["message"],
+            legal_consent_accepted=serializer.validated_data["legal_acceptance"],
+            legal_consent_version=settings.LEGAL_CONSENT_VERSION,
+            legal_consent_accepted_at=timezone.now(),
+            legal_consent_ip=remote_ip,
+            legal_consent_user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000],
         )
 
         return Response(
             {
                 "message": "Mensaje enviado exitosamente. Te responderemos pronto.",
                 "id": contact_message.id,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+@method_decorator(
+    apply_ratelimit(key="ip", rate="10/m", method="POST", block=True),
+    name="post",
+)
+class WaitlistJoinView(APIView):
+    """Vista pública para unirse a la waitlist desde la landing."""
+
+    permission_classes = [permissions.AllowAny]
+
+    @extend_schema(
+        summary="Join waitlist",
+        request=WaitlistEntrySerializer,
+        responses={200: OpenApiTypes.OBJECT, 201: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        serializer = WaitlistEntrySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        name = serializer.validated_data["name"]
+        email = serializer.validated_data["email"]
+
+        waitlist_entry, created = WaitlistEntry.objects.get_or_create(
+            email=email,
+            defaults={"name": name},
+        )
+
+        if not created:
+            return Response(
+                {
+                    "message": "Este correo ya estaba registrado en la waitlist.",
+                    "already_joined": True,
+                    "id": waitlist_entry.id,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "message": "Te uniste exitosamente a la waitlist.",
+                "already_joined": False,
+                "id": waitlist_entry.id,
             },
             status=status.HTTP_201_CREATED,
         )

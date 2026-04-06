@@ -12,7 +12,6 @@ from .models import (
     Absence,
 )
 from notifications.models import Notification
-from .models import Notification as CourseNotification
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -182,13 +181,12 @@ def notify_observation_created(sender, instance: Observation, created: bool, **k
         subject_info = f" en {instance.subject.code}" if instance.subject else ""
 
         # Notify student
-        CourseNotification.objects.create(
-            tenant=instance.tenant,
-            user=instance.student,
-            notification_type=CourseNotification.NotificationType.OBSERVATION_CREATED,
+        Notification.objects.create(
+            recipient=instance.student,
+            type=Notification.Type.OBSERVATION_CREATED,
             title=f"\U0001f4cb Nueva observaci\u00f3n: {category_label}",
             message=f'Tu profesor {instance.teacher.first_name} {instance.teacher.last_name} registr\u00f3 una observaci\u00f3n{subject_info}: "{instance.title}".',
-            link="/observer",
+            link_url="/observer",
         )
 
         # Notify tutor if the student has one assigned
@@ -198,13 +196,12 @@ def notify_observation_created(sender, instance: Observation, created: bool, **k
                 f"{instance.student.first_name} {instance.student.last_name}".strip()
                 or instance.student.email
             )
-            CourseNotification.objects.create(
-                tenant=instance.tenant,
-                user=tutor,
-                notification_type=CourseNotification.NotificationType.OBSERVATION_CREATED,
+            Notification.objects.create(
+                recipient=tutor,
+                type=Notification.Type.OBSERVATION_CREATED,
                 title=f"\U0001f4cb Observaci\u00f3n sobre {student_name}",
                 message=f'El profesor {instance.teacher.first_name} {instance.teacher.last_name} registr\u00f3 una observaci\u00f3n{subject_info} sobre {student_name}: "{instance.title}".',
-                link="/observer",
+                link_url="/observer",
             )
     except Exception as e:
         logger.error("Error creating observation notification: %s", e, exc_info=True)
@@ -222,16 +219,15 @@ def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
         justified_label = "Justificada" if instance.justified else "Injustificada"
 
         # Notify student
-        CourseNotification.objects.create(
-            tenant=instance.tenant,
-            user=student,
-            notification_type=CourseNotification.NotificationType.ABSENCE_RECORDED,
+        Notification.objects.create(
+            recipient=student,
+            type=Notification.Type.ABSENCE_RECORDED,
             title=f"\U0001f4cb Falta registrada en {subject.code}",
             message=(
                 f"Se registr\u00f3 una falta ({justified_label}) el {instance.date.strftime('%d/%m/%Y')} "
                 f"en {subject.name}."
             ),
-            link="/absences",
+            link_url="/absences",
         )
 
         # Notify tutor if the student has one assigned
@@ -240,16 +236,15 @@ def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
             student_name = (
                 f"{student.first_name} {student.last_name}".strip() or student.email
             )
-            CourseNotification.objects.create(
-                tenant=instance.tenant,
-                user=tutor,
-                notification_type=CourseNotification.NotificationType.ABSENCE_RECORDED,
+            Notification.objects.create(
+                recipient=tutor,
+                type=Notification.Type.ABSENCE_RECORDED,
                 title=f"\U0001f4cb Falta de {student_name} en {subject.code}",
                 message=(
                     f"Se registr\u00f3 una falta ({justified_label}) el {instance.date.strftime('%d/%m/%Y')} "
                     f"para {student_name} en {subject.name}."
                 ),
-                link="/absences",
+                link_url="/absences",
             )
     except Exception as e:
         logger.error("Error creating absence notification: %s", e, exc_info=True)

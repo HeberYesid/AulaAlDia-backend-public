@@ -57,6 +57,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "accounts.middleware.TenantOperationAuditMiddleware",
+    "accounts.middleware.ApiRequestObservabilityMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -110,6 +111,16 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # --- Custom User Model ---
 AUTH_USER_MODEL = "accounts.User"
 
+# --- API pagination defaults ---
+API_DEFAULT_PAGE_SIZE = int(os.getenv("API_DEFAULT_PAGE_SIZE", "100"))
+API_MAX_PAGE_SIZE = int(os.getenv("API_MAX_PAGE_SIZE", "100"))
+
+# --- CSV upload safety limits ---
+CSV_UPLOAD_MAX_FILE_SIZE_BYTES = int(
+    os.getenv("CSV_UPLOAD_MAX_FILE_SIZE_BYTES", str(2 * 1024 * 1024))
+)
+CSV_UPLOAD_MAX_ROWS = int(os.getenv("CSV_UPLOAD_MAX_ROWS", "5000"))
+
 # --- DRF & JWT ---
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
@@ -117,6 +128,9 @@ REST_FRAMEWORK = {
     ),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "EXCEPTION_HANDLER": "config.exceptions.custom_exception_handler",
+    "DEFAULT_PAGINATION_CLASS": "config.pagination.CompatLimitOffsetPagination",
+    "PAGE_SIZE": API_DEFAULT_PAGE_SIZE,
 }
 
 SIMPLE_JWT = {
@@ -194,6 +208,24 @@ ratelimit_default = "False" if IS_PYTEST_RUN else "True"
 RATELIMIT_ENABLE = os.getenv("RATELIMIT_ENABLE", ratelimit_default) == "True"
 RATELIMIT_USE_CACHE = os.getenv("RATELIMIT_USE_CACHE", "ratelimit")
 SUPPORT_ACCESS_MAX_MINUTES = int(os.getenv("SUPPORT_ACCESS_MAX_MINUTES", "120"))
+SUPPORT_CONTACT_EMAIL = os.getenv(
+    "SUPPORT_CONTACT_EMAIL", "support@aulaaldia.com"
+)
+LEGAL_CONSENT_VERSION = os.getenv("LEGAL_CONSENT_VERSION", "2026-03-30")
+
+# --- API Observability ---
+API_REQUEST_LOGGING_ENABLED = (
+    os.getenv(
+        "API_REQUEST_LOGGING_ENABLED",
+        "False" if IS_PYTEST_RUN else "True",
+    )
+    .strip()
+    .lower()
+    == "true"
+)
+API_SLOW_REQUEST_THRESHOLD_MS = int(
+    os.getenv("API_SLOW_REQUEST_THRESHOLD_MS", "800")
+)
 
 # --- Cookie & Session Security ---
 SESSION_COOKIE_HTTPONLY = True
@@ -211,14 +243,26 @@ X_FRAME_OPTIONS = "DENY"
 
 # --- Content Security Policy ---
 _DEFAULT_SRC = ("'self'",)
+_DJANGO_ENV = os.getenv("DJANGO_ENV", "local").strip().lower()
+_IS_PRODUCTION_ENV = _DJANGO_ENV == "production"
+_ALLOW_UNSAFE_INLINE_SCRIPTS = (
+    os.getenv(
+        "CSP_ALLOW_UNSAFE_INLINE_SCRIPTS",
+        "False" if _IS_PRODUCTION_ENV else "True",
+    )
+    .strip()
+    .lower()
+    == "true"
+)
 _SCRIPT_SRC = (
     "'self'",
-    "'unsafe-inline'",
-    "'unsafe-eval'",
     "https://accounts.google.com",
     "https://cdn.jsdelivr.net",
     "https://aulaaldia-production-2b1d.up.railway.app",
 )
+if _ALLOW_UNSAFE_INLINE_SCRIPTS:
+    _SCRIPT_SRC = ("'unsafe-inline'", *_SCRIPT_SRC)
+
 _STYLE_SRC = (
     "'self'",
     "'unsafe-inline'",
@@ -251,6 +295,7 @@ CONTENT_SECURITY_POLICY = {
 # --- Logging / Observability ---
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 AUDIT_LOG_LEVEL = os.getenv("AUDIT_LOG_LEVEL", "INFO")
+API_LOG_LEVEL = os.getenv("API_LOG_LEVEL", LOG_LEVEL)
 
 LOGGING = {
     "version": 1,
@@ -280,6 +325,11 @@ LOGGING = {
         "aulaaldia.audit": {
             "handlers": ["audit_console"],
             "level": AUDIT_LOG_LEVEL,
+            "propagate": False,
+        },
+        "aulaaldia.api": {
+            "handlers": ["audit_console"],
+            "level": API_LOG_LEVEL,
             "propagate": False,
         },
     },

@@ -4,8 +4,9 @@ from datetime import date, timedelta
 from django.contrib.auth import get_user_model
 from accounts.models import Tenant
 
-from courses.models import Subject, Enrollment, Absence, Notification, SchoolYear
+from courses.models import Subject, Enrollment, Absence, SchoolYear
 from courses.models import AcademicPeriod
+from notifications.models import Notification
 
 User = get_user_model()
 
@@ -218,8 +219,8 @@ class TestAbsenceSignals:
             recorded_by=teacher_user,
         )
         notif = Notification.objects.filter(
-            user=enrollment.student,
-            notification_type="ABSENCE_RECORDED",
+            recipient=enrollment.student,
+            type=Notification.Type.ABSENCE_RECORDED,
         )
         assert notif.exists()
         assert enrollment.subject.code in notif.first().title
@@ -234,8 +235,8 @@ class TestAbsenceSignals:
             recorded_by=teacher_user,
         )
         notif = Notification.objects.filter(
-            user=tutor_user,
-            notification_type="ABSENCE_RECORDED",
+            recipient=tutor_user,
+            type=Notification.Type.ABSENCE_RECORDED,
         )
         assert notif.exists()
 

@@ -1,10 +1,16 @@
 import pytest
+import uuid
+from datetime import date
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from accounts.models import Tenant
 from courses.models import (
     Subject,
     Enrollment,
     Exercise,
+    Absence,
+    AcademicPeriod,
     StudentExerciseResult,
     SchoolYear,
 )
@@ -245,6 +251,67 @@ class TestEnrollmentAPI:
         assert response.status_code == 200
         assert len(response.data["enrollments"]) == 2
 
+    def test_list_my_enrollments_includes_stats_counts(
+        self,
+        authenticated_client,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Enrollments Stats", slug="colegio-enrollments-stats"
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
+        )
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            student=student_user,
+            subject=subject,
+        )
+
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            subject=subject,
+            name="Ex 1",
+            order=1,
+        )
+        StudentExerciseResult.objects.create(
+            tenant=tenant,
+            enrollment=enrollment,
+            exercise=exercise,
+            status=StudentExerciseResult.Status.SUBMITTED,
+            score=4.5,
+        )
+        Absence.objects.create(
+            tenant=tenant,
+            enrollment=enrollment,
+            date="2026-02-10",
+            justified=False,
+        )
+
+        authenticated_client.force_authenticate(user=student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        response = authenticated_client.get(reverse("my-enrollments"))
+
+        assert response.status_code == 200
+        assert len(response.data["enrollments"]) == 1
+
+        stats = response.data["enrollments"][0]["stats"]
+        assert stats["graded_count"] == 1
+        assert stats["submitted_count"] == 1
+        assert stats["average_score"] == 4.5
+        assert stats["total_absences"] == 1
+        assert stats["unjustified_absences"] == 1
+
     def test_cannot_enroll_twice(
         self,
         authenticated_client,
@@ -286,6 +353,124 @@ class TestEnrollmentAPI:
 
         assert response.status_code == 403
         assert "Access denied" in str(response.data.get("detail", ""))
+
+
+@pytest.mark.django_db
+class TestStudentDashboardAPI:
+    def _seed_dashboard_dataset(
+        self,
+        *,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
+        enrollment_count,
+    ):
+        tenant = Tenant.objects.create(
+            name=f"Colegio Dashboard {enrollment_count}",
+            slug=f"colegio-dashboard-{enrollment_count}",
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, teacher_user)
+
+        period = AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=2026,
+            period_number=1,
+            sequence=1,
+            name="Periodo 1",
+            start_date="2026-01-15",
+            end_date="2026-03-15",
+            created_by=teacher_user,
+        )
+
+        for index in range(enrollment_count):
+            subject = Subject.objects.create(
+                tenant=tenant,
+                name=uuid.uuid4().hex,
+                code=f"MDB-{enrollment_count:02d}-{index:03d}",
+                teacher=teacher_user,
+            )
+            enrollment = Enrollment.objects.create(
+                tenant=tenant,
+                student=student_user,
+                subject=subject,
+            )
+            exercise = Exercise.objects.create(
+                tenant=tenant,
+                subject=subject,
+                academic_period=period,
+                name=f"Ejercicio {index}",
+                order=1,
+            )
+
+            StudentExerciseResult.objects.create(
+                tenant=tenant,
+                enrollment=enrollment,
+                exercise=exercise,
+                status=StudentExerciseResult.Status.SUBMITTED,
+                score=4.0,
+            )
+            Absence.objects.create(
+                tenant=tenant,
+                enrollment=enrollment,
+                date=date(2026, 2, 10),
+                justified=(index % 2 == 0),
+            )
+
+        return tenant
+
+    def _student_dashboard_query_count(
+        self,
+        authenticated_client,
+        student_user,
+        tenant,
+    ):
+        authenticated_client.force_authenticate(user=student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        with CaptureQueriesContext(connection) as context:
+            response = authenticated_client.get(reverse("student-dashboard"))
+
+        assert response.status_code == 200
+        return len(context.captured_queries), response.data
+
+    def test_student_dashboard_query_count_is_near_constant_when_data_grows(
+        self,
+        authenticated_client,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        small_tenant = self._seed_dashboard_dataset(
+            student_user=student_user,
+            teacher_user=teacher_user,
+            assign_user_to_tenant=assign_user_to_tenant,
+            enrollment_count=2,
+        )
+        small_queries, small_payload = self._student_dashboard_query_count(
+            authenticated_client,
+            student_user,
+            small_tenant,
+        )
+
+        large_tenant = self._seed_dashboard_dataset(
+            student_user=student_user,
+            teacher_user=teacher_user,
+            assign_user_to_tenant=assign_user_to_tenant,
+            enrollment_count=8,
+        )
+        large_queries, large_payload = self._student_dashboard_query_count(
+            authenticated_client,
+            student_user,
+            large_tenant,
+        )
+
+        assert large_payload["summary"]["total_subjects"] > small_payload[
+            "summary"
+        ]["total_subjects"]
+        # Allow a small constant growth, but block linear growth with enrollments.
+        assert large_queries <= small_queries + 4
 
 
 @pytest.mark.django_db

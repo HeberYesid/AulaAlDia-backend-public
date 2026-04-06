@@ -21,6 +21,7 @@ from .profile import (
     ProfileView,
     CheckUserExistsView,
     ContactMessageView,
+    WaitlistJoinView,
 )
 
 from .invitations import (
@@ -45,6 +46,8 @@ from .tenant_users import (
     TenantUsersDetailView,
 )
 
+from .support import TenantSupportTicketsView
+
 __all__ = [
     "RegisterView",
     "LoginView",
@@ -63,6 +66,7 @@ __all__ = [
     "ProfileView",
     "CheckUserExistsView",
     "ContactMessageView",
+    "WaitlistJoinView",
     "TeacherInvitationDetailView",
     "TutorInvitationDetailView",
     "StudentTutorInvitationView",
@@ -76,4 +80,5 @@ __all__ = [
     "SupportAccessSessionView",
     "TenantUsersListCreateView",
     "TenantUsersDetailView",
+    "TenantSupportTicketsView",
 ]

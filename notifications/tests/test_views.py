@@ -1,5 +1,8 @@
 import pytest
 from django.urls import reverse
+from uuid import uuid4
+
+from accounts.models import Tenant
 from rest_framework import status
 from notifications.models import Notification
 
@@ -9,6 +12,21 @@ def notifications_url():
 
 @pytest.mark.django_db
 class TestNotificationViewSet:
+    @pytest.fixture(autouse=True)
+    def _assign_tenant_context(
+        self,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Tenant Notificaciones Views",
+            slug=f"tenant-notifs-views-{uuid4().hex[:8]}",
+        )
+        assign_user_to_tenant(student_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        return tenant
+
     def test_list_notifications(self, authenticated_client, student_user):
         Notification.objects.create(recipient=student_user, title="N1", message="N1", type="INFO")
         Notification.objects.create(recipient=student_user, title="N2", message="N2", type="INFO")

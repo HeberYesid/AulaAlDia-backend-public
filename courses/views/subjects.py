@@ -21,6 +21,7 @@ from courses.models import (
     Subject,
     Enrollment,
     AcademicPeriod,
+    Absence,
     StudentExerciseResult,
     get_academic_settings_for_tenant,
     validate_grade_value_for_tenant,
@@ -82,8 +83,26 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         )
 
     @staticmethod
-    def _stats_from_prefetched_results(enrollment):
+    def _prefetch_results_and_absences(enrollments_qs):
+        return enrollments_qs.prefetch_related(
+            Prefetch(
+                "results",
+                queryset=StudentExerciseResult.objects.select_related("exercise"),
+                to_attr="prefetched_results",
+            ),
+            Prefetch(
+                "absences",
+                queryset=Absence.objects.only("id", "enrollment_id", "justified"),
+                to_attr="prefetched_absences",
+            ),
+        )
+
+    @staticmethod
+    def _stats_from_prefetched_results(enrollment, *, include_absence_stats=False):
         filtered_results = getattr(enrollment, "filtered_results", None)
+        if filtered_results is None:
+            filtered_results = getattr(enrollment, "prefetched_results", None)
+
         if filtered_results is None:
             return enrollment.stats()
 
@@ -108,7 +127,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             else 0.0
         )
 
-        return {
+        stats = {
             "total_exercises": graded_count,
             "graded_count": graded_count,
             "submitted_count": submitted_count,
@@ -116,6 +135,25 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             "grade": grade,
             "has_manual_grade": enrollment.manual_final_grade is not None,
         }
+
+        if not include_absence_stats:
+            return stats
+
+        prefetched_absences = getattr(enrollment, "prefetched_absences", None)
+        if prefetched_absences is None:
+            fallback = enrollment.stats()
+            stats["total_absences"] = fallback.get("total_absences", 0)
+            stats["justified_absences"] = fallback.get("justified_absences", 0)
+            stats["unjustified_absences"] = fallback.get("unjustified_absences", 0)
+            return stats
+
+        total_absences = len(prefetched_absences)
+        justified_absences = sum(1 for absence in prefetched_absences if absence.justified)
+
+        stats["total_absences"] = total_absences
+        stats["justified_absences"] = justified_absences
+        stats["unjustified_absences"] = total_absences - justified_absences
+        return stats
 
     def perform_create(self, serializer):
         _active_school_year_for_request(
@@ -692,6 +730,9 @@ class MyEnrollmentsView(views.APIView):
                 course_subject__course__academic_period__year__lte=active_school_year.end_date.year,
             )
         ).distinct()
+
+        enrollments = SubjectViewSet._prefetch_results_and_absences(enrollments)
+
         items = []
         for e in enrollments:
             items.append(
@@ -702,7 +743,10 @@ class MyEnrollmentsView(views.APIView):
                     "subject_id": e.subject.id,
                     "subject_code": e.subject.code,
                     "subject_name": e.subject.name,
-                    "stats": e.stats(),
+                    "stats": SubjectViewSet._stats_from_prefetched_results(
+                        e,
+                        include_absence_stats=True,
+                    ),
                 }
             )
         return Response({"enrollments": items})

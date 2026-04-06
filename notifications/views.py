@@ -2,6 +2,7 @@ from rest_framework import viewsets, permissions, decorators, status
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, OpenApiTypes
+from accounts.tenant_context import resolve_active_tenant
 
 from .models import Notification
 from .serializers import NotificationSerializer
@@ -12,7 +13,15 @@ class NotificationViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return Notification.objects.filter(recipient=self.request.user)
+        user = self.request.user
+        active_tenant = resolve_active_tenant(self.request, user)
+        if active_tenant is None:
+            return Notification.objects.none()
+
+        return Notification.objects.filter(
+            recipient=user,
+            recipient__tenant=active_tenant,
+        )
 
     def perform_create(self, serializer):
         # Not exposed publicly; reserved for system events (signals)
