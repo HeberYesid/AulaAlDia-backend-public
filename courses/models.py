@@ -1002,6 +1002,53 @@ class Absence(models.Model):
         super().save(*args, **kwargs)
 
 
+class TeacherAttendanceShift(models.Model):
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="teacher_attendance_shifts",
+    )
+    teacher = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="attendance_shifts",
+        limit_choices_to={"role": "TEACHER"},
+    )
+    check_in_at = models.DateTimeField()
+    check_out_at = models.DateTimeField(null=True, blank=True)
+    working_date = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Turno de Asistencia Docente"
+        verbose_name_plural = "Turnos de Asistencia Docente"
+        ordering = ["-check_in_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "teacher"],
+                condition=models.Q(check_out_at__isnull=True),
+                name="courses_teacher_attendance_unique_open_shift",
+            ),
+            models.CheckConstraint(
+                check=(
+                    models.Q(check_out_at__isnull=True)
+                    | models.Q(check_out_at__gte=models.F("check_in_at"))
+                ),
+                name="courses_teacher_attendance_valid_checkout",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "teacher", "-check_in_at"]),
+            models.Index(fields=["tenant", "working_date"]),
+            models.Index(fields=["tenant", "check_out_at"]),
+        ]
+
+    def __str__(self) -> str:
+        status = "abierto" if self.check_out_at is None else "cerrado"
+        return f"{self.teacher.email} · {self.working_date} · {status}"
+
+
 class TeacherEvaluation(models.Model):
     """Anonymous student feedback about the teacher of an active subject."""
 
