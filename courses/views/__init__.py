@@ -42,6 +42,8 @@ from .academic import (
     BulletinDetailView,
 )
 
+from .teacher_attendance import TeacherAttendanceViewSet
+
 __all__ = [
     "SubjectViewSet",
     "MyEnrollmentsView",
@@ -61,4 +63,5 @@ __all__ = [
     "ActiveSchoolYearStatusView",
     "MyBulletinsView",
     "BulletinDetailView",
+    "TeacherAttendanceViewSet",
 ]

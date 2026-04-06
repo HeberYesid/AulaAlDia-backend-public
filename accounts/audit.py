@@ -46,6 +46,7 @@ RESOURCE_LABELS = {
     "support-access-session": ("support_session", "Sesión de soporte"),
     "student-tutor-invitation": ("student_tutor_invitation", "Invitación de acudiente"),
     "tenant-users": ("user", "Usuario"),
+    "teacher-attendance": ("teacher_attendance_shift", "Asistencia docente"),
 }
 RESOURCE_CATEGORIES = {
     "subject": TenantOperationAudit.Category.ACADEMIC,
@@ -67,6 +68,7 @@ RESOURCE_CATEGORIES = {
     "support-access-session": TenantOperationAudit.Category.ACCESS,
     "tenant-commercial-config": TenantOperationAudit.Category.CONFIGURATION,
     "tenant-branding-config": TenantOperationAudit.Category.CONFIGURATION,
+    "teacher-attendance": TenantOperationAudit.Category.ACADEMIC,
 }
 
 
@@ -170,16 +172,11 @@ def extract_request_payload(request):
         if len(body) > 20000:
             return {"content_length": len(body), "truncated": True}
         try:
-            return _sanitize_value(
-                json.loads(body.decode(raw_request.encoding or "utf-8"))
-            )
+            return _sanitize_value(json.loads(body.decode(raw_request.encoding or "utf-8")))
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {"raw": "[unparseable-json]"}
 
-    if (
-        "multipart/form-data" in content_type
-        or "application/x-www-form-urlencoded" in content_type
-    ):
+    if "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
         payload = {}
         for key in raw_request.POST.keys():
             values = raw_request.POST.getlist(key)
@@ -226,6 +223,10 @@ def _infer_resource_name(view_name, path):
     if view_name:
         parts = view_name.split("-")
         if parts:
+            for size in range(len(parts), 0, -1):
+                candidate = "-".join(parts[:size])
+                if candidate in RESOURCE_LABELS:
+                    return candidate
             return parts[0]
 
     path_parts = [segment for segment in path.strip("/").split("/") if segment]
@@ -239,21 +240,21 @@ def _build_operation_descriptor(request, payload):
     resolver_match = getattr(request, "resolver_match", None)
     view_name = getattr(resolver_match, "view_name", "") or ""
     resource_name = _infer_resource_name(view_name, request.path)
-    action_suffix = view_name.split("-", 1)[1] if "-" in view_name else ""
+    prefix = f"{resource_name}-"
+    if view_name.startswith(prefix):
+        action_suffix = view_name[len(prefix) :]
+    else:
+        action_suffix = view_name.split("-", 1)[1] if "-" in view_name else ""
     target_type, resource_label = RESOURCE_LABELS.get(
         resource_name,
         (resource_name.replace("-", "_"), resource_name.replace("-", " ").title()),
     )
-    category = RESOURCE_CATEGORIES.get(
-        resource_name, TenantOperationAudit.Category.OTHER
-    )
+    category = RESOURCE_CATEGORIES.get(resource_name, TenantOperationAudit.Category.OTHER)
 
     target_id = ""
     if resolver_match:
         target_id = str(
-            resolver_match.kwargs.get("pk")
-            or resolver_match.kwargs.get("tenant_id")
-            or ""
+            resolver_match.kwargs.get("pk") or resolver_match.kwargs.get("tenant_id") or ""
         )
 
     if not target_id and isinstance(payload, dict):
@@ -303,6 +304,16 @@ def _build_operation_descriptor(request, payload):
         summary = "Actualizó una matrícula"
         category = TenantOperationAudit.Category.ACADEMIC
         target_type = "enrollment"
+    elif action_suffix == "check-in" and resource_name == "teacher-attendance":
+        action = "TEACHER_ATTENDANCE_CHECKED_IN"
+        summary = "Marcó entrada docente"
+        category = TenantOperationAudit.Category.ACADEMIC
+        target_type = "teacher_attendance_shift"
+    elif action_suffix == "check-out" and resource_name == "teacher-attendance":
+        action = "TEACHER_ATTENDANCE_CHECKED_OUT"
+        summary = "Marcó salida docente"
+        category = TenantOperationAudit.Category.ACADEMIC
+        target_type = "teacher_attendance_shift"
     elif view_name in {"tenant-users-list", "tenant-users-detail"}:
         category = TenantOperationAudit.Category.USER_MANAGEMENT
         target_type = "user"

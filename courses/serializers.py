@@ -18,6 +18,7 @@ from .models import (
     BulletinEntry,
     Absence,
     TeacherEvaluation,
+    TeacherAttendanceShift,
     CalendarEvent,
     Announcement,
     validate_grade_value_for_tenant,
@@ -1580,3 +1581,66 @@ class AdminBulletinListSerializer(serializers.ModelSerializer):
 
     def get_student_name(self, obj):
         return f"{obj.student.first_name} {obj.student.last_name}".strip()
+
+
+class TeacherAttendanceTeacherSerializer(serializers.ModelSerializer):
+    full_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ["id", "email", "first_name", "last_name", "full_name"]
+
+    def get_full_name(self, obj):
+        return f"{obj.first_name} {obj.last_name}".strip() or obj.email
+
+
+class TeacherAttendanceShiftSerializer(serializers.ModelSerializer):
+    teacher = TeacherAttendanceTeacherSerializer(read_only=True)
+    status = serializers.SerializerMethodField()
+    tenant = serializers.UUIDField(source="tenant.public_id", read_only=True)
+
+    class Meta:
+        model = TeacherAttendanceShift
+        fields = [
+            "id",
+            "tenant",
+            "teacher",
+            "working_date",
+            "check_in_at",
+            "check_out_at",
+            "status",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_status(self, obj):
+        return "open" if obj.check_out_at is None else "closed"
+
+
+class TeacherAttendanceCurrentSerializer(serializers.Serializer):
+    has_open_shift = serializers.BooleanField()
+    shift = TeacherAttendanceShiftSerializer(allow_null=True)
+
+
+class TeacherAttendanceActionResponseSerializer(serializers.Serializer):
+    result = serializers.CharField()
+    shift = TeacherAttendanceShiftSerializer(allow_null=True)
+    idempotent = serializers.BooleanField(required=False)
+
+
+class TeacherAttendanceAdminFilterSerializer(serializers.Serializer):
+    teacher_id = serializers.IntegerField(required=False)
+    date_from = serializers.DateField(required=False)
+    date_to = serializers.DateField(required=False)
+    status = serializers.ChoiceField(choices=["open", "closed"], required=False)
+    order = serializers.ChoiceField(choices=["asc", "desc"], required=False, default="desc")
+
+    def validate(self, attrs):
+        date_from = attrs.get("date_from")
+        date_to = attrs.get("date_to")
+        if date_from and date_to and date_from > date_to:
+            raise serializers.ValidationError(
+                {"date_to": "La fecha final debe ser mayor o igual a la fecha inicial."}
+            )
+        return attrs

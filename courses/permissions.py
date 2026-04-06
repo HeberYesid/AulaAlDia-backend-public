@@ -56,8 +56,24 @@ class IsOwnerTeacherOrAdmin(BasePermission):
 class IsTeacherOrAdmin(BasePermission):
     def has_permission(self, request, view):
         role = getattr(request.user, "role", None)
-        return bool(
-            request.user
-            and request.user.is_authenticated
-            and role in {"ADMIN", "TEACHER"}
-        )
+        return bool(request.user and request.user.is_authenticated and role in {"ADMIN", "TEACHER"})
+
+
+class IsTeacherAttendanceActionAllowed(BasePermission):
+    teacher_actions = {"current", "check_in", "check_out"}
+    admin_actions = {"list", "retrieve"}
+
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            return False
+
+        role = getattr(request.user, "role", None)
+        action = getattr(view, "action", None)
+
+        if action in self.teacher_actions:
+            return role == "TEACHER"
+
+        if action in self.admin_actions:
+            return role == "ADMIN"
+
+        return False
