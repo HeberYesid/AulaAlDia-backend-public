@@ -35,7 +35,13 @@ class TestAcademicPeriodModel:
     """Tests for the AcademicPeriod model."""
 
     def test_create_academic_period(self, admin_user):
-        period = AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
+        tenant = Tenant.objects.create(name="Colegio Modelo", slug="colegio-modelo")
+        period = AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=2026,
+            period_number=1,
+            created_by=admin_user,
+        )
         assert period.year == 2026
         assert period.period_number == 1
         assert period.is_closed is False
@@ -43,12 +49,25 @@ class TestAcademicPeriodModel:
         assert str(period) == "2026 - Periodo 1"
 
     def test_unique_year_period(self, admin_user):
-        AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
+        tenant = Tenant.objects.create(name="Colegio Unique", slug="colegio-unique")
+        AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=2026,
+            period_number=1,
+            created_by=admin_user,
+        )
         with pytest.raises(Exception):
-            AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
+            AcademicPeriod.objects.create(
+                tenant=tenant,
+                year=2026,
+                period_number=1,
+                created_by=admin_user,
+            )
 
     def test_str_closed(self, admin_user):
+        tenant = Tenant.objects.create(name="Colegio Cerrado", slug="colegio-cerrado")
         period = AcademicPeriod.objects.create(
+            tenant=tenant,
             year=2026,
             period_number=2,
             is_closed=True,
@@ -80,7 +99,13 @@ class TestEnrollmentStatsWithPeriod:
         assert stats["average_score"] == 3.75
 
     def test_stats_with_period_filters_correctly(self, admin_user, teacher_user, student_user):
-        period = AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
+        tenant = Tenant.objects.create(name="Colegio Stats", slug="colegio-stats")
+        period = AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=2026,
+            period_number=1,
+            created_by=admin_user,
+        )
         subject = Subject.objects.create(name="Physics", code="PHY-TEST", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
 
@@ -140,6 +165,22 @@ class TestAcademicPeriodAPI:
         response = authenticated_client.get(url)
         assert response.status_code == 200
         assert len(response.data) >= 1
+
+    def test_list_periods_excludes_unscoped_periods(self, authenticated_client, admin_user):
+        AcademicPeriod.objects.create(
+            tenant=self.tenant,
+            year=2026,
+            period_number=1,
+            sequence=1,
+            created_by=admin_user,
+        )
+
+        url = reverse("academic-period-list")
+        response = authenticated_client.get(url)
+
+        assert response.status_code == 200
+        assert len(response.data) == 1
+        assert response.data[0]["sequence"] == 1
 
     def test_create_period_as_admin(
         self,
@@ -247,9 +288,14 @@ class TestAcademicPeriodAPI:
 
     def test_filter_periods_by_is_closed(self, authenticated_client, admin_user):
         AcademicPeriod.objects.create(
-            year=2030, period_number=1, is_closed=False, created_by=admin_user
+            tenant=self.tenant,
+            year=2030,
+            period_number=1,
+            is_closed=False,
+            created_by=admin_user,
         )
         AcademicPeriod.objects.create(
+            tenant=self.tenant,
             year=2030,
             period_number=2,
             sequence=2,
@@ -811,14 +857,25 @@ class TestBulletinModel:
     """Tests for the Bulletin and BulletinEntry models."""
 
     def test_average_grade(self, admin_user, teacher_user, student_user):
-        period = AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
-        s1 = Subject.objects.create(name="S1", code="S1-T", teacher=teacher_user)
-        s2 = Subject.objects.create(name="S2", code="S2-T", teacher=teacher_user)
-        e1 = Enrollment.objects.create(student=student_user, subject=s1)
-        e2 = Enrollment.objects.create(student=student_user, subject=s2)
+        tenant = Tenant.objects.create(name="Colegio Boletin", slug="colegio-boletin")
+        period = AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=2026,
+            period_number=1,
+            created_by=admin_user,
+        )
+        s1 = Subject.objects.create(tenant=tenant, name="S1", code="S1-T", teacher=teacher_user)
+        s2 = Subject.objects.create(tenant=tenant, name="S2", code="S2-T", teacher=teacher_user)
+        e1 = Enrollment.objects.create(tenant=tenant, student=student_user, subject=s1)
+        e2 = Enrollment.objects.create(tenant=tenant, student=student_user, subject=s2)
 
-        bulletin = Bulletin.objects.create(student=student_user, academic_period=period)
+        bulletin = Bulletin.objects.create(
+            tenant=tenant,
+            student=student_user,
+            academic_period=period,
+        )
         BulletinEntry.objects.create(
+            tenant=tenant,
             bulletin=bulletin,
             enrollment=e1,
             grade=5.0,
@@ -828,6 +885,7 @@ class TestBulletinModel:
             total_exercises=2,
         )
         BulletinEntry.objects.create(
+            tenant=tenant,
             bulletin=bulletin,
             enrollment=e2,
             grade=3.0,
@@ -840,13 +898,32 @@ class TestBulletinModel:
         assert bulletin.average_grade() == 4.0
 
     def test_bulletin_unique_constraint(self, admin_user, student_user):
-        period = AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
-        Bulletin.objects.create(student=student_user, academic_period=period)
+        tenant = Tenant.objects.create(
+            name="Colegio Boletin Unique",
+            slug="colegio-boletin-unique",
+        )
+        period = AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=2026,
+            period_number=1,
+            created_by=admin_user,
+        )
+        Bulletin.objects.create(tenant=tenant, student=student_user, academic_period=period)
         with pytest.raises(Exception):
-            Bulletin.objects.create(student=student_user, academic_period=period)
+            Bulletin.objects.create(tenant=tenant, student=student_user, academic_period=period)
 
     def test_bulletin_str(self, admin_user, student_user):
-        period = AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
-        bulletin = Bulletin.objects.create(student=student_user, academic_period=period)
+        tenant = Tenant.objects.create(name="Colegio Boletin Str", slug="colegio-boletin-str")
+        period = AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=2026,
+            period_number=1,
+            created_by=admin_user,
+        )
+        bulletin = Bulletin.objects.create(
+            tenant=tenant,
+            student=student_user,
+            academic_period=period,
+        )
         assert student_user.email in str(bulletin)
         assert "2026" in str(bulletin)

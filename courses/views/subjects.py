@@ -307,7 +307,12 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             academic_period_id = request.data.get("academic_period_id")
             if academic_period_id:
                 period = get_object_or_404(
-                    _tenant_scope_or_none(AcademicPeriod.objects.all(), "tenant", request),
+                    _tenant_scope_or_none(
+                        AcademicPeriod.objects.all(),
+                        "tenant",
+                        request,
+                        include_unscoped=False,
+                    ),
                     id=academic_period_id,
                 )
                 if period.is_grade_locked():

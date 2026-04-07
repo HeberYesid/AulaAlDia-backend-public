@@ -92,9 +92,7 @@ def _get_tutor_student_ids(user):
 
 def _is_global_support_user(user):
     return bool(
-        user
-        and getattr(user, "is_global_admin", False)
-        and user.has_active_support_access()
+        user and getattr(user, "is_global_admin", False) and user.has_active_support_access()
     )
 
 
@@ -110,11 +108,7 @@ def _active_school_year_for_request(request, *, require_active_school_year=False
 
     school_years_qs = SchoolYear.objects.filter(tenant=active_tenant)
 
-    school_year = (
-        school_years_qs.filter(is_active=True)
-        .order_by("-start_date")
-        .first()
-    )
+    school_year = school_years_qs.filter(is_active=True).order_by("-start_date").first()
 
     if (
         school_year is None
@@ -282,6 +276,7 @@ def _tenant_scope_or_none(
     tenant_lookup,
     request,
     *,
+    include_unscoped=True,
     require_active_tenant=False,
     require_active_school_year=False,
     require_active_academic_period=False,
@@ -296,17 +291,15 @@ def _tenant_scope_or_none(
                 request,
                 require_active_academic_period=True,
             )
-        return queryset.filter(
-            Q(**{tenant_lookup: active_tenant})
-            | Q(**{f"{tenant_lookup}__isnull": True})
-        ).distinct()
+        tenant_filter = Q(**{tenant_lookup: active_tenant})
+        if include_unscoped:
+            tenant_filter = tenant_filter | Q(**{f"{tenant_lookup}__isnull": True})
+        return queryset.filter(tenant_filter).distinct()
     if _is_global_support_user(request.user):
         return queryset
 
     if require_active_tenant:
-        raise PermissionDenied(
-            "Access denied. You do not have access to this institution."
-        )
+        raise PermissionDenied("Access denied. You do not have access to this institution.")
 
     # No active tenant means no scoped data for regular users.
     return queryset.none()

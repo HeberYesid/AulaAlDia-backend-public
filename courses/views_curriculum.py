@@ -2,6 +2,8 @@ from rest_framework import viewsets, permissions, status
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
+from django.shortcuts import get_object_or_404
+from django.http import Http404
 from django.db.models import Q
 from accounts.tenant_context import resolve_active_tenant
 from .models_curriculum import (
@@ -21,8 +23,8 @@ from .serializers_curriculum import (
     CourseSubjectSerializer,
 )
 from .serializers import EnrollmentSerializer
-from .models import Enrollment, validate_grade_value_for_tenant
-from .views.helpers import _is_tutor, _active_school_year_for_request
+from .models import Enrollment, AcademicPeriod, validate_grade_value_for_tenant
+from .views.helpers import _is_tutor, _active_school_year_for_request, _tenant_scope_or_none
 from .permissions import IsAdmin, IsTeacherOrAdmin
 
 
@@ -100,9 +102,7 @@ class CourseViewSet(CurriculumBaseViewSet):
             )
 
     def perform_create(self, serializer):
-        self._validate_active_school_year_period(
-            serializer.validated_data.get("academic_period")
-        )
+        self._validate_active_school_year_period(serializer.validated_data.get("academic_period"))
         serializer.save()
 
     def perform_update(self, serializer):
@@ -131,9 +131,7 @@ class CurriculumViewSet(CurriculumBaseViewSet):
         try:
             grade = GradeLevel.objects.get(id=grade_id, tenant=source_curriculum.tenant)
         except GradeLevel.DoesNotExist:
-            return Response(
-                {"detail": "Grado no encontrado."}, status=status.HTTP_404_NOT_FOUND
-            )
+            return Response({"detail": "Grado no encontrado."}, status=status.HTTP_404_NOT_FOUND)
 
         new_name = f"Copia de {source_curriculum.name} - Grado {grade.name}"
         new_curriculum = Curriculum.objects.create(
@@ -155,9 +153,7 @@ class CurriculumViewSet(CurriculumBaseViewSet):
                 is_active=subj.is_active,
             )
 
-        return Response(
-            CurriculumSerializer(new_curriculum).data, status=status.HTTP_201_CREATED
-        )
+        return Response(CurriculumSerializer(new_curriculum).data, status=status.HTTP_201_CREATED)
 
 
 class CurriculumSubjectViewSet(CurriculumBaseViewSet):
@@ -188,9 +184,7 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
             getattr(request.user, "role", None) == "TEACHER"
             and course_subject.teacher_id != request.user.id
         ):
-            return Response(
-                {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
-            )
+            return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
         school_year = _active_school_year_for_request(
             request,
@@ -229,32 +223,24 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
             return Response(data)
         elif request.method == "POST":
             if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
-                return Response(
-                    {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
-                )
+                return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
             serializer = EnrollmentSerializer(
                 data=request.data,
                 context={"request": request, "course_subject": course_subject},
             )
             serializer.is_valid(raise_exception=True)
             enrollment = serializer.save()
-            return Response(
-                EnrollmentSerializer(enrollment).data, status=status.HTTP_201_CREATED
-            )
+            return Response(EnrollmentSerializer(enrollment).data, status=status.HTTP_201_CREATED)
         else:
             if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
-                return Response(
-                    {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
-                )
+                return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
             enrollment_id = request.data.get("enrollment_id")
             manual_final_grade = request.data.get("manual_final_grade")
 
             if enrollment_id is None or manual_final_grade is None:
                 return Response(
-                    {
-                        "detail": "Debes enviar enrollment_id y manual_final_grade (1.0 a 5.0)."
-                    },
+                    {"detail": "Debes enviar enrollment_id y manual_final_grade (1.0 a 5.0)."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -267,16 +253,36 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
                 )
 
             try:
+                academic_period_id = request.data.get("academic_period_id")
+                if academic_period_id:
+                    period = get_object_or_404(
+                        _tenant_scope_or_none(
+                            AcademicPeriod.objects.all(),
+                            "tenant",
+                            request,
+                            include_unscoped=False,
+                        ),
+                        id=academic_period_id,
+                    )
+                    if period.is_grade_locked():
+                        return Response(
+                            {"detail": "El periodo académico seleccionado tiene bloqueo de notas."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+
                 enrollment = enrollments_base.get(id=enrollment_id)
-                validate_grade_value_for_tenant(
-                    parsed_grade, course_subject.course.tenant
-                )
+                validate_grade_value_for_tenant(parsed_grade, course_subject.course.tenant)
                 enrollment.manual_final_grade = round(parsed_grade, 2)
                 enrollment.save(update_fields=["manual_final_grade"])
                 return Response(EnrollmentSerializer(enrollment).data)
             except Enrollment.DoesNotExist:
                 return Response(
                     {"detail": "Inscripción no encontrada en esta materia."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            except Http404:
+                return Response(
+                    {"detail": "Periodo académico no encontrado en esta institución."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
             except Exception as e:

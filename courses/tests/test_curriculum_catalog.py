@@ -3,7 +3,7 @@ from django.urls import reverse
 from django.contrib.auth import get_user_model
 
 from accounts.models import Tenant
-from courses.models import SchoolYear, AcademicPeriod, Enrollment
+from courses.models import SchoolYear, AcademicPeriod, Enrollment, Exercise
 from courses.models_curriculum import (
     CourseSection,
     GradeLevel,
@@ -338,3 +338,59 @@ class TestCurriculumCatalogPermissions:
         enrollment.refresh_from_db()
         assert response.status_code == 200
         assert float(enrollment.manual_final_grade) == 4.2
+
+    def test_patch_enrollment_rejects_other_tenant_academic_period(
+        self,
+        teacher_client,
+        teacher_user,
+        admin_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Scope", slug="colegio-scope")
+        self._assign_user_to_tenant_and_client(
+            teacher_user,
+            teacher_client,
+            tenant,
+            assign_user_to_tenant,
+        )
+
+        course_subject, enrollment = self._build_course_subject_fixture(
+            tenant=tenant,
+            owner_teacher=teacher_user,
+            admin_user=admin_user,
+            student_user=student_user,
+            assign_user_to_tenant=assign_user_to_tenant,
+        )
+
+        other_tenant = Tenant.objects.create(
+            name="Colegio Scope Externo",
+            slug="colegio-scope-externo",
+        )
+        unscoped_period = AcademicPeriod.objects.create(
+            tenant=other_tenant,
+            year=2026,
+            period_number=2,
+            sequence=2,
+            created_by=admin_user,
+        )
+        Exercise.objects.create(
+            tenant=tenant,
+            course_subject=course_subject,
+            name="Parcial 1",
+            order=1,
+        )
+
+        response = teacher_client.patch(
+            reverse("course-subject-enrollments", kwargs={"pk": course_subject.pk}),
+            {
+                "enrollment_id": enrollment.id,
+                "manual_final_grade": "4.20",
+                "academic_period_id": unscoped_period.id,
+            },
+            format="json",
+        )
+
+        enrollment.refresh_from_db()
+        assert response.status_code == 404
+        assert enrollment.manual_final_grade is None

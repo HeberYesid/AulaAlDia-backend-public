@@ -209,9 +209,7 @@ class AcademicPeriod(models.Model):
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="academic_periods",
     )
 
@@ -272,11 +270,6 @@ class AcademicPeriod(models.Model):
             models.UniqueConstraint(
                 fields=["tenant", "year", "sequence"],
                 name="courses_period_unique_tenant_year_sequence",
-            ),
-            models.UniqueConstraint(
-                fields=["year", "sequence"],
-                condition=models.Q(tenant__isnull=True),
-                name="courses_period_unique_year_sequence_when_tenant_null",
             ),
         ]
         indexes = [

@@ -32,28 +32,20 @@ class TestSubjectModel:
 
     def test_subject_str_representation(self, teacher_user):
         """Test string representation of subject"""
-        subject = Subject.objects.create(
-            name="Physics", code="PHY101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Physics", code="PHY101", teacher=teacher_user)
         assert str(subject) == "PHY101 - Physics"
 
-    def test_subject_rejects_equivalent_name_same_tenant(
-        self, teacher_user, assign_user_to_tenant
-    ):
+    def test_subject_rejects_equivalent_name_same_tenant(self, teacher_user, assign_user_to_tenant):
         tenant = Tenant.objects.create(name="Colegio Central", slug="colegio-central")
         assign_user_to_tenant(teacher_user, tenant)
         Subject.objects.create(name="Historia", tenant=tenant, teacher=teacher_user)
 
         with pytest.raises(ValidationError) as exc_info:
-            Subject.objects.create(
-                name="  história  ", tenant=tenant, teacher=teacher_user
-            )
+            Subject.objects.create(name="  história  ", tenant=tenant, teacher=teacher_user)
 
         assert "nombre igual o muy parecido" in str(exc_info.value)
 
-    def test_subject_rejects_close_typo_same_tenant(
-        self, teacher_user, assign_user_to_tenant
-    ):
+    def test_subject_rejects_close_typo_same_tenant(self, teacher_user, assign_user_to_tenant):
         tenant = Tenant.objects.create(name="Colegio Norte", slug="colegio-norte")
         assign_user_to_tenant(teacher_user, tenant)
         Subject.objects.create(name="Historia", tenant=tenant, teacher=teacher_user)
@@ -83,9 +75,7 @@ class TestEnrollmentModel:
 
     def test_create_enrollment(self, student_user, teacher_user):
         """Test creating an enrollment"""
-        subject = Subject.objects.create(
-            name="Chemistry", code="CHEM101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Chemistry", code="CHEM101", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
         assert enrollment.student == student_user
         assert enrollment.subject == subject
@@ -93,18 +83,14 @@ class TestEnrollmentModel:
 
     def test_enrollment_str_representation(self, student_user, teacher_user):
         """Test string representation of enrollment"""
-        subject = Subject.objects.create(
-            name="Biology", code="BIO101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Biology", code="BIO101", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
         assert student_user.email in str(enrollment)
         assert "BIO101" in str(enrollment)
 
     def test_enrollment_stats_no_exercises(self, student_user, teacher_user):
         """Test enrollment statistics with no exercises"""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
 
         stats = enrollment.stats()
@@ -116,16 +102,12 @@ class TestEnrollmentModel:
 
     def test_enrollment_stats_all_scored(self, student_user, teacher_user):
         """Test enrollment statistics with scored results."""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
 
         # Create exercises with scored results
         for i in range(5):
-            exercise = Exercise.objects.create(
-                subject=subject, name=f"Exercise {i}", order=i
-            )
+            exercise = Exercise.objects.create(subject=subject, name=f"Exercise {i}", order=i)
             StudentExerciseResult.objects.create(
                 enrollment=enrollment,
                 exercise=exercise,
@@ -142,9 +124,7 @@ class TestEnrollmentModel:
 
     def test_enrollment_stats_mixed_scores_average(self, student_user, teacher_user):
         """Test enrollment statistics average score calculation."""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
 
         # Create 10 exercises: 3 with 3.0 and 7 with 2.0
@@ -179,9 +159,7 @@ class TestEnrollmentModel:
 
     def test_enrollment_stats_manual_final_grade(self, student_user, teacher_user):
         """Test enrollment statistics with manual final grade."""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
 
         # Create 10 exercises: 7 high, 2 medium, 1 low
@@ -207,9 +185,7 @@ class TestEnrollmentModel:
                 status=None,
             )
 
-        exercise = Exercise.objects.create(
-            subject=subject, name="Low Score Exercise", order=9
-        )
+        exercise = Exercise.objects.create(subject=subject, name="Low Score Exercise", order=9)
         StudentExerciseResult.objects.create(
             enrollment=enrollment,
             exercise=exercise,
@@ -235,24 +211,16 @@ class TestExerciseModel:
 
     def test_create_exercise(self, teacher_user):
         """Test creating an exercise"""
-        subject = Subject.objects.create(
-            name="History", code="HIST101", teacher=teacher_user
-        )
-        exercise = Exercise.objects.create(
-            subject=subject, name="Ancient Rome Essay", order=1
-        )
+        subject = Subject.objects.create(name="History", code="HIST101", teacher=teacher_user)
+        exercise = Exercise.objects.create(subject=subject, name="Ancient Rome Essay", order=1)
         assert exercise.name == "Ancient Rome Essay"
         assert exercise.subject == subject
         assert exercise.order == 1
 
     def test_exercise_str_representation(self, teacher_user):
         """Test string representation of exercise"""
-        subject = Subject.objects.create(
-            name="Literature", code="LIT101", teacher=teacher_user
-        )
-        exercise = Exercise.objects.create(
-            subject=subject, name="Poetry Analysis", order=1
-        )
+        subject = Subject.objects.create(name="Literature", code="LIT101", teacher=teacher_user)
+        exercise = Exercise.objects.create(subject=subject, name="Poetry Analysis", order=1)
         assert "Poetry Analysis" in str(exercise)
         assert "LIT101" in str(exercise)
 
@@ -267,9 +235,7 @@ class TestStudentExerciseResultModel:
             name="Computer Science", code="CS101", teacher=teacher_user
         )
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
-        exercise = Exercise.objects.create(
-            subject=subject, name="Programming Task", order=1
-        )
+        exercise = Exercise.objects.create(subject=subject, name="Programming Task", order=1)
         result = StudentExerciseResult.objects.create(
             enrollment=enrollment,
             exercise=exercise,
@@ -282,9 +248,7 @@ class TestStudentExerciseResultModel:
 
     def test_result_statuses(self, student_user, teacher_user):
         """Test submitted and scored result states"""
-        subject = Subject.objects.create(
-            name="Art", code="ART101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Art", code="ART101", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
 
         submitted_result = StudentExerciseResult.objects.create(
@@ -313,13 +277,9 @@ class TestStudentExerciseResultModel:
 
     def test_result_str_representation(self, student_user, teacher_user):
         """Test string representation of result"""
-        subject = Subject.objects.create(
-            name="Music", code="MUS101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Music", code="MUS101", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
-        exercise = Exercise.objects.create(
-            subject=subject, name="Compose a Song", order=1
-        )
+        exercise = Exercise.objects.create(subject=subject, name="Compose a Song", order=1)
         result = StudentExerciseResult.objects.create(
             enrollment=enrollment,
             exercise=exercise,
@@ -434,7 +394,11 @@ class TestTenantPropagationModels:
             tenant=tenant,
         )
         enrollment = Enrollment.objects.create(subject=subject, student=student_user)
-        period = AcademicPeriod.objects.create(year=2026, period_number=1)
+        period = AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=2026,
+            period_number=1,
+        )
         bulletin = Bulletin.objects.create(
             tenant=tenant,
             student=student_user,

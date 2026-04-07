@@ -73,6 +73,7 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             AcademicPeriod.objects.all(),
             "tenant",
             self.request,
+            include_unscoped=False,
             require_active_tenant=require_active_tenant,
         )
         is_closed = self.request.query_params.get("is_closed")
