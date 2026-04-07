@@ -421,6 +421,12 @@ class Subject(models.Model):
     )
     name = models.CharField(max_length=200)
     code = models.CharField(max_length=50)
+    course = models.ForeignKey(
+        Course,
+        on_delete=models.PROTECT,
+        related_name="subjects",
+        blank=True,
+    )
     teacher = models.ForeignKey(User, on_delete=models.CASCADE, related_name="subjects")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -439,11 +445,61 @@ class Subject(models.Model):
     def build_internal_code(subject_id: int) -> str:
         return f"MAT-{subject_id:05d}"
 
+    @staticmethod
+    def _resolve_fallback_course(tenant):
+        """Resolve (or create) a generic course to avoid unlinked subjects."""
+        if tenant is None:
+            from accounts.models import Tenant
+
+            tenant, _ = Tenant.objects.get_or_create(
+                slug="legacy-subjects",
+                defaults={"name": "Institución Legacy"},
+            )
+
+        grade_level, _ = GradeLevel.objects.get_or_create(
+            tenant=tenant,
+            name="Grado Migrado",
+            defaults={"order": 0, "is_active": True},
+        )
+
+        active_school_year = (
+            SchoolYear.objects.filter(tenant=tenant, is_active=True).order_by("-start_date").first()
+        )
+        school_year_id = active_school_year.id if active_school_year else None
+
+        existing_course = (
+            Course.objects.filter(
+                tenant=tenant,
+                grade_level=grade_level,
+                section__isnull=True,
+                school_year_id=school_year_id,
+            )
+            .order_by("id")
+            .first()
+        )
+        if existing_course:
+            return existing_course
+
+        display_suffix = active_school_year.label if active_school_year else "Legacy"
+        return Course.objects.create(
+            tenant=tenant,
+            grade_level=grade_level,
+            section=None,
+            display_name=f"Curso General {display_suffix}",
+            school_year=active_school_year,
+            is_active=True,
+        )
+
     def clean(self):
         super().clean()
         self.name = clean_subject_name(self.name)
         if not self.name:
             raise ValidationError({"name": "Este campo no puede estar en blanco."})
+
+        if self.course_id is None:
+            raise ValidationError(
+                {"course": "La materia debe estar vinculada a un curso existente."}
+            )
 
         if self.pk:
             original_name = (
@@ -461,6 +517,12 @@ class Subject(models.Model):
             raise ValidationError({"name": build_subject_name_conflict_message(conflicting_name)})
 
     def save(self, *args, **kwargs):
+        if self.course_id is None:
+            tenant_for_fallback = self.tenant
+            if tenant_for_fallback is None and getattr(self, "teacher_id", None):
+                tenant_for_fallback = getattr(self.teacher, "tenant", None)
+            self.course = self._resolve_fallback_course(tenant_for_fallback)
+
         needs_internal_code = not self.code
         if needs_internal_code:
             self.code = f"TMP-{uuid.uuid4().hex}"
@@ -778,9 +840,7 @@ class CalendarEvent(models.Model):
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="calendar_events",
     )
     subject = models.ForeignKey(
@@ -829,9 +889,7 @@ class CalendarEvent(models.Model):
 class Announcement(models.Model):
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="announcements",
     )
     title = models.CharField(max_length=200)

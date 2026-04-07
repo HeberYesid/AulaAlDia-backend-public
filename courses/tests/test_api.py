@@ -9,6 +9,7 @@ from courses.models import (
     Subject,
     Enrollment,
     Exercise,
+    CalendarEvent,
     Absence,
     AcademicPeriod,
     StudentExerciseResult,
@@ -104,7 +105,9 @@ class TestSubjectAPI:
 
         assert response.status_code == 403
 
-    def test_create_subject_as_admin(self, admin_client, admin_user, teacher_user, assign_user_to_tenant):
+    def test_create_subject_as_admin(
+        self, admin_client, admin_user, teacher_user, assign_user_to_tenant
+    ):
         """Admins can create subjects and assign a teacher."""
         tenant = Tenant.objects.create(name="Colegio Admin", slug="colegio-admin")
         assign_user_to_tenant(admin_user, tenant)
@@ -175,6 +178,61 @@ class TestSubjectAPI:
 
 
 @pytest.mark.django_db
+class TestCalendarTenantIsolationAPI:
+    def test_calendar_list_excludes_events_from_other_tenant(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Calendar A", slug="colegio-calendar-a")
+        other_tenant = Tenant.objects.create(name="Colegio Calendar B", slug="colegio-calendar-b")
+        assign_user_to_tenant(admin_user, tenant)
+        _create_active_school_year(tenant, admin_user)
+        _create_active_school_year(other_tenant, admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        CalendarEvent.objects.create(
+            tenant=tenant,
+            title="Evento propio",
+            start_time="2026-03-10T10:00:00Z",
+            end_time="2026-03-10T11:00:00Z",
+        )
+        CalendarEvent.objects.create(
+            tenant=other_tenant,
+            title="Evento ajeno",
+            start_time="2026-03-11T10:00:00Z",
+            end_time="2026-03-11T11:00:00Z",
+        )
+
+        response = admin_client.get(reverse("calendar-list"))
+
+        assert response.status_code == 200
+        titles = {item["title"] for item in response.data}
+        assert "Evento propio" in titles
+        assert "Evento ajeno" not in titles
+
+    def test_calendar_event_is_deleted_when_tenant_is_deleted(
+        self,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Delete", slug="colegio-delete")
+        assign_user_to_tenant(admin_user, tenant)
+
+        event = CalendarEvent.objects.create(
+            tenant=tenant,
+            title="Evento institucional",
+            start_time="2026-04-01T08:00:00Z",
+            end_time="2026-04-01T09:00:00Z",
+        )
+
+        tenant.delete()
+
+        assert CalendarEvent.objects.filter(pk=event.pk).exists() is False
+
+
+@pytest.mark.django_db
 class TestEnrollmentAPI:
     """Tests for Enrollment API endpoints"""
 
@@ -218,9 +276,7 @@ class TestEnrollmentAPI:
         assign_user_to_tenant,
     ):
         """Test listing student's enrollments"""
-        tenant = Tenant.objects.create(
-            name="Colegio Enrollments", slug="colegio-enrollments"
-        )
+        tenant = Tenant.objects.create(name="Colegio Enrollments", slug="colegio-enrollments")
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(student_user, tenant)
         _create_active_school_year(tenant, teacher_user)
@@ -320,9 +376,7 @@ class TestEnrollmentAPI:
         assign_user_to_tenant,
     ):
         """Test that student cannot be enrolled twice in same subject"""
-        tenant = Tenant.objects.create(
-            name="Colegio Enroll Twice", slug="colegio-enroll-twice"
-        )
+        tenant = Tenant.objects.create(name="Colegio Enroll Twice", slug="colegio-enroll-twice")
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(student_user, tenant)
         _create_active_school_year(tenant, teacher_user)
@@ -346,9 +400,7 @@ class TestEnrollmentAPI:
         # Expect 400 because student already enrolled
         assert response.status_code == 400
 
-    def test_list_my_enrollments_without_active_tenant_returns_empty(
-        self, authenticated_client
-    ):
+    def test_list_my_enrollments_without_active_tenant_returns_empty(self, authenticated_client):
         response = authenticated_client.get(reverse("my-enrollments"))
 
         assert response.status_code == 403
@@ -466,9 +518,9 @@ class TestStudentDashboardAPI:
             large_tenant,
         )
 
-        assert large_payload["summary"]["total_subjects"] > small_payload[
-            "summary"
-        ]["total_subjects"]
+        assert (
+            large_payload["summary"]["total_subjects"] > small_payload["summary"]["total_subjects"]
+        )
         # Allow a small constant growth, but block linear growth with enrollments.
         assert large_queries <= small_queries + 4
 
@@ -477,13 +529,9 @@ class TestStudentDashboardAPI:
 class TestExerciseAPI:
     """Tests for Exercise API endpoints"""
 
-    def test_list_exercises_for_subject(
-        self, authenticated_client, student_user, teacher_user
-    ):
+    def test_list_exercises_for_subject(self, authenticated_client, student_user, teacher_user):
         """Test listing exercises for a subject"""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
         exercise1 = Exercise.objects.create(subject=subject, name="Exercise 1", order=1)
         exercise2 = Exercise.objects.create(subject=subject, name="Exercise 2", order=2)
 
@@ -498,9 +546,7 @@ class TestStudentExerciseResultAPI:
 
     def test_create_result(self, authenticated_client, student_user, teacher_user):
         """Test creating an exercise result"""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
         exercise = Exercise.objects.create(subject=subject, name="Exercise 1", order=1)
         result = StudentExerciseResult.objects.create(
@@ -513,13 +559,9 @@ class TestStudentExerciseResultAPI:
         assert float(result.score) == 4.8
         assert result.enrollment == enrollment
 
-    def test_list_results_for_enrollment(
-        self, authenticated_client, student_user, teacher_user
-    ):
+    def test_list_results_for_enrollment(self, authenticated_client, student_user, teacher_user):
         """Test listing results for an enrollment"""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
         exercise = Exercise.objects.create(subject=subject, name="Exercise 1", order=1)
         StudentExerciseResult.objects.create(

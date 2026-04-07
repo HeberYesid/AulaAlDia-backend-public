@@ -38,15 +38,16 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         role = getattr(user, "role", None)
-        require_active_tenant = (
-            role in {"TEACHER", "ADMIN", "TUTOR"}
-            and self.action in {"list", "all_events"}
-        )
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action in {
+            "list",
+            "all_events",
+        }
         qs = CalendarEvent.objects.all()
         qs = _tenant_scope_or_none(
             qs,
             "tenant",
             self.request,
+            include_unscoped=False,
             require_active_tenant=require_active_tenant,
             require_active_school_year=True,
         )
@@ -78,9 +79,7 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 | Q(subject__enrollments__student=user)
             ).distinct()
         # Students: events for enrolled subjects + institutional
-        return qs.filter(
-            Q(subject__isnull=True) | Q(subject__enrollments__student=user)
-        ).distinct()
+        return qs.filter(Q(subject__isnull=True) | Q(subject__enrollments__student=user)).distinct()
 
     def get_permissions(self):
         if self.action in ["create", "update", "partial_update", "destroy"]:
@@ -97,19 +96,27 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             require_active_school_year=True,
         )
         subject = serializer.validated_data.get("subject", None)
+        course_subject = serializer.validated_data.get("course_subject", None)
+        tenant = _active_tenant_for_request(self.request)
         user = self.request.user
         start_time = serializer.validated_data.get("start_time")
         end_time = serializer.validated_data.get("end_time")
         if user.role not in ["ADMIN", "TEACHER"]:
             raise permissions.PermissionDenied("No tienes permisos para crear eventos.")
 
-        if subject is None:
+        if subject is None and course_subject is None:
             if user.role != "ADMIN":
                 raise permissions.PermissionDenied(
                     "Solo los administradores pueden crear eventos institucionales."
                 )
         else:
-            if user.role == "TEACHER" and subject.teacher != user:
+            source_teacher = None
+            if subject is not None:
+                source_teacher = subject.teacher
+            elif course_subject is not None:
+                source_teacher = course_subject.teacher
+
+            if user.role == "TEACHER" and source_teacher != user:
                 raise permissions.PermissionDenied(
                     "No puedes crear eventos para materias que no enseñas."
                 )
@@ -123,7 +130,7 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                     "Las fechas del evento deben pertenecer al año escolar activo."
                 )
 
-        serializer.save()
+        serializer.save(tenant=tenant)
 
     def perform_update(self, serializer):
         active_school_year = _active_school_year_for_request(
@@ -165,15 +172,14 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             events_qs = events_qs.filter(subject_id=subject_id)
 
         # 2. Get Exercises with deadlines
-        exercises_qs = Exercise.objects.filter(deadline__isnull=False).select_related(
-            "subject"
-        )
+        exercises_qs = Exercise.objects.filter(deadline__isnull=False).select_related("subject")
         role = getattr(user, "role", None)
         require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"}
         exercises_qs = _tenant_scope_or_none(
             exercises_qs,
             "tenant",
             request,
+            include_unscoped=False,
             require_active_tenant=require_active_tenant,
             require_active_school_year=True,
         )
@@ -185,9 +191,7 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if role == "TEACHER":
             exercises_qs = exercises_qs.filter(subject__teacher=user)
         elif _is_tutor(user):
-            exercises_qs = exercises_qs.filter(
-                subject__enrollments__student__tutor=user
-            ).distinct()
+            exercises_qs = exercises_qs.filter(subject__enrollments__student__tutor=user).distinct()
         elif role == "STUDENT":
             exercises_qs = exercises_qs.filter(subject__enrollments__student=user)
 
@@ -248,14 +252,13 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         role = getattr(self.request.user, "role", None)
-        require_active_tenant = (
-            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
-        )
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
         qs = Announcement.objects.all()
         qs = _tenant_scope_or_none(
             qs,
             "tenant",
             self.request,
+            include_unscoped=False,
             require_active_tenant=require_active_tenant,
             require_active_school_year=True,
         )
@@ -278,9 +281,7 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             require_active_school_year=True,
         )
         if getattr(self.request.user, "role", None) != "ADMIN":
-            raise permissions.PermissionDenied(
-                "Solo los administradores pueden crear anuncios."
-            )
+            raise permissions.PermissionDenied("Solo los administradores pueden crear anuncios.")
 
         tenant = _active_tenant_for_request(self.request)
         serializer.save(tenant=tenant)
@@ -302,7 +303,5 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             require_active_school_year=True,
         )
         if getattr(self.request.user, "role", None) != "ADMIN":
-            raise permissions.PermissionDenied(
-                "Solo los administradores pueden eliminar anuncios."
-            )
+            raise permissions.PermissionDenied("Solo los administradores pueden eliminar anuncios.")
         instance.delete()
