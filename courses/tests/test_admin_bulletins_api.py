@@ -10,6 +10,7 @@ from courses.models import (
     Enrollment,
     Exercise,
     SchoolYear,
+    StudentFinancialHold,
     StudentExerciseResult,
     Subject,
 )
@@ -412,3 +413,266 @@ class TestAdminBulletinsAPI:
         detail_url = reverse("admin-bulletin-detail", kwargs={"pk": bulletin.pk})
         detail_response = authenticated_client.get(detail_url)
         assert detail_response.status_code == 403
+
+    def test_admin_can_approve_and_issue_bulletin(
+        self,
+        admin_client,
+        admin_user,
+        teacher_user,
+        student_user,
+    ):
+        admin_client.force_authenticate(user=admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+
+        bulletin = self._create_bulletin_for_year(
+            admin_user,
+            teacher_user,
+            student_user,
+            year=2026,
+            period_number=1,
+            score=4.2,
+            grade=4.4,
+            code="ADM-APP-ISS",
+        )
+
+        approve_url = reverse("admin-bulletin-approve", kwargs={"pk": bulletin.pk})
+        approve_response = admin_client.post(
+            approve_url,
+            {"official_comment": "Boletín aprobado por coordinación"},
+            format="json",
+        )
+
+        assert approve_response.status_code == 200
+        assert approve_response.data["official_status"] == "APPROVED"
+        assert approve_response.data["approved_by"] == admin_user.id
+
+        issue_url = reverse("admin-bulletin-issue", kwargs={"pk": bulletin.pk})
+        issue_response = admin_client.post(issue_url, format="json")
+
+        assert issue_response.status_code == 200
+        assert issue_response.data["official_status"] == "ISSUED"
+        assert issue_response.data["issued_by"] == admin_user.id
+
+    def test_admin_can_download_official_pdf_even_when_hold_is_active(
+        self,
+        admin_client,
+        admin_user,
+        teacher_user,
+        student_user,
+    ):
+        admin_client.force_authenticate(user=admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+
+        bulletin = self._create_bulletin_for_year(
+            admin_user,
+            teacher_user,
+            student_user,
+            year=2026,
+            period_number=1,
+            score=4.2,
+            grade=4.4,
+            code="ADM-PDF-01",
+        )
+
+        admin_client.post(
+            reverse("admin-bulletin-approve", kwargs={"pk": bulletin.pk}), format="json"
+        )
+        admin_client.post(
+            reverse("admin-bulletin-issue", kwargs={"pk": bulletin.pk}), format="json"
+        )
+
+        StudentFinancialHold.objects.create(
+            tenant=self.tenant,
+            student=student_user,
+            is_active=True,
+            reason="Cartera vencida",
+            amount_due="120000.00",
+            starts_at=timezone.now() - timezone.timedelta(days=1),
+            created_by=admin_user,
+        )
+
+        download_url = reverse("admin-bulletin-official-pdf", kwargs={"pk": bulletin.pk})
+        response = admin_client.get(download_url)
+
+        assert response.status_code == 200
+        assert response["Content-Type"] == "application/pdf"
+
+    def test_teacher_cannot_approve_or_issue_bulletin(
+        self,
+        teacher_client,
+        admin_user,
+        teacher_user,
+        student_user,
+    ):
+        teacher_client.force_authenticate(user=teacher_user)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+
+        bulletin = self._create_bulletin_for_year(
+            admin_user,
+            teacher_user,
+            student_user,
+            year=2026,
+            period_number=1,
+            score=4.2,
+            grade=4.4,
+            code="ADM-403-01",
+        )
+
+        approve_url = reverse("admin-bulletin-approve", kwargs={"pk": bulletin.pk})
+        issue_url = reverse("admin-bulletin-issue", kwargs={"pk": bulletin.pk})
+
+        assert teacher_client.post(approve_url, format="json").status_code == 403
+        assert teacher_client.post(issue_url, format="json").status_code == 403
+
+    def test_admin_cannot_approve_bulletin_from_other_tenant(
+        self,
+        admin_client,
+        admin_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        admin_client.force_authenticate(user=admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+
+        other_tenant = Tenant.objects.create(
+            name="Colegio Tenant Externo",
+            slug="colegio-tenant-externo",
+        )
+        other_admin = create_user(
+            email="other.tenant.admin@example.com",
+            username="other.tenant.admin@example.com",
+            role="ADMIN",
+        )
+        other_teacher = create_user(
+            email="other.tenant.teacher@example.com",
+            username="other.tenant.teacher@example.com",
+            role="TEACHER",
+        )
+        other_student = create_user(
+            email="other.tenant.student@example.com",
+            username="other.tenant.student@example.com",
+            role="STUDENT",
+        )
+        assign_user_to_tenant(other_admin, other_tenant)
+        assign_user_to_tenant(other_teacher, other_tenant)
+        assign_user_to_tenant(other_student, other_tenant)
+        _create_active_school_year(other_tenant, other_admin)
+
+        other_period = AcademicPeriod.objects.create(
+            tenant=other_tenant,
+            year=2026,
+            period_number=1,
+            sequence=1,
+            is_closed=True,
+            closed_at=timezone.now(),
+            created_by=other_admin,
+        )
+        other_subject = Subject.objects.create(
+            tenant=other_tenant,
+            name="Other Tenant Subject",
+            code="OTH-TENANT-01",
+            teacher=other_teacher,
+        )
+        other_enrollment = Enrollment.objects.create(
+            tenant=other_tenant,
+            student=other_student,
+            subject=other_subject,
+        )
+        other_bulletin = Bulletin.objects.create(
+            tenant=other_tenant,
+            student=other_student,
+            academic_period=other_period,
+        )
+        BulletinEntry.objects.create(
+            tenant=other_tenant,
+            bulletin=other_bulletin,
+            enrollment=other_enrollment,
+            grade=4.0,
+            average_score=4.0,
+            graded_count=2,
+            submitted_count=0,
+            total_exercises=2,
+        )
+
+        approve_url = reverse("admin-bulletin-approve", kwargs={"pk": other_bulletin.pk})
+        response = admin_client.post(approve_url, format="json")
+
+        assert response.status_code == 404
+
+    def test_admin_cannot_issue_bulletin_from_other_tenant(
+        self,
+        admin_client,
+        admin_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        admin_client.force_authenticate(user=admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+
+        other_tenant = Tenant.objects.create(
+            name="Colegio Tenant Externo 2",
+            slug="colegio-tenant-externo-2",
+        )
+        other_admin = create_user(
+            email="other.tenant.admin2@example.com",
+            username="other.tenant.admin2@example.com",
+            role="ADMIN",
+        )
+        other_teacher = create_user(
+            email="other.tenant.teacher2@example.com",
+            username="other.tenant.teacher2@example.com",
+            role="TEACHER",
+        )
+        other_student = create_user(
+            email="other.tenant.student2@example.com",
+            username="other.tenant.student2@example.com",
+            role="STUDENT",
+        )
+        assign_user_to_tenant(other_admin, other_tenant)
+        assign_user_to_tenant(other_teacher, other_tenant)
+        assign_user_to_tenant(other_student, other_tenant)
+        _create_active_school_year(other_tenant, other_admin)
+
+        other_period = AcademicPeriod.objects.create(
+            tenant=other_tenant,
+            year=2026,
+            period_number=2,
+            sequence=2,
+            is_closed=True,
+            closed_at=timezone.now(),
+            created_by=other_admin,
+        )
+        other_subject = Subject.objects.create(
+            tenant=other_tenant,
+            name="Other Tenant Subject 2",
+            code="OTH-TENANT-02",
+            teacher=other_teacher,
+        )
+        other_enrollment = Enrollment.objects.create(
+            tenant=other_tenant,
+            student=other_student,
+            subject=other_subject,
+        )
+        other_bulletin = Bulletin.objects.create(
+            tenant=other_tenant,
+            student=other_student,
+            academic_period=other_period,
+            official_status=Bulletin.OfficialStatus.APPROVED,
+            approved_at=timezone.now(),
+            approved_by=other_admin,
+        )
+        BulletinEntry.objects.create(
+            tenant=other_tenant,
+            bulletin=other_bulletin,
+            enrollment=other_enrollment,
+            grade=3.8,
+            average_score=3.8,
+            graded_count=2,
+            submitted_count=0,
+            total_exercises=2,
+        )
+
+        issue_url = reverse("admin-bulletin-issue", kwargs={"pk": other_bulletin.pk})
+        response = admin_client.post(issue_url, format="json")
+
+        assert response.status_code == 404

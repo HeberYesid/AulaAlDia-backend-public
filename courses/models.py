@@ -85,6 +85,12 @@ def submission_upload_path(instance, filename):
     return _tenant_scoped_path("submissions", tenant_public_id, filename)
 
 
+def bulletin_pdf_upload_path(instance, filename):
+    tenant = _resolve_tenant_from_instance(instance)
+    tenant_public_id = str(tenant.public_id) if tenant else "unassigned"
+    return _tenant_scoped_path("bulletins/official", tenant_public_id, filename)
+
+
 def get_academic_settings_for_tenant(tenant):
     if tenant is None:
         return None
@@ -1206,6 +1212,11 @@ class Bulletin(models.Model):
     Created automatically when an admin closes a period.
     """
 
+    class OfficialStatus(models.TextChoices):
+        DRAFT = "DRAFT", "Borrador"
+        APPROVED = "APPROVED", "Aprobado"
+        ISSUED = "ISSUED", "Emitido"
+
     tenant = models.ForeignKey(
         "accounts.Tenant",
         on_delete=models.SET_NULL,
@@ -1216,6 +1227,36 @@ class Bulletin(models.Model):
     student = models.ForeignKey(User, on_delete=models.CASCADE, related_name="bulletins")
     academic_period = models.ForeignKey(
         AcademicPeriod, on_delete=models.CASCADE, related_name="bulletins"
+    )
+    teacher_comment = models.TextField(blank=True, default="")
+    official_status = models.CharField(
+        max_length=12,
+        choices=OfficialStatus.choices,
+        default=OfficialStatus.DRAFT,
+        db_index=True,
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approved_bulletins",
+    )
+    issued_at = models.DateTimeField(null=True, blank=True)
+    issued_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="issued_bulletins",
+    )
+    official_comment = models.TextField(blank=True, default="")
+    official_pdf = models.FileField(
+        upload_to=bulletin_pdf_upload_path,
+        null=True,
+        blank=True,
+        validators=[FileExtensionValidator(allowed_extensions=["pdf"])],
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -1237,6 +1278,7 @@ class Bulletin(models.Model):
         indexes = [
             models.Index(fields=["tenant", "student", "-created_at"]),
             models.Index(fields=["student", "-created_at"]),
+            models.Index(fields=["tenant", "official_status", "-created_at"]),
         ]
 
     def __str__(self) -> str:
@@ -1326,3 +1368,53 @@ class BulletinEntry(models.Model):
             elif self.enrollment_id and self.enrollment.tenant_id:
                 self.tenant = self.enrollment.tenant
         super().save(*args, **kwargs)
+
+
+class StudentFinancialHold(models.Model):
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="student_financial_holds",
+    )
+    student = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="financial_holds",
+        limit_choices_to={"role": "STUDENT"},
+    )
+    is_active = models.BooleanField(default=True)
+    reason = models.CharField(max_length=255)
+    amount_due = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    currency = models.CharField(max_length=3, default="COP")
+    starts_at = models.DateTimeField(default=timezone.now)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_financial_holds",
+    )
+    resolved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="resolved_financial_holds",
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Bloqueo financiero del estudiante"
+        verbose_name_plural = "Bloqueos financieros de estudiantes"
+        ordering = ["-starts_at", "-id"]
+        indexes = [
+            models.Index(fields=["tenant", "student", "is_active"]),
+            models.Index(fields=["tenant", "student", "starts_at", "ends_at"]),
+        ]
+
+    def __str__(self) -> str:
+        state = "activo" if self.is_active else "inactivo"
+        return f"{self.student.email} · {self.amount_due} {self.currency} · {state}"

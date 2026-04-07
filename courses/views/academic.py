@@ -1,9 +1,12 @@
 """Academic period and bulletin views."""
 
+import os
+
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.db.models import Q
+from django.http import FileResponse
 
 from rest_framework import viewsets, permissions, status, decorators, views
 from rest_framework.response import Response
@@ -28,8 +31,16 @@ from courses.serializers import (
     AcademicSettingsDetailSerializer,
     BulletinListSerializer,
     BulletinSerializer,
+    AdminBulletinListSerializer,
 )
 from courses.permissions import IsAdmin
+from courses.services_bulletins_official import (
+    BulletinStateError,
+    approve_bulletin,
+    can_download_official_pdf,
+    ensure_official_pdf,
+    issue_bulletin,
+)
 
 from .helpers import (
     _get_tutor_student_ids,
@@ -38,6 +49,8 @@ from .helpers import (
     _active_school_year_for_request,
     _filter_queryset_by_school_year_period,
     _tenant_scope_or_none,
+    _build_signed_download_redirect,
+    _file_belongs_to_tenant,
 )
 
 
@@ -483,26 +496,12 @@ class AdminBulletinsView(views.APIView):
             "student__email",
         ).distinct()
 
-        payload = []
-        for bulletin in bulletin_qs:
-            payload.append(
-                {
-                    "id": bulletin.id,
-                    "student": bulletin.student_id,
-                    "student_email": bulletin.student.email,
-                    "student_name": (
-                        f"{bulletin.student.first_name} {bulletin.student.last_name}"
-                    ).strip(),
-                    "academic_period": bulletin.academic_period_id,
-                    "period_label": str(bulletin.academic_period),
-                    "year": bulletin.academic_period.year,
-                    "period_number": bulletin.academic_period.period_number,
-                    "average_grade": bulletin.average_grade(),
-                    "total_subjects": len(bulletin.entries.all()),
-                    "created_at": bulletin.created_at,
-                }
-            )
-        return Response({"bulletins": payload})
+        serializer = AdminBulletinListSerializer(
+            bulletin_qs,
+            many=True,
+            context={"request": request},
+        )
+        return Response({"bulletins": serializer.data})
 
 
 class AdminBulletinDetailView(views.APIView):
@@ -541,8 +540,125 @@ class AdminBulletinDetailView(views.APIView):
         )
 
         bulletin = get_object_or_404(bulletin_queryset, pk=pk)
-        serializer = BulletinSerializer(bulletin)
+        serializer = BulletinSerializer(bulletin, context={"request": request})
         return Response(serializer.data)
+
+    def _admin_scoped_bulletin(self, request, pk):
+        user = request.user
+        if getattr(user, "role", None) != "ADMIN" and not _is_global_support_user(user):
+            return None
+
+        active_tenant = _active_tenant_for_request(request)
+        bulletin_queryset = Bulletin.objects.select_related("student", "academic_period")
+        if _is_global_support_user(user):
+            pass
+        elif active_tenant:
+            bulletin_queryset = bulletin_queryset.filter(tenant=active_tenant)
+        else:
+            bulletin_queryset = bulletin_queryset.none()
+
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
+        bulletin_queryset = _filter_queryset_by_school_year_period(
+            bulletin_queryset,
+            active_school_year,
+            period_year_lookup="academic_period__year",
+        )
+        return get_object_or_404(bulletin_queryset, pk=pk)
+
+    def post(self, request, pk):
+        return Response(status=status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+class AdminBulletinApproveView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def post(self, request, pk):
+        detail_view = AdminBulletinDetailView()
+        bulletin = detail_view._admin_scoped_bulletin(request, pk)
+        official_comment = request.data.get("official_comment", "")
+
+        try:
+            updated = approve_bulletin(
+                bulletin,
+                actor=request.user,
+                official_comment=official_comment,
+            )
+        except BulletinStateError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = BulletinSerializer(updated, context={"request": request})
+        return Response(serializer.data)
+
+
+class AdminBulletinIssueView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def post(self, request, pk):
+        detail_view = AdminBulletinDetailView()
+        bulletin = detail_view._admin_scoped_bulletin(request, pk)
+
+        try:
+            updated = issue_bulletin(bulletin, actor=request.user)
+        except BulletinStateError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = BulletinSerializer(updated, context={"request": request})
+        return Response(serializer.data)
+
+
+class AdminBulletinOfficialPDFView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get(self, request, pk):
+        detail_view = AdminBulletinDetailView()
+        bulletin = detail_view._admin_scoped_bulletin(request, pk)
+
+        allowed, message = can_download_official_pdf(
+            user=request.user,
+            bulletin=bulletin,
+            allow_admin_override=True,
+        )
+        if not allowed:
+            return Response({"detail": message}, status=status.HTTP_403_FORBIDDEN)
+
+        bulletin = ensure_official_pdf(bulletin)
+        file_name = bulletin.official_pdf.name
+
+        active_tenant = _active_tenant_for_request(request)
+        if (
+            active_tenant
+            and file_name.startswith("tenants/")
+            and not _file_belongs_to_tenant(
+                file_name,
+                str(active_tenant.public_id),
+            )
+        ):
+            return Response(
+                {"detail": "Archivo no disponible para tu institución activa."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        signed_redirect = _build_signed_download_redirect(bulletin.official_pdf)
+        if signed_redirect:
+            return signed_redirect
+
+        try:
+            file_handle = bulletin.official_pdf.open("rb")
+        except Exception:
+            return Response(
+                {"detail": "No se pudo abrir el PDF oficial."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        return FileResponse(
+            file_handle,
+            as_attachment=True,
+            filename=os.path.basename(file_name),
+            content_type="application/pdf",
+        )
 
 
 class MyBulletinsView(views.APIView):
@@ -592,7 +708,7 @@ class MyBulletinsView(views.APIView):
         if year:
             qs = qs.filter(academic_period__year=year)
 
-        serializer = BulletinListSerializer(qs, many=True)
+        serializer = BulletinListSerializer(qs, many=True, context={"request": request})
         return Response({"bulletins": serializer.data})
 
 
@@ -642,5 +758,79 @@ class BulletinDetailView(views.APIView):
                     status=status.HTTP_403_FORBIDDEN,
                 )
 
-        serializer = BulletinSerializer(bulletin)
+        serializer = BulletinSerializer(bulletin, context={"request": request})
         return Response(serializer.data)
+
+
+class MyBulletinOfficialPDFView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        active_tenant = _active_tenant_for_request(request)
+        active_school_year = _active_school_year_for_request(
+            request,
+            require_active_school_year=True,
+        )
+        bulletin_queryset = Bulletin.objects.select_related("student", "academic_period")
+
+        if _is_global_support_user(request.user):
+            pass
+        elif active_tenant:
+            bulletin_queryset = bulletin_queryset.filter(tenant=active_tenant)
+        else:
+            bulletin_queryset = bulletin_queryset.none()
+
+        bulletin_queryset = _filter_queryset_by_school_year_period(
+            bulletin_queryset,
+            active_school_year,
+            period_year_lookup="academic_period__year",
+        )
+        bulletin = get_object_or_404(bulletin_queryset, pk=pk)
+
+        role = getattr(request.user, "role", None)
+        if role == "STUDENT" and bulletin.student_id != request.user.id:
+            return Response(
+                {"detail": "No tienes permiso para ver este boletín."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if role == "TUTOR":
+            student_ids = list(_get_tutor_student_ids(request.user))
+            if bulletin.student_id not in student_ids:
+                return Response(
+                    {"detail": "No tienes permiso para ver este boletín."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        if role in {"TEACHER", "ADMIN"}:
+            return Response(
+                {"detail": "No tienes permiso para descargar este boletín oficial."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        allowed, message = can_download_official_pdf(
+            user=request.user,
+            bulletin=bulletin,
+            allow_admin_override=False,
+        )
+        if not allowed:
+            return Response({"detail": message}, status=status.HTTP_403_FORBIDDEN)
+
+        bulletin = ensure_official_pdf(bulletin)
+        file_name = bulletin.official_pdf.name
+        signed_redirect = _build_signed_download_redirect(bulletin.official_pdf)
+        if signed_redirect:
+            return signed_redirect
+
+        try:
+            file_handle = bulletin.official_pdf.open("rb")
+        except Exception:
+            return Response(
+                {"detail": "No se pudo abrir el PDF oficial."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        return FileResponse(
+            file_handle,
+            as_attachment=True,
+            filename=os.path.basename(file_name),
+            content_type="application/pdf",
+        )

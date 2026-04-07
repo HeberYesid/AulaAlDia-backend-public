@@ -26,6 +26,10 @@ from .views import (
 from .views.academic import (
     AdminBulletinsView,
     AdminBulletinDetailView,
+    AdminBulletinApproveView,
+    AdminBulletinIssueView,
+    AdminBulletinOfficialPDFView,
+    MyBulletinOfficialPDFView,
 )
 
 from .views_curriculum import (
@@ -84,10 +88,30 @@ urlpatterns = [
         BulletinDetailView.as_view(),
         name="bulletin-detail",
     ),
+    path(
+        "my-bulletins/<int:pk>/official-pdf/",
+        MyBulletinOfficialPDFView.as_view(),
+        name="my-bulletin-official-pdf",
+    ),
     path("admin-bulletins/", AdminBulletinsView.as_view(), name="admin-bulletins"),
     path(
         "admin-bulletins/<int:pk>/",
         AdminBulletinDetailView.as_view(),
         name="admin-bulletin-detail",
+    ),
+    path(
+        "admin-bulletins/<int:pk>/approve/",
+        AdminBulletinApproveView.as_view(),
+        name="admin-bulletin-approve",
+    ),
+    path(
+        "admin-bulletins/<int:pk>/issue/",
+        AdminBulletinIssueView.as_view(),
+        name="admin-bulletin-issue",
+    ),
+    path(
+        "admin-bulletins/<int:pk>/official-pdf/",
+        AdminBulletinOfficialPDFView.as_view(),
+        name="admin-bulletin-official-pdf",
     ),
 ]

@@ -18,6 +18,7 @@ from accounts.ratelimit import ratelimit_upload
 from accounts.audit import TenantOperationAuditMixin
 
 from courses.models import (
+    Bulletin,
     Subject,
     Enrollment,
     AcademicPeriod,
@@ -27,6 +28,7 @@ from courses.models import (
     validate_grade_value_for_tenant,
 )
 from courses.serializers import (
+    BulletinListSerializer,
     SubjectSerializer,
     EnrollmentSerializer,
     CSVUploadSerializer,
@@ -106,9 +108,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if filtered_results is None:
             return enrollment.stats()
 
-        graded_results = [
-            result for result in filtered_results if result.score is not None
-        ]
+        graded_results = [result for result in filtered_results if result.score is not None]
         graded_count = len(graded_results)
         submitted_count = sum(
             1
@@ -165,9 +165,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         role = getattr(user, "role", None)
-        require_active_tenant = (
-            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
-        )
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
         # Annotate to avoid N+1 queries when getting enrollments_count
         qs = Subject.objects.select_related("teacher").prefetch_related("enrollments")
         qs = _tenant_scope_or_none(
@@ -237,9 +235,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         request=EnrollmentSerializer,
         responses={201: EnrollmentSerializer},
     )
-    @decorators.action(
-        detail=True, methods=["get", "post", "patch"], url_path="enrollments"
-    )
+    @decorators.action(detail=True, methods=["get", "post", "patch"], url_path="enrollments")
     def enrollments(self, request, pk=None):
         subject = self.get_object()
         active_school_year = _active_school_year_for_request(
@@ -271,31 +267,23 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             return Response(data)
         elif request.method == "POST":
             if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
-                return Response(
-                    {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
-                )
+                return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
             serializer = EnrollmentSerializer(
                 data=request.data, context={"request": request, "subject": subject}
             )
             serializer.is_valid(raise_exception=True)
             enrollment = serializer.save()
-            return Response(
-                EnrollmentSerializer(enrollment).data, status=status.HTTP_201_CREATED
-            )
+            return Response(EnrollmentSerializer(enrollment).data, status=status.HTTP_201_CREATED)
         else:
             if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
-                return Response(
-                    {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
-                )
+                return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
             enrollment_id = request.data.get("enrollment_id")
             manual_final_grade = request.data.get("manual_final_grade")
 
             if enrollment_id is None or manual_final_grade is None:
                 return Response(
-                    {
-                        "detail": "Debes enviar enrollment_id y manual_final_grade (1.0 a 5.0)."
-                    },
+                    {"detail": "Debes enviar enrollment_id y manual_final_grade (1.0 a 5.0)."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -319,16 +307,12 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             academic_period_id = request.data.get("academic_period_id")
             if academic_period_id:
                 period = get_object_or_404(
-                    _tenant_scope_or_none(
-                        AcademicPeriod.objects.all(), "tenant", request
-                    ),
+                    _tenant_scope_or_none(AcademicPeriod.objects.all(), "tenant", request),
                     id=academic_period_id,
                 )
                 if period.is_grade_locked():
                     return Response(
-                        {
-                            "detail": "El periodo académico seleccionado tiene bloqueo de notas."
-                        },
+                        {"detail": "El periodo académico seleccionado tiene bloqueo de notas."},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
@@ -341,9 +325,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 getattr(request.user, "role", None) == "TEACHER"
                 and subject.teacher_id != request.user.id
             ):
-                return Response(
-                    {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
-                )
+                return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
             enrollment.manual_final_grade = round(parsed_grade, 2)
             enrollment.save(update_fields=["manual_final_grade"])
@@ -381,9 +363,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         file_serializer.is_valid(raise_exception=True)
 
         try:
-            result = process_enrollments_csv(
-                subject, file_serializer.validated_data["file"]
-            )
+            result = process_enrollments_csv(subject, file_serializer.validated_data["file"])
             return Response(result)
         except Exception as e:
             # If it's a specific validation error from the service
@@ -429,9 +409,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if _is_tutor(request.user):
             enrollments_qs = enrollments_qs.filter(student__tutor=request.user)
 
-        enrollments = list(
-            self._prefetch_filtered_results(enrollments_qs, active_school_year)
-        )
+        enrollments = list(self._prefetch_filtered_results(enrollments_qs, active_school_year))
 
         items = []
         grades = []
@@ -461,9 +439,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         aggregates = {
             "avg_grade": round(sum(grades) / len(grades), 2) if grades else 0.0,
             "avg_score": (
-                round(sum(average_scores) / len(average_scores), 2)
-                if average_scores
-                else 0.0
+                round(sum(average_scores) / len(average_scores), 2) if average_scores else 0.0
             ),
             "total_graded_results": graded_totals,
             "total_submitted_results": submitted_totals,
@@ -610,9 +586,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         )
         # Prepare CSV with score-based columns
         response = HttpResponse(content_type="text/csv")
-        response["Content-Disposition"] = (
-            f'attachment; filename="{subject.code}_consolidado.csv"'
-        )
+        response["Content-Disposition"] = f'attachment; filename="{subject.code}_consolidado.csv"'
 
         writer = csv.writer(response)
         writer.writerow(
@@ -679,9 +653,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         file_serializer = CSVUploadSerializer(data=request.data)
         file_serializer.is_valid(raise_exception=True)
         try:
-            result = process_results_csv(
-                subject, file_serializer.validated_data["file"]
-            )
+            result = process_results_csv(subject, file_serializer.validated_data["file"])
             return Response(result)
         except Exception as e:
             if hasattr(e, "detail"):
@@ -734,7 +706,33 @@ class MyEnrollmentsView(views.APIView):
         enrollments = SubjectViewSet._prefetch_results_and_absences(enrollments)
 
         items = []
+        student_ids = list({e.student_id for e in enrollments})
+        bulletin_by_student = {}
+        if student_ids:
+            bulletins_qs = Bulletin.objects.filter(
+                tenant=active_tenant,
+                student_id__in=student_ids,
+                academic_period__year__gte=active_school_year.start_date.year,
+                academic_period__year__lte=active_school_year.end_date.year,
+            ).select_related("student", "academic_period")
+            bulletin_rows = BulletinListSerializer(
+                bulletins_qs,
+                many=True,
+                context={"request": request},
+            ).data
+            student_by_bulletin = {b.id: b.student_id for b in bulletins_qs}
+            for row in bulletin_rows:
+                student_id = student_by_bulletin.get(row.get("id"))
+                if student_id is None:
+                    continue
+                previous = bulletin_by_student.get(student_id)
+                if previous is None or row.get("period_number", 0) > previous.get(
+                    "period_number", 0
+                ):
+                    bulletin_by_student[student_id] = row
+
         for e in enrollments:
+            bulletin = bulletin_by_student.get(e.student_id) or {}
             items.append(
                 {
                     "enrollment_id": e.id,
@@ -743,10 +741,19 @@ class MyEnrollmentsView(views.APIView):
                     "subject_id": e.subject.id,
                     "subject_code": e.subject.code,
                     "subject_name": e.subject.name,
-                    "stats": SubjectViewSet._stats_from_prefetched_results(
-                        e,
-                        include_absence_stats=True,
-                    ),
+                    "stats": {
+                        **SubjectViewSet._stats_from_prefetched_results(
+                            e,
+                            include_absence_stats=True,
+                        ),
+                        "bulletin_id": bulletin.get("id"),
+                        "bulletin_official_status": bulletin.get("official_status"),
+                        "can_download_official_pdf": bulletin.get(
+                            "can_download_official_pdf", False
+                        ),
+                        "financial_hold_active": bulletin.get("financial_hold_active", False),
+                        "financial_hold_message": bulletin.get("financial_hold_message"),
+                    },
                 }
             )
         return Response({"enrollments": items})

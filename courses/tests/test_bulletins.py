@@ -7,6 +7,7 @@ from courses.models import (
     AcademicPeriod,
     Bulletin,
     BulletinEntry,
+    StudentFinancialHold,
     Subject,
     Enrollment,
     Exercise,
@@ -34,9 +35,7 @@ class TestAcademicPeriodModel:
     """Tests for the AcademicPeriod model."""
 
     def test_create_academic_period(self, admin_user):
-        period = AcademicPeriod.objects.create(
-            year=2026, period_number=1, created_by=admin_user
-        )
+        period = AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
         assert period.year == 2026
         assert period.period_number == 1
         assert period.is_closed is False
@@ -46,9 +45,7 @@ class TestAcademicPeriodModel:
     def test_unique_year_period(self, admin_user):
         AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
         with pytest.raises(Exception):
-            AcademicPeriod.objects.create(
-                year=2026, period_number=1, created_by=admin_user
-            )
+            AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
 
     def test_str_closed(self, admin_user):
         period = AcademicPeriod.objects.create(
@@ -66,9 +63,7 @@ class TestEnrollmentStatsWithPeriod:
     """Tests for Enrollment.stats() with academic_period filtering."""
 
     def test_stats_without_period_returns_all(self, teacher_user, student_user):
-        subject = Subject.objects.create(
-            name="Math", code="MATH-TEST", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH-TEST", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
         ex1 = Exercise.objects.create(subject=subject, name="Ex1", order=1)
         ex2 = Exercise.objects.create(subject=subject, name="Ex2", order=2)
@@ -84,15 +79,9 @@ class TestEnrollmentStatsWithPeriod:
         assert stats["graded_count"] == 2
         assert stats["average_score"] == 3.75
 
-    def test_stats_with_period_filters_correctly(
-        self, admin_user, teacher_user, student_user
-    ):
-        period = AcademicPeriod.objects.create(
-            year=2026, period_number=1, created_by=admin_user
-        )
-        subject = Subject.objects.create(
-            name="Physics", code="PHY-TEST", teacher=teacher_user
-        )
+    def test_stats_with_period_filters_correctly(self, admin_user, teacher_user, student_user):
+        period = AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
+        subject = Subject.objects.create(name="Physics", code="PHY-TEST", teacher=teacher_user)
         enrollment = Enrollment.objects.create(student=student_user, subject=subject)
 
         # Exercise WITH period
@@ -100,9 +89,7 @@ class TestEnrollmentStatsWithPeriod:
             subject=subject, name="Period Ex", order=1, academic_period=period
         )
         # Exercise WITHOUT period
-        ex_no_period = Exercise.objects.create(
-            subject=subject, name="No Period Ex", order=2
-        )
+        ex_no_period = Exercise.objects.create(subject=subject, name="No Period Ex", order=2)
 
         StudentExerciseResult.objects.create(
             enrollment=enrollment, exercise=ex_period, score=5.0, status=None
@@ -321,21 +308,16 @@ class TestClosePeriodAPI:
             academic_period=period,
         )
         StudentExerciseResult.objects.create(
-            tenant=self.tenant,
-            enrollment=enrollment, exercise=exercise, score=4.8, status=None
+            tenant=self.tenant, enrollment=enrollment, exercise=exercise, score=4.8, status=None
         )
         enrollment.manual_final_grade = 5.0
         enrollment.save(update_fields=["manual_final_grade"])
         return period, subject, enrollment
 
-    def test_close_generates_bulletins(
-        self, admin_client, admin_user, teacher_user, student_user
-    ):
+    def test_close_generates_bulletins(self, admin_client, admin_user, teacher_user, student_user):
         admin_client.force_authenticate(user=admin_user)
         admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
-        period, subject, enrollment = self._setup(
-            admin_user, teacher_user, student_user
-        )
+        period, subject, enrollment = self._setup(admin_user, teacher_user, student_user)
         url = reverse("academic-period-close", kwargs={"pk": period.pk})
         response = admin_client.post(url)
 
@@ -343,9 +325,7 @@ class TestClosePeriodAPI:
         assert response.data["bulletins_created"] == 1
 
         # Verify bulletin exists
-        assert Bulletin.objects.filter(
-            student=student_user, academic_period=period
-        ).exists()
+        assert Bulletin.objects.filter(student=student_user, academic_period=period).exists()
 
         # Verify entry
         bulletin = Bulletin.objects.get(student=student_user, academic_period=period)
@@ -386,9 +366,7 @@ class TestClosePeriodAPI:
     ):
         admin_client.force_authenticate(user=admin_user)
         admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
-        period, subject, enrollment = self._setup(
-            admin_user, teacher_user, student_user
-        )
+        period, subject, enrollment = self._setup(admin_user, teacher_user, student_user)
         # Add an observation
         Observation.objects.create(
             tenant=self.tenant,
@@ -408,9 +386,7 @@ class TestClosePeriodAPI:
         entry = bulletin.entries.first()
         assert "Excellent work" in entry.observations_summary
 
-    def test_close_sends_notifications(
-        self, admin_client, admin_user, teacher_user, student_user
-    ):
+    def test_close_sends_notifications(self, admin_client, admin_user, teacher_user, student_user):
         from notifications.models import Notification
 
         admin_client.force_authenticate(user=admin_user)
@@ -514,9 +490,7 @@ class TestMyBulletinsAPI:
         assert response.status_code == 200
         assert len(response.data["bulletins"]) == 0
 
-    def test_year_filter(
-        self, authenticated_client, admin_user, teacher_user, student_user
-    ):
+    def test_year_filter(self, authenticated_client, admin_user, teacher_user, student_user):
         self._create_bulletin(admin_user, teacher_user, student_user)
         url = reverse("my-bulletins")
 
@@ -596,9 +570,7 @@ class TestBulletinDetailAPI:
         assert response.data["year"] == 2026
         assert len(response.data["entries"]) == 1
         assert response.data["entries"][0]["subject_code"] == "ART-T"
-        assert (
-            response.data["entries"][0]["observations_summary"] == "Good performance."
-        )
+        assert response.data["entries"][0]["observations_summary"] == "Good performance."
 
     def test_student_cannot_view_other_bulletin(
         self,
@@ -698,13 +670,148 @@ class TestBulletinDetailAPI:
 
 
 @pytest.mark.django_db
+class TestMyBulletinOfficialPdfAPI:
+    @pytest.fixture(autouse=True)
+    def _tenant_context(
+        self,
+        admin_user,
+        teacher_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio PDF Boletines", slug="colegio-pdf-boletines")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, admin_user)
+
+        period = AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=2026,
+            period_number=1,
+            sequence=1,
+            created_by=admin_user,
+            is_closed=True,
+            closed_at=timezone.now(),
+        )
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Historia",
+            code="HIS-PDF",
+            teacher=teacher_user,
+        )
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            student=student_user,
+            subject=subject,
+        )
+        bulletin = Bulletin.objects.create(
+            tenant=tenant,
+            student=student_user,
+            academic_period=period,
+            official_status=Bulletin.OfficialStatus.ISSUED,
+            issued_at=timezone.now(),
+            approved_at=timezone.now(),
+            approved_by=admin_user,
+            issued_by=admin_user,
+        )
+        BulletinEntry.objects.create(
+            tenant=tenant,
+            bulletin=bulletin,
+            enrollment=enrollment,
+            grade=4.20,
+            average_score=4.0,
+            graded_count=2,
+            submitted_count=2,
+            total_exercises=2,
+        )
+
+        self.tenant = tenant
+        self.admin_user = admin_user
+        self.student_user = student_user
+        self.teacher_user = teacher_user
+        self.bulletin = bulletin
+
+    def test_student_can_download_official_pdf_when_no_hold(self, authenticated_client):
+        authenticated_client.force_authenticate(user=self.student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+
+        url = reverse("my-bulletin-official-pdf", kwargs={"pk": self.bulletin.pk})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == 200
+        assert response["Content-Type"] == "application/pdf"
+
+    def test_student_download_is_blocked_by_active_financial_hold(self, authenticated_client):
+        authenticated_client.force_authenticate(user=self.student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+
+        StudentFinancialHold.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            is_active=True,
+            reason="Saldo pendiente",
+            amount_due="89000.00",
+            starts_at=timezone.now() - timezone.timedelta(days=2),
+            created_by=self.admin_user,
+        )
+
+        url = reverse("my-bulletin-official-pdf", kwargs={"pk": self.bulletin.pk})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == 403
+        assert "deuda" in str(response.data["detail"]).lower()
+
+    def test_student_cannot_download_official_pdf_when_bulletin_not_issued(
+        self,
+        authenticated_client,
+    ):
+        self.bulletin.official_status = Bulletin.OfficialStatus.DRAFT
+        self.bulletin.issued_at = None
+        self.bulletin.issued_by = None
+        self.bulletin.save(update_fields=["official_status", "issued_at", "issued_by"])
+
+        authenticated_client.force_authenticate(user=self.student_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+
+        url = reverse("my-bulletin-official-pdf", kwargs={"pk": self.bulletin.pk})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == 403
+        assert "emitido" in str(response.data["detail"]).lower()
+
+    def test_tutor_can_download_student_official_pdf_when_no_hold(
+        self,
+        authenticated_client,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        tutor_user = create_user(
+            email="tutor.pdf@example.com",
+            username="tutor.pdf@example.com",
+            role="TUTOR",
+        )
+        assign_user_to_tenant(tutor_user, self.tenant)
+
+        self.student_user.tutor = tutor_user
+        self.student_user.save(update_fields=["tutor"])
+
+        authenticated_client.force_authenticate(user=tutor_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+
+        url = reverse("my-bulletin-official-pdf", kwargs={"pk": self.bulletin.pk})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == 200
+        assert response["Content-Type"] == "application/pdf"
+
+
+@pytest.mark.django_db
 class TestBulletinModel:
     """Tests for the Bulletin and BulletinEntry models."""
 
     def test_average_grade(self, admin_user, teacher_user, student_user):
-        period = AcademicPeriod.objects.create(
-            year=2026, period_number=1, created_by=admin_user
-        )
+        period = AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
         s1 = Subject.objects.create(name="S1", code="S1-T", teacher=teacher_user)
         s2 = Subject.objects.create(name="S2", code="S2-T", teacher=teacher_user)
         e1 = Enrollment.objects.create(student=student_user, subject=s1)
@@ -733,17 +840,13 @@ class TestBulletinModel:
         assert bulletin.average_grade() == 4.0
 
     def test_bulletin_unique_constraint(self, admin_user, student_user):
-        period = AcademicPeriod.objects.create(
-            year=2026, period_number=1, created_by=admin_user
-        )
+        period = AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
         Bulletin.objects.create(student=student_user, academic_period=period)
         with pytest.raises(Exception):
             Bulletin.objects.create(student=student_user, academic_period=period)
 
     def test_bulletin_str(self, admin_user, student_user):
-        period = AcademicPeriod.objects.create(
-            year=2026, period_number=1, created_by=admin_user
-        )
+        period = AcademicPeriod.objects.create(year=2026, period_number=1, created_by=admin_user)
         bulletin = Bulletin.objects.create(student=student_user, academic_period=period)
         assert student_user.email in str(bulletin)
         assert "2026" in str(bulletin)

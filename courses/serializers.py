@@ -24,6 +24,7 @@ from .models import (
     validate_grade_value_for_tenant,
 )
 from .models_curriculum import CourseSubject
+from .services_bulletins_official import can_download_official_pdf, get_financial_hold_message
 
 from notifications.models import Notification
 from .validators import (
@@ -1481,6 +1482,16 @@ class BulletinSerializer(serializers.ModelSerializer):
     average_grade = serializers.SerializerMethodField()
     student_email = serializers.EmailField(source="student.email", read_only=True)
     student_name = serializers.SerializerMethodField()
+    official_status = serializers.CharField(read_only=True)
+    teacher_comment = serializers.CharField(read_only=True)
+    official_comment = serializers.CharField(read_only=True)
+    approved_at = serializers.DateTimeField(read_only=True)
+    approved_by = serializers.IntegerField(source="approved_by_id", read_only=True)
+    issued_at = serializers.DateTimeField(read_only=True)
+    issued_by = serializers.IntegerField(source="issued_by_id", read_only=True)
+    can_download_official_pdf = serializers.SerializerMethodField()
+    financial_hold_active = serializers.SerializerMethodField()
+    financial_hold_message = serializers.SerializerMethodField()
 
     class Meta:
         model = Bulletin
@@ -1495,6 +1506,16 @@ class BulletinSerializer(serializers.ModelSerializer):
             "period_number",
             "average_grade",
             "created_at",
+            "official_status",
+            "teacher_comment",
+            "official_comment",
+            "approved_at",
+            "approved_by",
+            "issued_at",
+            "issued_by",
+            "can_download_official_pdf",
+            "financial_hold_active",
+            "financial_hold_message",
             "entries",
         ]
         read_only_fields = fields
@@ -1508,6 +1529,28 @@ class BulletinSerializer(serializers.ModelSerializer):
     def get_student_name(self, obj):
         return f"{obj.student.first_name} {obj.student.last_name}".strip()
 
+    def _download_policy(self, obj):
+        request = self.context.get("request")
+        if request is None or getattr(request, "user", None) is None:
+            return False, None
+        return can_download_official_pdf(
+            user=request.user,
+            bulletin=obj,
+            allow_admin_override=False,
+        )
+
+    def get_can_download_official_pdf(self, obj):
+        allowed, _ = self._download_policy(obj)
+        return allowed and bool(obj.official_pdf)
+
+    def get_financial_hold_message(self, obj):
+        _, message = self._download_policy(obj)
+        return message
+
+    def get_financial_hold_active(self, obj):
+        message = get_financial_hold_message(student=obj.student, tenant=obj.tenant)
+        return bool(message)
+
 
 class BulletinListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for bulletin list view (no nested entries)."""
@@ -1517,6 +1560,10 @@ class BulletinListSerializer(serializers.ModelSerializer):
     period_number = serializers.IntegerField(source="academic_period.period_number", read_only=True)
     average_grade = serializers.SerializerMethodField()
     total_subjects = serializers.SerializerMethodField()
+    official_status = serializers.CharField(read_only=True)
+    can_download_official_pdf = serializers.SerializerMethodField()
+    financial_hold_active = serializers.SerializerMethodField()
+    financial_hold_message = serializers.SerializerMethodField()
 
     class Meta:
         model = Bulletin
@@ -1528,6 +1575,10 @@ class BulletinListSerializer(serializers.ModelSerializer):
             "period_number",
             "average_grade",
             "total_subjects",
+            "official_status",
+            "can_download_official_pdf",
+            "financial_hold_active",
+            "financial_hold_message",
             "created_at",
         ]
         read_only_fields = fields
@@ -1541,6 +1592,28 @@ class BulletinListSerializer(serializers.ModelSerializer):
     def get_total_subjects(self, obj):
         return obj.entries.count()
 
+    def _download_policy(self, obj):
+        request = self.context.get("request")
+        if request is None or getattr(request, "user", None) is None:
+            return False, None
+        return can_download_official_pdf(
+            user=request.user,
+            bulletin=obj,
+            allow_admin_override=False,
+        )
+
+    def get_can_download_official_pdf(self, obj):
+        allowed, _ = self._download_policy(obj)
+        return allowed and bool(obj.official_pdf)
+
+    def get_financial_hold_message(self, obj):
+        _, message = self._download_policy(obj)
+        return message
+
+    def get_financial_hold_active(self, obj):
+        message = get_financial_hold_message(student=obj.student, tenant=obj.tenant)
+        return bool(message)
+
 
 class AdminBulletinListSerializer(serializers.ModelSerializer):
     """Bulletin list serializer for institutional admin view."""
@@ -1552,6 +1625,10 @@ class AdminBulletinListSerializer(serializers.ModelSerializer):
     total_subjects = serializers.SerializerMethodField()
     student_email = serializers.EmailField(source="student.email", read_only=True)
     student_name = serializers.SerializerMethodField()
+    official_status = serializers.CharField(read_only=True)
+    can_download_official_pdf = serializers.SerializerMethodField()
+    financial_hold_active = serializers.SerializerMethodField()
+    financial_hold_message = serializers.SerializerMethodField()
 
     class Meta:
         model = Bulletin
@@ -1566,6 +1643,10 @@ class AdminBulletinListSerializer(serializers.ModelSerializer):
             "period_number",
             "average_grade",
             "total_subjects",
+            "official_status",
+            "can_download_official_pdf",
+            "financial_hold_active",
+            "financial_hold_message",
             "created_at",
         ]
         read_only_fields = fields
@@ -1581,6 +1662,16 @@ class AdminBulletinListSerializer(serializers.ModelSerializer):
 
     def get_student_name(self, obj):
         return f"{obj.student.first_name} {obj.student.last_name}".strip()
+
+    def get_can_download_official_pdf(self, obj):
+        return bool(obj.official_pdf and obj.official_status == Bulletin.OfficialStatus.ISSUED)
+
+    def get_financial_hold_active(self, obj):
+        message = get_financial_hold_message(student=obj.student, tenant=obj.tenant)
+        return bool(message)
+
+    def get_financial_hold_message(self, obj):
+        return get_financial_hold_message(student=obj.student, tenant=obj.tenant)
 
 
 class TeacherAttendanceTeacherSerializer(serializers.ModelSerializer):
