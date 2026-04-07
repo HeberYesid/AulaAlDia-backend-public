@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from django.db.models import Max
 from accounts.tenant_context import resolve_active_tenant
 from .models_curriculum import (
     GradeLevel,
@@ -27,7 +28,18 @@ class GradeLevelSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         request = self.context.get("request")
-        validated_data["tenant"] = _resolve_tenant_or_raise(request)
+        tenant = _resolve_tenant_or_raise(request)
+        validated_data["tenant"] = tenant
+
+        if "order" not in validated_data:
+            current_max_order = (
+                GradeLevel.objects.filter(tenant=tenant).aggregate(max_order=Max("order"))[
+                    "max_order"
+                ]
+                or 0
+            )
+            validated_data["order"] = current_max_order + 1
+
         return super().create(validated_data)
 
 

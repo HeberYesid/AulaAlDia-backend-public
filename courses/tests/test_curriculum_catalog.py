@@ -105,6 +105,32 @@ class TestCurriculumCatalogAPI:
         grade.refresh_from_db()
         assert grade.is_active is False
 
+    def test_create_grade_level_auto_assigns_next_order_when_not_provided(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = self._assign_admin_to_tenant(
+            admin_client,
+            admin_user,
+            assign_user_to_tenant,
+        )
+        _create_active_school_year(tenant, admin_user)
+        GradeLevel.objects.create(tenant=tenant, name="6", order=1)
+        GradeLevel.objects.create(tenant=tenant, name="7", order=4)
+
+        response = admin_client.post(
+            reverse("grade-level-list"),
+            {"name": "8", "is_active": True},
+            format="json",
+        )
+
+        assert response.status_code == 201
+        created_id = response.data["id"]
+        created_grade = GradeLevel.objects.get(pk=created_id)
+        assert created_grade.order == 5
+
     def test_list_course_sections_includes_entries_without_courses(
         self,
         admin_client,
