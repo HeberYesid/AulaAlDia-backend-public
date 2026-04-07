@@ -93,11 +93,7 @@ class User(AbstractUser):
         if self.tenant_id and not self.active_tenant_id:
             self.active_tenant = self.tenant
 
-        if (
-            self.tenant_id
-            and self.active_tenant_id
-            and self.active_tenant_id != self.tenant_id
-        ):
+        if self.tenant_id and self.active_tenant_id and self.active_tenant_id != self.tenant_id:
             if not (self.is_global_admin and self.has_active_support_access()):
                 raise ValidationError(
                     {
@@ -142,9 +138,9 @@ class User(AbstractUser):
         Invalida cualquier código anterior no usado del mismo tipo.
         """
         # Invalidar códigos anteriores no usados del mismo tipo
-        EmailVerificationCode.objects.filter(
-            user=self, is_used=False, code_type=code_type
-        ).update(is_used=True)
+        EmailVerificationCode.objects.filter(user=self, is_used=False, code_type=code_type).update(
+            is_used=True
+        )
 
         # Generar nuevo código de 6 dígitos
         code = f"{random.randint(100000, 999999)}"
@@ -165,9 +161,7 @@ class EmailVerificationCode(models.Model):
         EMAIL_VERIFICATION = "EMAIL_VERIFICATION", "Verificación de Email"
         PASSWORD_RESET = "PASSWORD_RESET", "Recuperación de Contraseña"
 
-    user = models.ForeignKey(
-        User, on_delete=models.CASCADE, related_name="verification_codes"
-    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="verification_codes")
     code = models.CharField(max_length=6)
     code_type = models.CharField(
         max_length=20, choices=CodeType.choices, default=CodeType.EMAIL_VERIFICATION
@@ -346,12 +340,7 @@ class Tenant(models.Model):
     def current_students_count(self) -> int:
         from courses.models import Enrollment
 
-        return (
-            Enrollment.objects.filter(tenant=self)
-            .values("student_id")
-            .distinct()
-            .count()
-        )
+        return Enrollment.objects.filter(tenant=self).values("student_id").distinct().count()
 
     def is_teacher_limit_reached(self) -> bool:
         current = self.current_teachers_count()
@@ -517,18 +506,14 @@ class TeacherInvitationCode(models.Model):
     """
 
     email = models.EmailField(unique=True, help_text="Email del profesor a invitar")
-    code = models.CharField(
-        max_length=12, unique=True, help_text="Código de invitación"
-    )
+    code = models.CharField(max_length=12, unique=True, help_text="Código de invitación")
     created_at = models.DateTimeField(auto_now_add=True)
     created_by = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, related_name="created_invitations"
     )
     tenant = models.ForeignKey(
         "Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="teacher_invitation_codes",
     )
     expires_at = models.DateTimeField(help_text="Fecha de expiración")
@@ -575,9 +560,7 @@ class TutorInvitationCode(models.Model):
     """
 
     email = models.EmailField(help_text="Email del acudiente a invitar")
-    code = models.CharField(
-        max_length=12, unique=True, help_text="Código de invitación"
-    )
+    code = models.CharField(max_length=12, unique=True, help_text="Código de invitación")
     created_at = models.DateTimeField(auto_now_add=True)
     created_by = models.ForeignKey(
         User,
@@ -587,9 +570,7 @@ class TutorInvitationCode(models.Model):
     )
     tenant = models.ForeignKey(
         "Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="tutor_invitation_codes",
     )
     student = models.ForeignKey(
@@ -693,9 +674,7 @@ class ContactMessage(models.Model):
         help_text="User-Agent reportado al enviar el consentimiento legal del formulario.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
-    is_read = models.BooleanField(
-        default=False, help_text="Marca si el mensaje fue leído"
-    )
+    is_read = models.BooleanField(default=False, help_text="Marca si el mensaje fue leído")
 
     class Meta:
         ordering = ["-created_at"]
@@ -703,7 +682,9 @@ class ContactMessage(models.Model):
         verbose_name_plural = "Mensajes de Contacto"
 
     def __str__(self):
-        return f"{self.name} - {self.get_subject_display()} ({self.created_at.strftime('%Y-%m-%d')})"
+        return (
+            f"{self.name} - {self.get_subject_display()} ({self.created_at.strftime('%Y-%m-%d')})"
+        )
 
 
 class WaitlistEntry(models.Model):

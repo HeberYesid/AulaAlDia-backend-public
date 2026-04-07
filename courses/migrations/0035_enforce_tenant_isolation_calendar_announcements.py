@@ -12,7 +12,7 @@ def _delete_unscoped_calendar_data(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("courses", "0034_course_school_year"),
+        ("courses", "0035_subject_course_required"),
     ]
 
     operations = [

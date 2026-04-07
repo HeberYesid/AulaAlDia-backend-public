@@ -414,9 +414,7 @@ class AcademicSettings(models.Model):
 class Subject(models.Model):
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="subjects",
     )
     name = models.CharField(max_length=200)
@@ -425,7 +423,6 @@ class Subject(models.Model):
         Course,
         on_delete=models.PROTECT,
         related_name="subjects",
-        blank=True,
     )
     teacher = models.ForeignKey(User, on_delete=models.CASCADE, related_name="subjects")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -518,10 +515,12 @@ class Subject(models.Model):
 
     def save(self, *args, **kwargs):
         if self.course_id is None:
-            tenant_for_fallback = self.tenant
+            tenant_for_fallback = self.tenant if self.tenant_id else None
             if tenant_for_fallback is None and getattr(self, "teacher_id", None):
                 tenant_for_fallback = getattr(self.teacher, "tenant", None)
             self.course = self._resolve_fallback_course(tenant_for_fallback)
+        if self.tenant_id is None and self.course_id and self.course.tenant_id:
+            self.tenant = self.course.tenant
 
         needs_internal_code = not self.code
         if needs_internal_code:
@@ -543,9 +542,7 @@ class Subject(models.Model):
 class Enrollment(models.Model):
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="enrollments",
     )
     subject = models.ForeignKey(
@@ -583,11 +580,6 @@ class Enrollment(models.Model):
             models.UniqueConstraint(
                 fields=["tenant", "subject", "student"],
                 name="courses_enrollment_unique_tenant_subject_student",
-            ),
-            models.UniqueConstraint(
-                fields=["subject", "student"],
-                condition=models.Q(tenant__isnull=True),
-                name="courses_enrollment_unique_subject_student_when_tenant_null",
             ),
         ]
         indexes = [
@@ -662,9 +654,7 @@ class Enrollment(models.Model):
 class Exercise(models.Model):
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="exercises",
     )
     subject = models.ForeignKey(
@@ -760,9 +750,7 @@ class StudentExerciseResult(models.Model):
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="student_exercise_results",
     )
     enrollment = models.ForeignKey(Enrollment, on_delete=models.CASCADE, related_name="results")
@@ -802,11 +790,6 @@ class StudentExerciseResult(models.Model):
             models.UniqueConstraint(
                 fields=["tenant", "enrollment", "exercise"],
                 name="courses_result_unique_tenant_enrollment_exercise",
-            ),
-            models.UniqueConstraint(
-                fields=["enrollment", "exercise"],
-                condition=models.Q(tenant__isnull=True),
-                name="courses_result_unique_enrollment_exercise_when_tenant_null",
             ),
         ]
         indexes = [
@@ -922,9 +905,7 @@ class Observation(models.Model):
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="observations",
     )
     teacher = models.ForeignKey(
@@ -996,9 +977,7 @@ class Absence(models.Model):
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="absences",
     )
     enrollment = models.ForeignKey(
@@ -1030,11 +1009,6 @@ class Absence(models.Model):
             models.UniqueConstraint(
                 fields=["tenant", "enrollment", "date"],
                 name="courses_absence_unique_tenant_enrollment_date",
-            ),
-            models.UniqueConstraint(
-                fields=["enrollment", "date"],
-                condition=models.Q(tenant__isnull=True),
-                name="courses_absence_unique_enrollment_date_when_tenant_null",
             ),
         ]
         ordering = ["-date"]
@@ -1111,9 +1085,7 @@ class TeacherEvaluation(models.Model):
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="teacher_evaluations",
     )
     enrollment = models.ForeignKey(
@@ -1159,11 +1131,6 @@ class TeacherEvaluation(models.Model):
             models.UniqueConstraint(
                 fields=["tenant", "enrollment", "academic_period"],
                 name="courses_teacher_eval_unique_tenant_enrollment_period",
-            ),
-            models.UniqueConstraint(
-                fields=["enrollment", "academic_period"],
-                condition=models.Q(tenant__isnull=True),
-                name="courses_teacher_eval_unique_enrollment_period_when_tenant_null",
             ),
         ]
         indexes = [
@@ -1230,9 +1197,7 @@ class Notification(models.Model):
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="course_notifications",
     )
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="course_notifications")
@@ -1270,9 +1235,7 @@ class Bulletin(models.Model):
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="bulletins",
     )
     student = models.ForeignKey(User, on_delete=models.CASCADE, related_name="bulletins")
@@ -1319,11 +1282,6 @@ class Bulletin(models.Model):
                 fields=["tenant", "student", "academic_period"],
                 name="courses_bulletin_unique_tenant_student_period",
             ),
-            models.UniqueConstraint(
-                fields=["student", "academic_period"],
-                condition=models.Q(tenant__isnull=True),
-                name="courses_bulletin_unique_student_period_when_tenant_null",
-            ),
         ]
         ordering = ["-academic_period__year", "-academic_period__period_number"]
         indexes = [
@@ -1352,9 +1310,7 @@ class BulletinEntry(models.Model):
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.CASCADE,
         related_name="bulletin_entries",
     )
     bulletin = models.ForeignKey(Bulletin, on_delete=models.CASCADE, related_name="entries")
@@ -1392,11 +1348,6 @@ class BulletinEntry(models.Model):
             models.UniqueConstraint(
                 fields=["tenant", "bulletin", "enrollment"],
                 name="courses_bulletin_entry_unique_tenant_bulletin_enrollment",
-            ),
-            models.UniqueConstraint(
-                fields=["bulletin", "enrollment"],
-                condition=models.Q(tenant__isnull=True),
-                name="courses_bulletin_entry_unique_bulletin_enrollment_when_tenant_null",
             ),
         ]
         ordering = ["enrollment__subject__name"]

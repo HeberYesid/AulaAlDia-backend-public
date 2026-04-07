@@ -10,6 +10,7 @@ from .models import (
     Subject,
     Observation,
     Absence,
+    SchoolYear,
 )
 from notifications.models import Notification
 
@@ -21,39 +22,57 @@ logger = logging.getLogger(__name__)
 def enroll_new_student_in_demo(sender, instance, created, **kwargs):
     """Enroll all new users in a demo subject automatically"""
     if created:
-        # Find or create Demo subject
-        demo_subject = Subject.objects.filter(code="DEMO-101").first()
+        tenant = getattr(instance, "tenant", None)
+        if tenant is None:
+            return
+
+        # Find or create Demo subject scoped to tenant
+        demo_subject = Subject.objects.filter(code="DEMO-101", tenant=tenant).first()
 
         if not demo_subject:
-            # Create a specific mock teacher instead of taking from DB
-            teacher, _ = User.objects.get_or_create(
-                email="profesor.demostracion@aulaaldia.com",
-                defaults={
-                    "first_name": "Profesor",
-                    "last_name": "X (Demostración)",
-                    "role": "TEACHER",
-                    "is_active": True,
-                    "password": "none",
-                },
+            teacher = (
+                User.objects.filter(tenant=tenant, role=User.Roles.TEACHER, is_active=True)
+                .order_by("id")
+                .first()
             )
+            if teacher is None and instance.role == User.Roles.TEACHER:
+                teacher = instance
+
+            if teacher is None:
+                return
 
             # Add missing fields required by the new curriculum models or fix the duplication error
             try:
                 demo_subject = Subject.objects.create(
-                    name="Materia de Demostración", code="DEMO-101", teacher=teacher
+                    name="Materia de Demostración",
+                    code="DEMO-101",
+                    teacher=teacher,
+                    tenant=tenant,
                 )
             except Exception:
                 # If there's an error during creation, get it instead (maybe concurrent creation)
-                demo_subject = Subject.objects.get(code="DEMO-101")
+                demo_subject = Subject.objects.get(code="DEMO-101", tenant=tenant)
+
+            active_school_year = (
+                SchoolYear.objects.filter(tenant=tenant, is_active=True)
+                .order_by("-start_date")
+                .first()
+            )
+            if active_school_year is None:
+                return
             # Create some demo exercises
             Exercise.objects.create(
                 subject=demo_subject,
+                tenant=tenant,
+                academic_period=None,
                 name="Ejercicio 1: Bienvenida",
                 order=1,
                 description="¡Bienvenido a AulaAlDía! Este es un ejercicio de ejemplo para que conozcas la plataforma.",
             )
             Exercise.objects.create(
                 subject=demo_subject,
+                tenant=tenant,
+                academic_period=None,
                 name="Ejercicio 2: Tu primer entregable",
                 order=2,
                 description="Este es otro ejercicio de ejemplo. En una materia real, aquí verías los detalles de la tarea.",
@@ -92,9 +111,7 @@ def notify_enrollment_created(sender, instance: Enrollment, created: bool, **kwa
 
 
 @receiver(post_save, sender=StudentExerciseResult)
-def notify_result_updated(
-    sender, instance: StudentExerciseResult, created: bool, **kwargs
-):
+def notify_result_updated(sender, instance: StudentExerciseResult, created: bool, **kwargs):
     """Notify student and teacher when a result is created or updated"""
     try:
         enrollment = instance.enrollment
@@ -111,11 +128,7 @@ def notify_result_updated(
             )
 
         if created:
-            label = (
-                f"nota {instance.score}"
-                if instance.score is not None
-                else "estado registrado"
-            )
+            label = f"nota {instance.score}" if instance.score is not None else "estado registrado"
             # Notify student about new result
             Notification.objects.create(
                 recipient=enrollment.student,
@@ -233,9 +246,7 @@ def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
         # Notify tutor if the student has one assigned
         tutor = getattr(student, "tutor", None)
         if tutor:
-            student_name = (
-                f"{student.first_name} {student.last_name}".strip() or student.email
-            )
+            student_name = f"{student.first_name} {student.last_name}".strip() or student.email
             Notification.objects.create(
                 recipient=tutor,
                 type=Notification.Type.ABSENCE_RECORDED,
@@ -273,11 +284,7 @@ def cleanup_replaced_submission_file(sender, instance: StudentExerciseResult, **
     if not instance.pk:
         return
 
-    previous = (
-        StudentExerciseResult.objects.filter(pk=instance.pk)
-        .only("submission_file")
-        .first()
-    )
+    previous = StudentExerciseResult.objects.filter(pk=instance.pk).only("submission_file").first()
     if not previous or not previous.submission_file:
         return
 

@@ -115,12 +115,15 @@ class TestEmailVerificationCode:
 class TestTeacherInvitationCode:
     """Tests for TeacherInvitationCode model"""
 
-    def test_create_invitation_code(self, admin_user):
+    def test_create_invitation_code(self, admin_user, assign_user_to_tenant):
         """Test creating an invitation code"""
+        tenant = Tenant.objects.create(name="Colegio Invitaciones", slug="colegio-invitaciones")
+        assign_user_to_tenant(admin_user, tenant)
         invitation = TeacherInvitationCode.objects.create(
             email="newteacher@example.com",
             code="ABC123DEF456",
             created_by=admin_user,
+            tenant=tenant,
             expires_at=timezone.now() + timedelta(days=7),
         )
         assert invitation.email == "newteacher@example.com"
@@ -133,43 +136,56 @@ class TestTeacherInvitationCode:
         assert len(code) == 12
         assert code.isupper()
 
-    def test_invitation_is_valid(self, admin_user):
+    def test_invitation_is_valid(self, admin_user, assign_user_to_tenant):
         """Test if invitation is valid"""
+        tenant = Tenant.objects.create(name="Colegio Valid", slug="colegio-valid")
+        assign_user_to_tenant(admin_user, tenant)
         invitation = TeacherInvitationCode.objects.create(
             email="teacher@example.com",
             code="TEST12345678",
             created_by=admin_user,
+            tenant=tenant,
             expires_at=timezone.now() + timedelta(days=7),
         )
         assert invitation.is_valid()
 
-    def test_invitation_expired(self, admin_user):
+    def test_invitation_expired(self, admin_user, assign_user_to_tenant):
         """Test expired invitation"""
+        tenant = Tenant.objects.create(name="Colegio Exp", slug="colegio-exp")
+        assign_user_to_tenant(admin_user, tenant)
         invitation = TeacherInvitationCode.objects.create(
             email="teacher@example.com",
             code="TEST12345678",
             created_by=admin_user,
+            tenant=tenant,
             expires_at=timezone.now() - timedelta(days=1),
         )
         assert not invitation.is_valid()
 
-    def test_invitation_already_used(self, admin_user):
+    def test_invitation_already_used(self, admin_user, assign_user_to_tenant):
         """Test already used invitation"""
+        tenant = Tenant.objects.create(name="Colegio Used", slug="colegio-used")
+        assign_user_to_tenant(admin_user, tenant)
         invitation = TeacherInvitationCode.objects.create(
             email="teacher@example.com",
             code="TEST12345678",
             created_by=admin_user,
+            tenant=tenant,
             expires_at=timezone.now() + timedelta(days=7),
             used=True,
         )
         assert not invitation.is_valid()
 
-    def test_mark_invitation_as_used(self, admin_user, teacher_user):
+    def test_mark_invitation_as_used(self, admin_user, teacher_user, assign_user_to_tenant):
         """Test marking invitation as used"""
+        tenant = Tenant.objects.create(name="Colegio Mark", slug="colegio-mark")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
         invitation = TeacherInvitationCode.objects.create(
             email="teacher@example.com",
             code="TEST12345678",
             created_by=admin_user,
+            tenant=tenant,
             expires_at=timezone.now() + timedelta(days=7),
         )
         invitation.mark_used(teacher_user)
@@ -178,17 +194,47 @@ class TestTeacherInvitationCode:
         assert invitation.used_by == teacher_user
         assert invitation.used_at is not None
 
-    def test_invitation_str_representation(self, admin_user):
+    def test_invitation_str_representation(self, admin_user, assign_user_to_tenant):
         """Test string representation of invitation"""
+        tenant = Tenant.objects.create(name="Colegio Str", slug="colegio-str")
+        assign_user_to_tenant(admin_user, tenant)
         invitation = TeacherInvitationCode.objects.create(
             email="teacher@example.com",
             code="TEST12345678",
             created_by=admin_user,
+            tenant=tenant,
             expires_at=timezone.now() + timedelta(days=7),
         )
         assert "teacher@example.com" in str(invitation)
         assert "TEST12345678" in str(invitation)
         assert "Disponible" in str(invitation)
+
+
+@pytest.mark.django_db
+class TestTenantDeletionCascade:
+    def test_deleting_tenant_deletes_associated_users(
+        self,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Purga", slug="colegio-purga")
+        admin = create_user(
+            email="admin-purga@test.com",
+            username="admin-purga@test.com",
+            role=User.Roles.ADMIN,
+        )
+        teacher = create_user(
+            email="teacher-purga@test.com",
+            username="teacher-purga@test.com",
+            role=User.Roles.TEACHER,
+        )
+        assign_user_to_tenant(admin, tenant)
+        assign_user_to_tenant(teacher, tenant)
+
+        tenant.delete()
+
+        assert User.objects.filter(id=admin.id).exists() is False
+        assert User.objects.filter(id=teacher.id).exists() is False
 
 
 @pytest.mark.django_db

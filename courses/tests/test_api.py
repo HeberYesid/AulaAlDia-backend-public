@@ -15,6 +15,7 @@ from courses.models import (
     StudentExerciseResult,
     SchoolYear,
 )
+from courses.models_curriculum import GradeLevel, CourseSection, Course
 
 
 def _create_active_school_year(tenant, created_by):
@@ -27,6 +28,26 @@ def _create_active_school_year(tenant, created_by):
         evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
         is_active=True,
         created_by=created_by,
+    )
+
+
+def _create_course_for_tenant(tenant, *, school_year=None):
+    marker = uuid.uuid4().hex[:6]
+    grade_level = GradeLevel.objects.create(
+        tenant=tenant,
+        name=f"Grado-{marker}",
+        order=1,
+    )
+    section = CourseSection.objects.create(
+        tenant=tenant,
+        name=f"S-{marker}",
+    )
+    return Course.objects.create(
+        tenant=tenant,
+        grade_level=grade_level,
+        section=section,
+        display_name=f"Curso-{marker}",
+        school_year=school_year,
     )
 
 
@@ -69,8 +90,8 @@ class TestSubjectAPI:
         response = authenticated_client.get(url)
 
         assert response.status_code == 200
-        # Student has the auto-enrolled demo subject plus 2 created in test
-        assert len(response.data) == 3
+        # Student has the 2 subjects created in this test.
+        assert len(response.data) == 2
 
     def test_list_subjects_unauthenticated(self, api_client, teacher_user):
         """Test listing subjects without authentication"""
@@ -112,13 +133,15 @@ class TestSubjectAPI:
         tenant = Tenant.objects.create(name="Colegio Admin", slug="colegio-admin")
         assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
-        _create_active_school_year(tenant, admin_user)
+        active_school_year = _create_active_school_year(tenant, admin_user)
+        course = _create_course_for_tenant(tenant, school_year=active_school_year)
         admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         url = reverse("subject-list")
         data = {
             "name": "Chemistry",
             "teacher_id": teacher_user.id,
+            "course_id": course.id,
             "description": "Basic Chemistry",
         }
         response = admin_client.post(url, data, format="json")
@@ -138,14 +161,15 @@ class TestSubjectAPI:
         tenant = Tenant.objects.create(name="Colegio API", slug="colegio-api")
         assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
-        _create_active_school_year(tenant, admin_user)
+        active_school_year = _create_active_school_year(tenant, admin_user)
+        course = _create_course_for_tenant(tenant, school_year=active_school_year)
         admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
         Subject.objects.create(name="Historia", tenant=tenant, teacher=teacher_user)
 
         url = reverse("subject-list")
         response = admin_client.post(
             url,
-            {"name": "Histora", "teacher_id": teacher_user.id},
+            {"name": "Histora", "teacher_id": teacher_user.id, "course_id": course.id},
             format="json",
         )
 
