@@ -5,9 +5,23 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from courses.models import Subject, Enrollment, Exercise, StudentExerciseResult
+from courses.models_curriculum import GradeLevel, CourseSection, Course
 from accounts.models import Tenant
 
 User = get_user_model()
+
+
+def _create_course(tenant, *, school_year=None):
+    marker = tenant.slug[:8]
+    grade = GradeLevel.objects.create(tenant=tenant, name=f"G-{marker}", order=1)
+    section = CourseSection.objects.create(tenant=tenant, name=f"SEC-{marker}")
+    return Course.objects.create(
+        tenant=tenant,
+        grade_level=grade,
+        section=section,
+        display_name=f"Curso-{marker}",
+        school_year=school_year,
+    )
 
 
 @pytest.mark.django_db
@@ -37,12 +51,14 @@ class TestSubjectViewSetAdvanced:
         tenant = Tenant.objects.create(name="Views Subject Create", slug="views-subject-create")
         assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
+        course = _create_course(tenant)
         admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         url = reverse("subject-list")
         data = {
             "name": "Advanced Math",
             "teacher_id": teacher_user.id,
+            "course_id": course.id,
         }
         response = admin_client.post(url, data, format="json")
 
@@ -81,16 +97,12 @@ class TestSubjectViewSetAdvanced:
         subject.refresh_from_db()
         assert subject.name == "Math"
 
-    def test_teacher_cannot_update_other_teacher_subject(
-        self, teacher_client, create_user
-    ):
+    def test_teacher_cannot_update_other_teacher_subject(self, teacher_client, create_user):
         """Test that teacher cannot update another teacher's subject."""
         other_teacher = create_user(
             email="other@test.com", username="other@test.com", role=User.Roles.TEACHER
         )
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=other_teacher
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=other_teacher)
 
         url = reverse("subject-detail", kwargs={"pk": subject.pk})
         data = {"name": "Hacked Math"}
@@ -161,12 +173,8 @@ class TestSubjectViewSetAdvanced:
             teacher=teacher_user,
         )
 
-        student1 = create_user(
-            email="s1@test.com", username="s1@test.com", role=User.Roles.STUDENT
-        )
-        student2 = create_user(
-            email="s2@test.com", username="s2@test.com", role=User.Roles.STUDENT
-        )
+        student1 = create_user(email="s1@test.com", username="s1@test.com", role=User.Roles.STUDENT)
+        student2 = create_user(email="s2@test.com", username="s2@test.com", role=User.Roles.STUDENT)
         assign_user_to_tenant(student1, tenant)
         assign_user_to_tenant(student2, tenant)
 
@@ -277,9 +285,7 @@ class TestSubjectViewSetAdvanced:
         )
 
         url = reverse("subject-dashboard-batch")
-        response = teacher_client.get(
-            f"{url}?ids={subject_math.id},{subject_science.id}"
-        )
+        response = teacher_client.get(f"{url}?ids={subject_math.id},{subject_science.id}")
 
         assert response.status_code == 200
         assert "results" in response.data
@@ -289,9 +295,7 @@ class TestSubjectViewSetAdvanced:
         assert payload[subject_math.id]["aggregates"]["avg_grade"] == 4.0
         assert payload[subject_science.id]["aggregates"]["avg_grade"] == 2.5
 
-    def test_export_csv(
-        self, teacher_client, teacher_user, create_user, assign_user_to_tenant
-    ):
+    def test_export_csv(self, teacher_client, teacher_user, create_user, assign_user_to_tenant):
         """Test exporting subject data as CSV"""
         tenant = Tenant.objects.create(name="Views Subject E", slug="views-subject-e")
         assign_user_to_tenant(teacher_user, tenant)
@@ -343,10 +347,10 @@ class TestCSVUploadEnrollments:
             teacher=teacher_user,
         )
 
-        csv_content = b"email,first_name,last_name\nstudent1@test.com,John,Doe\nstudent2@test.com,Jane,Smith"
-        csv_file = SimpleUploadedFile(
-            "enrollments.csv", csv_content, content_type="text/csv"
+        csv_content = (
+            b"email,first_name,last_name\nstudent1@test.com,John,Doe\nstudent2@test.com,Jane,Smith"
         )
+        csv_file = SimpleUploadedFile("enrollments.csv", csv_content, content_type="text/csv")
 
         url = reverse("subject-upload-enrollments-csv", kwargs={"pk": subject.pk})
         response = teacher_client.post(url, {"file": csv_file}, format="multipart")
@@ -384,9 +388,7 @@ class TestCSVUploadEnrollments:
         Enrollment.objects.create(tenant=tenant, subject=subject, student=student)
 
         csv_content = b"email\nstudent1@test.com\nstudent2@test.com"
-        csv_file = SimpleUploadedFile(
-            "enrollments.csv", csv_content, content_type="text/csv"
-        )
+        csv_file = SimpleUploadedFile("enrollments.csv", csv_content, content_type="text/csv")
 
         url = reverse("subject-upload-enrollments-csv", kwargs={"pk": subject.pk})
         response = teacher_client.post(url, {"file": csv_file}, format="multipart")
@@ -411,9 +413,7 @@ class TestCSVUploadEnrollments:
         )
 
         csv_content = b"nombre,apellido\nJohn,Doe"  # Wrong column names
-        csv_file = SimpleUploadedFile(
-            "enrollments.csv", csv_content, content_type="text/csv"
-        )
+        csv_file = SimpleUploadedFile("enrollments.csv", csv_content, content_type="text/csv")
 
         url = reverse("subject-upload-enrollments-csv", kwargs={"pk": subject.pk})
         response = teacher_client.post(url, {"file": csv_file}, format="multipart")
@@ -437,9 +437,7 @@ class TestCSVUploadEnrollments:
         )
 
         csv_content = b"email,first_name\n,John\nvalid@test.com,Jane"
-        csv_file = SimpleUploadedFile(
-            "enrollments.csv", csv_content, content_type="text/csv"
-        )
+        csv_file = SimpleUploadedFile("enrollments.csv", csv_content, content_type="text/csv")
 
         url = reverse("subject-upload-enrollments-csv", kwargs={"pk": subject.pk})
         response = teacher_client.post(url, {"file": csv_file}, format="multipart")
@@ -491,12 +489,8 @@ class TestCSVUploadResults:
             student=student,
         )
 
-        csv_content = (
-            b"student_email,exercise_name,score\nstudent@test.com,Exercise 1,4.8"
-        )
-        csv_file = SimpleUploadedFile(
-            "results.csv", csv_content, content_type="text/csv"
-        )
+        csv_content = b"student_email,exercise_name,score\nstudent@test.com,Exercise 1,4.8"
+        csv_file = SimpleUploadedFile("results.csv", csv_content, content_type="text/csv")
 
         url = reverse("subject-upload-results-csv", kwargs={"pk": subject.pk})
         response = teacher_client.post(url, {"file": csv_file}, format="multipart")
@@ -536,12 +530,8 @@ class TestCSVUploadResults:
             student=student,
         )
 
-        csv_content = (
-            b"student_email,exercise_name,score\nstudent@test.com,New Exercise,4.8"
-        )
-        csv_file = SimpleUploadedFile(
-            "results.csv", csv_content, content_type="text/csv"
-        )
+        csv_content = b"student_email,exercise_name,score\nstudent@test.com,New Exercise,4.8"
+        csv_file = SimpleUploadedFile("results.csv", csv_content, content_type="text/csv")
 
         url = reverse("subject-upload-results-csv", kwargs={"pk": subject.pk})
         response = teacher_client.post(url, {"file": csv_file}, format="multipart")
@@ -594,12 +584,8 @@ class TestCSVUploadResults:
             status=None,
         )
 
-        csv_content = (
-            b"student_email,exercise_name,score\nstudent@test.com,Exercise 1,4.2"
-        )
-        csv_file = SimpleUploadedFile(
-            "results.csv", csv_content, content_type="text/csv"
-        )
+        csv_content = b"student_email,exercise_name,score\nstudent@test.com,Exercise 1,4.2"
+        csv_file = SimpleUploadedFile("results.csv", csv_content, content_type="text/csv")
 
         url = reverse("subject-upload-results-csv", kwargs={"pk": subject.pk})
         response = teacher_client.post(url, {"file": csv_file}, format="multipart")
@@ -626,12 +612,8 @@ class TestCSVUploadResults:
             teacher=teacher_user,
         )
 
-        csv_content = (
-            b"student_email,exercise_name,score\nnonexistent@test.com,Exercise 1,4.0"
-        )
-        csv_file = SimpleUploadedFile(
-            "results.csv", csv_content, content_type="text/csv"
-        )
+        csv_content = b"student_email,exercise_name,score\nnonexistent@test.com,Exercise 1,4.0"
+        csv_file = SimpleUploadedFile("results.csv", csv_content, content_type="text/csv")
 
         url = reverse("subject-upload-results-csv", kwargs={"pk": subject.pk})
         response = teacher_client.post(url, {"file": csv_file}, format="multipart")
@@ -667,12 +649,8 @@ class TestCSVUploadResults:
         assign_user_to_tenant(student, tenant)
         # Student exists but not enrolled
 
-        csv_content = (
-            b"student_email,exercise_name,score\nstudent@test.com,Exercise 1,4.0"
-        )
-        csv_file = SimpleUploadedFile(
-            "results.csv", csv_content, content_type="text/csv"
-        )
+        csv_content = b"student_email,exercise_name,score\nstudent@test.com,Exercise 1,4.0"
+        csv_file = SimpleUploadedFile("results.csv", csv_content, content_type="text/csv")
 
         url = reverse("subject-upload-results-csv", kwargs={"pk": subject.pk})
         response = teacher_client.post(url, {"file": csv_file}, format="multipart")
@@ -717,9 +695,7 @@ class TestCSVUploadResults:
         )
 
         csv_content = b"student_email,exercise_name,score\nstudent@test.com,Ex1,5\nstudent@test.com,Ex2,3.5\nstudent@test.com,Ex3,2"
-        csv_file = SimpleUploadedFile(
-            "results.csv", csv_content, content_type="text/csv"
-        )
+        csv_file = SimpleUploadedFile("results.csv", csv_content, content_type="text/csv")
 
         url = reverse("subject-upload-results-csv", kwargs={"pk": subject.pk})
         response = teacher_client.post(url, {"file": csv_file}, format="multipart")
@@ -780,9 +756,7 @@ class TestExerciseViewSet:
 
     def test_teacher_can_create_exercise(self, teacher_client, teacher_user):
         """Test that teacher can create exercise for their subject"""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
 
         url = reverse("exercise-list")
         data = {"subject": subject.id, "name": "Homework 1", "order": 1}
@@ -793,9 +767,7 @@ class TestExerciseViewSet:
 
     def test_student_cannot_create_exercise(self, authenticated_client, teacher_user):
         """Test that student cannot create exercise"""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
 
         url = reverse("exercise-list")
         data = {"subject": subject.id, "name": "Homework 1", "order": 1}
@@ -805,9 +777,7 @@ class TestExerciseViewSet:
 
     def test_teacher_list_requires_active_tenant(self, teacher_client, teacher_user):
         """Teacher list should deny access when there is no active tenant context."""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
         Exercise.objects.create(subject=subject, name="Homework 1", order=1)
 
         response = teacher_client.get(reverse("exercise-list"))
@@ -898,9 +868,7 @@ class TestTutorReadOnlyScope:
 class TestStudentExerciseResultViewSet:
     """Tests for StudentExerciseResultViewSet"""
 
-    def test_create_result(
-        self, teacher_client, teacher_user, create_user, assign_user_to_tenant
-    ):
+    def test_create_result(self, teacher_client, teacher_user, create_user, assign_user_to_tenant):
         """Test creating a student exercise result"""
         tenant = Tenant.objects.create(name="Views Result A", slug="views-result-a")
         assign_user_to_tenant(teacher_user, tenant)
@@ -943,9 +911,7 @@ class TestStudentExerciseResultViewSet:
         assert response.status_code == 201
         assert StudentExerciseResult.objects.filter(enrollment=enrollment).count() == 1
 
-    def test_update_result(
-        self, teacher_client, teacher_user, create_user, assign_user_to_tenant
-    ):
+    def test_update_result(self, teacher_client, teacher_user, create_user, assign_user_to_tenant):
         """Test updating a student exercise result"""
         tenant = Tenant.objects.create(name="Views Result B", slug="views-result-b")
         assign_user_to_tenant(teacher_user, tenant)
@@ -1047,9 +1013,7 @@ class TestStudentExerciseResultViewSet:
         self, teacher_client, teacher_user, create_user
     ):
         """Teacher result list should deny access without active tenant context."""
-        subject = Subject.objects.create(
-            name="Math", code="MATH101", teacher=teacher_user
-        )
+        subject = Subject.objects.create(name="Math", code="MATH101", teacher=teacher_user)
         exercise = Exercise.objects.create(subject=subject, name="Ex 1", order=1)
         student = create_user(
             email="student-tenant@test.com",
@@ -1077,9 +1041,7 @@ class TestTenantFileDownloads:
     ):
         settings.MEDIA_ROOT = str(tmp_path)
 
-        tenant = Tenant.objects.create(
-            name="Tenant A", slug="tenant-a", owner=teacher_user
-        )
+        tenant = Tenant.objects.create(name="Tenant A", slug="tenant-a", owner=teacher_user)
         assign_user_to_tenant(teacher_user, tenant)
 
         subject = Subject.objects.create(
@@ -1120,9 +1082,7 @@ class TestTenantFileDownloads:
     ):
         settings.MEDIA_ROOT = str(tmp_path)
 
-        tenant = Tenant.objects.create(
-            name="Tenant B", slug="tenant-b", owner=teacher_user
-        )
+        tenant = Tenant.objects.create(name="Tenant B", slug="tenant-b", owner=teacher_user)
         assign_user_to_tenant(teacher_user, tenant)
 
         student = create_user(
@@ -1144,9 +1104,7 @@ class TestTenantFileDownloads:
             name="Lab",
             order=1,
         )
-        enrollment = Enrollment.objects.create(
-            tenant=tenant, subject=subject, student=student
-        )
+        enrollment = Enrollment.objects.create(tenant=tenant, subject=subject, student=student)
         result = StudentExerciseResult.objects.create(
             tenant=tenant,
             enrollment=enrollment,

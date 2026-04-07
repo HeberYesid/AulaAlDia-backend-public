@@ -23,7 +23,7 @@ from .models import (
     Announcement,
     validate_grade_value_for_tenant,
 )
-from .models_curriculum import CourseSubject
+from .models_curriculum import Course, CourseSubject
 from .services_bulletins_official import can_download_official_pdf, get_financial_hold_message
 
 from notifications.models import Notification
@@ -52,6 +52,13 @@ class SubjectSerializer(serializers.ModelSerializer):
         write_only=True,
         required=True,
     )
+    course_id = serializers.PrimaryKeyRelatedField(
+        source="course",
+        queryset=Course.objects.all(),
+        write_only=True,
+        required=True,
+    )
+    course = serializers.SerializerMethodField()
     enrollments_count = serializers.SerializerMethodField()
     # Compatibilidad temporal: Exponer el contexto de malla y curso si están vinculados.
     course_context = serializers.SerializerMethodField()
@@ -64,6 +71,8 @@ class SubjectSerializer(serializers.ModelSerializer):
             "code",
             "teacher",
             "teacher_id",
+            "course",
+            "course_id",
             "created_at",
             "enrollments_count",
             "course_context",
@@ -71,14 +80,81 @@ class SubjectSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "code",
             "teacher",
+            "course",
             "created_at",
             "enrollments_count",
             "course_context",
         ]
 
+    def get_course(self, obj):
+        course = getattr(obj, "course", None)
+        if not course:
+            return None
+
+        school_year = getattr(course, "school_year", None)
+        grade_level = getattr(course, "grade_level", None)
+        section = getattr(course, "section", None)
+
+        return {
+            "id": course.id,
+            "display_name": course.display_name,
+            "grade_level_id": grade_level.id if grade_level else None,
+            "grade_level": grade_level.name if grade_level else None,
+            "section_id": section.id if section else None,
+            "section": section.name if section else None,
+            "school_year_id": school_year.id if school_year else None,
+            "school_year_label": school_year.label if school_year else None,
+        }
+
     def validate(self, attrs):
         request = self.context.get("request")
-        teacher = attrs.get("teacher")
+        teacher = attrs.get("teacher", getattr(self.instance, "teacher", None))
+        course = attrs.get("course", getattr(self.instance, "course", None))
+
+        if course is None:
+            raise serializers.ValidationError({"course_id": "Este campo es obligatorio."})
+
+        if request and request.user:
+            active_tenant = resolve_active_tenant(request, request.user)
+
+            if active_tenant and getattr(course, "tenant_id", None) != active_tenant.id:
+                raise serializers.ValidationError(
+                    {
+                        "course_id": "El curso debe pertenecer a la institución activa para crear la materia."
+                    }
+                )
+
+            if active_tenant:
+                active_school_year = (
+                    SchoolYear.objects.filter(tenant=active_tenant, is_active=True)
+                    .order_by("-start_date")
+                    .first()
+                )
+                if (
+                    active_school_year
+                    and getattr(course, "school_year_id", None) != active_school_year.id
+                ):
+                    raise serializers.ValidationError(
+                        {
+                            "course_id": (
+                                "La materia debe vincularse a un curso del año escolar activo."
+                            )
+                        }
+                    )
+
+            if (
+                teacher is not None
+                and getattr(teacher, "tenant_id", None) is not None
+                and getattr(course, "tenant_id", None) is not None
+                and teacher.tenant_id != course.tenant_id
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "teacher_id": (
+                            "El docente y el curso deben pertenecer a la misma institución."
+                        )
+                    }
+                )
 
         # teacher_id is only required on create; updates should not reassign teacher.
         if self.instance:
@@ -98,26 +174,19 @@ class SubjectSerializer(serializers.ModelSerializer):
         return attrs
 
     def get_course_context(self, obj):
-        """Retorna información enriquecida del curso y malla curricular si la materia ya ha sido enlazada en fase 2/3."""
-        if not hasattr(obj, "course_subject") or not obj.course_subject:
+        """Retorna información enriquecida del curso asociado a la materia."""
+        course = getattr(obj, "course", None)
+        if not course:
             return None
-
-        cs = obj.course_subject
-        course = cs.course
-        curr_subj = cs.curriculum_subject
 
         return {
             "course_id": course.id if course else None,
             "course_name": course.display_name if course else None,
             "grade_level": course.grade_level.name if course and course.grade_level else None,
             "section": course.section.name if course and course.section else None,
-            "curriculum_subject_id": curr_subj.id if curr_subj else None,
-            "curriculum_id": curr_subj.curriculum.id
-            if curr_subj and curr_subj.curriculum
-            else None,
-            "curriculum_name": curr_subj.curriculum.name
-            if curr_subj and curr_subj.curriculum
-            else None,
+            "curriculum_subject_id": None,
+            "curriculum_id": None,
+            "curriculum_name": None,
         }
 
     def get_enrollments_count(self, obj):
