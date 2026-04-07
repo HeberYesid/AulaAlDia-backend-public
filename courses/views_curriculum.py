@@ -73,44 +73,32 @@ class CourseViewSet(CurriculumBaseViewSet):
     serializer_class = CourseSerializer
 
     def _apply_active_school_year_scope(self, queryset, school_year):
-        return queryset.filter(
-            academic_period__isnull=False,
-            academic_period__year__gte=school_year.start_date.year,
-            academic_period__year__lte=school_year.end_date.year,
-        )
+        return queryset.filter(school_year=school_year)
 
-    def _validate_active_school_year_period(self, period):
-        school_year = _active_school_year_for_request(
+    def _validate_active_school_year(self, school_year):
+        active_school_year = _active_school_year_for_request(
             self.request,
             require_active_school_year=True,
         )
-        if period is None:
+        if active_school_year is None:
             raise ValidationError(
-                {
-                    "academic_period": (
-                        "Debes asociar el curso a un periodo académico del año activo."
-                    )
-                }
+                {"school_year": ("Debes asociar el curso al año académico activo.")}
             )
-        if not (school_year.start_date.year <= period.year <= school_year.end_date.year):
+        if school_year is None or school_year.id != active_school_year.id:
             raise ValidationError(
-                {
-                    "academic_period": (
-                        "El periodo académico del curso no pertenece al año escolar activo."
-                    )
-                }
+                {"school_year": ("Debes asociar el curso al año académico activo.")}
             )
 
     def perform_create(self, serializer):
-        self._validate_active_school_year_period(serializer.validated_data.get("academic_period"))
+        self._validate_active_school_year(serializer.validated_data.get("school_year"))
         serializer.save()
 
     def perform_update(self, serializer):
-        period = serializer.validated_data.get(
-            "academic_period",
-            serializer.instance.academic_period,
+        school_year = serializer.validated_data.get(
+            "school_year",
+            serializer.instance.school_year,
         )
-        self._validate_active_school_year_period(period)
+        self._validate_active_school_year(school_year)
         serializer.save()
 
 
@@ -172,9 +160,7 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
 
     def _apply_active_school_year_scope(self, queryset, school_year):
         return queryset.filter(
-            course__academic_period__isnull=False,
-            course__academic_period__year__gte=school_year.start_date.year,
-            course__academic_period__year__lte=school_year.end_date.year,
+            course__school_year=school_year,
         )
 
     @action(detail=True, methods=["get", "post", "patch"], url_path="enrollments")
@@ -196,8 +182,7 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
                 created_at__date__lte=school_year.end_date,
             )
             | Q(
-                course_subject__course__academic_period__year__gte=school_year.start_date.year,
-                course_subject__course__academic_period__year__lte=school_year.end_date.year,
+                course_subject__course__school_year=school_year,
             )
         ).distinct()
         if request.method == "GET":

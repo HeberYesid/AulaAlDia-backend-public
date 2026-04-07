@@ -69,9 +69,7 @@ class Course(models.Model):
         on_delete=models.CASCADE,
         related_name="courses",
     )
-    grade_level = models.ForeignKey(
-        GradeLevel, on_delete=models.CASCADE, related_name="courses"
-    )
+    grade_level = models.ForeignKey(GradeLevel, on_delete=models.CASCADE, related_name="courses")
     section = models.ForeignKey(
         CourseSection,
         on_delete=models.SET_NULL,
@@ -80,6 +78,13 @@ class Course(models.Model):
         related_name="courses",
     )
     display_name = models.CharField(max_length=100)
+    school_year = models.ForeignKey(
+        "courses.SchoolYear",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="courses",
+    )
     academic_period = models.ForeignKey(
         "courses.AcademicPeriod",
         on_delete=models.SET_NULL,
@@ -95,16 +100,10 @@ class Course(models.Model):
         ordering = ["grade_level__order", "section__name"]
         verbose_name = "Curso"
         verbose_name_plural = "Cursos"
-        # Not creating full constraint yet for academic_period null safety, but good enough for now.
         constraints = [
             models.UniqueConstraint(
-                fields=["tenant", "grade_level", "section"],
-                condition=models.Q(academic_period__isnull=True),
-                name="courses_course_unique_without_period",
-            ),
-            models.UniqueConstraint(
-                fields=["tenant", "grade_level", "section", "academic_period"],
-                name="courses_course_unique_with_period",
+                fields=["tenant", "grade_level", "section", "school_year"],
+                name="courses_course_unique_with_school_year",
             ),
         ]
 
@@ -126,9 +125,7 @@ class Curriculum(models.Model):
         related_name="curriculums",
     )
     name = models.CharField(max_length=150)
-    scope_type = models.CharField(
-        max_length=20, choices=ScopeType.choices, default=ScopeType.GRADE
-    )
+    scope_type = models.CharField(max_length=20, choices=ScopeType.choices, default=ScopeType.GRADE)
     grade_level = models.ForeignKey(
         GradeLevel,
         on_delete=models.SET_NULL,
@@ -172,9 +169,7 @@ class CurriculumSubject(models.Model):
         on_delete=models.CASCADE,
         related_name="curriculum_subjects",
     )
-    curriculum = models.ForeignKey(
-        Curriculum, on_delete=models.CASCADE, related_name="subjects"
-    )
+    curriculum = models.ForeignKey(Curriculum, on_delete=models.CASCADE, related_name="subjects")
     name = models.CharField(max_length=200)
     code = models.CharField(max_length=50, blank=True, default="")
     order = models.PositiveSmallIntegerField(default=1)
@@ -200,9 +195,7 @@ class CourseSubject(models.Model):
         on_delete=models.CASCADE,
         related_name="course_subjects",
     )
-    course = models.ForeignKey(
-        Course, on_delete=models.CASCADE, related_name="course_subjects"
-    )
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="course_subjects")
     curriculum_subject = models.ForeignKey(
         CurriculumSubject, on_delete=models.CASCADE, related_name="course_subjects"
     )
@@ -230,6 +223,4 @@ class CourseSubject(models.Model):
         ]
 
     def __str__(self):
-        return (
-            f"{self.code} - {self.curriculum_subject.name} ({self.course.display_name})"
-        )
+        return f"{self.code} - {self.curriculum_subject.name} ({self.course.display_name})"

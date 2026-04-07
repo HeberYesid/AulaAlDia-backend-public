@@ -8,6 +8,7 @@ from .models_curriculum import (
     CurriculumSubject,
     CourseSubject,
 )
+from .models import SchoolYear
 
 
 def _resolve_tenant_or_raise(request):
@@ -44,6 +45,8 @@ class CourseSectionSerializer(serializers.ModelSerializer):
 class CourseSerializer(serializers.ModelSerializer):
     grade_level_name = serializers.CharField(source="grade_level.name", read_only=True)
     section_name = serializers.CharField(source="section.name", read_only=True)
+    school_year_label = serializers.CharField(source="school_year.label", read_only=True)
+    school_year = serializers.PrimaryKeyRelatedField(queryset=SchoolYear.objects.all())
 
     class Meta:
         model = Course
@@ -54,7 +57,8 @@ class CourseSerializer(serializers.ModelSerializer):
             "section",
             "section_name",
             "display_name",
-            "academic_period",
+            "school_year",
+            "school_year_label",
             "is_active",
             "created_at",
             "updated_at",
