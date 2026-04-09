@@ -61,6 +61,7 @@ class CourseSerializer(serializers.ModelSerializer):
     section_name = serializers.CharField(source="section.name", read_only=True)
     school_year_label = serializers.CharField(source="school_year.label", read_only=True)
     school_year = serializers.PrimaryKeyRelatedField(queryset=SchoolYear.objects.all())
+    curriculum_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
 
     class Meta:
         model = Course
@@ -73,15 +74,116 @@ class CourseSerializer(serializers.ModelSerializer):
             "display_name",
             "school_year",
             "school_year_label",
+            "curriculum_id",
             "is_active",
             "created_at",
             "updated_at",
         ]
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        request = self.context.get("request")
+        tenant = _resolve_tenant_or_raise(request)
+
+        if "curriculum_id" not in attrs:
+            return attrs
+
+        curriculum_id = attrs.get("curriculum_id")
+        resolved_curriculum = None
+
+        if curriculum_id:
+            resolved_curriculum = Curriculum.objects.filter(
+                id=curriculum_id,
+                tenant=tenant,
+                is_active=True,
+            ).first()
+            if resolved_curriculum is None:
+                raise serializers.ValidationError(
+                    {
+                        "curriculum_id": (
+                            "La malla seleccionada no existe, no está activa o no pertenece a tu institución."
+                        )
+                    }
+                )
+
+            if resolved_curriculum.scope_type == Curriculum.ScopeType.COURSE:
+                raise serializers.ValidationError(
+                    {
+                        "curriculum_id": (
+                            "Solo puedes enlazar mallas globales o por grado al crear un curso."
+                        )
+                    }
+                )
+
+            grade_level = attrs.get("grade_level")
+            if self.instance is not None and grade_level is None:
+                grade_level = self.instance.grade_level
+
+            if (
+                resolved_curriculum.scope_type == Curriculum.ScopeType.GRADE
+                and resolved_curriculum.grade_level_id != getattr(grade_level, "id", None)
+            ):
+                raise serializers.ValidationError(
+                    {"curriculum_id": ("La malla seleccionada no corresponde al grado del curso.")}
+                )
+
+        attrs["_resolved_curriculum"] = resolved_curriculum
+        return attrs
+
     def create(self, validated_data):
         request = self.context.get("request")
-        validated_data["tenant"] = _resolve_tenant_or_raise(request)
-        return super().create(validated_data)
+        tenant = _resolve_tenant_or_raise(request)
+        selected_curriculum = validated_data.pop("_resolved_curriculum", None)
+        validated_data.pop("curriculum_id", None)
+        validated_data["tenant"] = tenant
+
+        with transaction.atomic():
+            course = super().create(validated_data)
+
+            if selected_curriculum is not None:
+                course_curriculum = Curriculum.objects.create(
+                    tenant=tenant,
+                    name=f"{selected_curriculum.name} - {course.display_name}",
+                    scope_type=Curriculum.ScopeType.COURSE,
+                    course=course,
+                    is_default=False,
+                    is_active=True,
+                )
+
+                source_subjects = selected_curriculum.subjects.order_by("order", "id")
+                course_subjects_to_create = []
+
+                for source_subject in source_subjects:
+                    cloned_subject = CurriculumSubject.objects.create(
+                        tenant=tenant,
+                        curriculum=course_curriculum,
+                        name=source_subject.name,
+                        code=source_subject.code,
+                        order=source_subject.order,
+                        is_active=source_subject.is_active,
+                    )
+
+                    course_subjects_to_create.append(
+                        CourseSubject(
+                            tenant=tenant,
+                            course=course,
+                            curriculum_subject=cloned_subject,
+                            code=(source_subject.code or source_subject.name)[:50],
+                            is_active=source_subject.is_active,
+                        )
+                    )
+
+                if course_subjects_to_create:
+                    CourseSubject.objects.bulk_create(course_subjects_to_create)
+
+        return course
+
+    def update(self, instance, validated_data):
+        if "curriculum_id" in validated_data or "_resolved_curriculum" in validated_data:
+            raise serializers.ValidationError(
+                {"curriculum_id": "Solo puedes enlazar una malla al crear el curso."}
+            )
+        return super().update(instance, validated_data)
 
 
 class CurriculumSubjectPayloadSerializer(serializers.Serializer):
