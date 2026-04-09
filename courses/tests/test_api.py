@@ -164,7 +164,12 @@ class TestSubjectAPI:
         active_school_year = _create_active_school_year(tenant, admin_user)
         course = _create_course_for_tenant(tenant, school_year=active_school_year)
         admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
-        Subject.objects.create(name="Historia", tenant=tenant, teacher=teacher_user)
+        Subject.objects.create(
+            name="Historia",
+            tenant=tenant,
+            teacher=teacher_user,
+            course=course,
+        )
 
         url = reverse("subject-list")
         response = admin_client.post(
@@ -176,6 +181,38 @@ class TestSubjectAPI:
         assert response.status_code == 400
         assert "name" in response.data
         assert "Historia" in str(response.data["name"][0])
+
+    def test_create_subject_allows_similar_name_in_other_course(
+        self,
+        admin_client,
+        admin_user,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio API Dup", slug="colegio-api-dup")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        active_school_year = _create_active_school_year(tenant, admin_user)
+
+        course_a = _create_course_for_tenant(tenant, school_year=active_school_year)
+        course_b = _create_course_for_tenant(tenant, school_year=active_school_year)
+
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+        Subject.objects.create(
+            name="Historia",
+            tenant=tenant,
+            teacher=teacher_user,
+            course=course_a,
+        )
+
+        url = reverse("subject-list")
+        response = admin_client.post(
+            url,
+            {"name": "História", "teacher_id": teacher_user.id, "course_id": course_b.id},
+            format="json",
+        )
+
+        assert response.status_code == 201
 
     def test_get_subject_detail(self, authenticated_client, teacher_user):
         """Test getting subject detail"""

@@ -509,6 +509,7 @@ class Subject(models.Model):
             self.name,
             self.tenant,
             exclude_pk=self.pk,
+            course=self.course,
         )
         if conflicting_name:
             raise ValidationError({"name": build_subject_name_conflict_message(conflicting_name)})
@@ -1080,6 +1081,51 @@ class TeacherAttendanceShift(models.Model):
         return f"{self.teacher.email} · {self.working_date} · {status}"
 
 
+class TeacherEvaluationQuestion(models.Model):
+    """Tenant-scoped configurable extra question for teacher evaluations."""
+
+    class QuestionType(models.TextChoices):
+        SCALE_1_5 = "SCALE_1_5", "Escala 1 a 5"
+        TEXT = "TEXT", "Respuesta abierta"
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="teacher_evaluation_questions",
+    )
+    prompt = models.CharField(max_length=240)
+    help_text = models.CharField(max_length=500, blank=True, default="")
+    question_type = models.CharField(
+        max_length=20,
+        choices=QuestionType.choices,
+        default=QuestionType.SCALE_1_5,
+    )
+    is_required = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
+    display_order = models.PositiveSmallIntegerField(default=1)
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_teacher_evaluation_questions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Pregunta de Evaluación Docente"
+        verbose_name_plural = "Preguntas de Evaluación Docente"
+        ordering = ["display_order", "id"]
+        indexes = [
+            models.Index(fields=["tenant", "is_active", "display_order"]),
+            models.Index(fields=["tenant", "question_type"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.prompt} ({self.get_question_type_display()})"
+
+
 class TeacherEvaluation(models.Model):
     """Anonymous student feedback about the teacher of an active subject."""
 
@@ -1176,6 +1222,57 @@ class TeacherEvaluation(models.Model):
             ):
                 self.teacher = self.enrollment.subject.teacher
 
+        super().save(*args, **kwargs)
+
+
+class TeacherEvaluationExtraResponse(models.Model):
+    """Response to a configurable teacher evaluation question."""
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="teacher_evaluation_extra_responses",
+    )
+    evaluation = models.ForeignKey(
+        TeacherEvaluation,
+        on_delete=models.CASCADE,
+        related_name="extra_responses",
+    )
+    question = models.ForeignKey(
+        TeacherEvaluationQuestion,
+        on_delete=models.PROTECT,
+        related_name="responses",
+    )
+    numeric_score = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(5)],
+    )
+    text_answer = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Respuesta Extra de Evaluación Docente"
+        verbose_name_plural = "Respuestas Extra de Evaluación Docente"
+        ordering = ["question__display_order", "question_id", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "evaluation", "question"],
+                name="courses_teacher_eval_extra_unique_tenant_eval_question",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "evaluation"]),
+            models.Index(fields=["tenant", "question"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.evaluation_id} · {self.question_id}"
+
+    def save(self, *args, **kwargs):
+        if self.tenant_id is None and self.evaluation_id and self.evaluation.tenant_id:
+            self.tenant = self.evaluation.tenant
         super().save(*args, **kwargs)
 
 

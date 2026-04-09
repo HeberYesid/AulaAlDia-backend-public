@@ -9,6 +9,8 @@ from .models import (
     Observation,
     Absence,
     TeacherEvaluation,
+    TeacherEvaluationQuestion,
+    TeacherEvaluationExtraResponse,
     AcademicPeriod,
     Bulletin,
     BulletinEntry,
@@ -118,6 +120,44 @@ class TeacherEvaluationAdmin(admin.ModelAdmin):
         "enrollment__course_subject__code",
     )
     list_filter = ("academic_period", "teacher", "tenant")
+    readonly_fields = ("created_at", "updated_at")
+    list_per_page = 50
+
+
+@admin.register(TeacherEvaluationQuestion)
+class TeacherEvaluationQuestionAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "tenant",
+        "prompt",
+        "question_type",
+        "is_required",
+        "is_active",
+        "display_order",
+        "created_at",
+    )
+    search_fields = ("prompt", "tenant__name")
+    list_filter = ("tenant", "question_type", "is_required", "is_active")
+    readonly_fields = ("created_at", "updated_at")
+    list_per_page = 50
+
+
+@admin.register(TeacherEvaluationExtraResponse)
+class TeacherEvaluationExtraResponseAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "tenant",
+        "evaluation",
+        "question",
+        "numeric_score",
+        "created_at",
+    )
+    search_fields = (
+        "evaluation__teacher__email",
+        "evaluation__enrollment__student__email",
+        "question__prompt",
+    )
+    list_filter = ("tenant", "question__question_type", "question__is_active")
     readonly_fields = ("created_at", "updated_at")
     list_per_page = 50
 

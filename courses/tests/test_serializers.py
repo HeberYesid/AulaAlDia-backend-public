@@ -205,6 +205,7 @@ class TestSubjectSerializer:
             tenant=tenant,
             name="Historia",
             teacher=teacher_user,
+            course=course,
         )
 
         request = MagicMock()
@@ -238,6 +239,7 @@ class TestSubjectSerializer:
             tenant=tenant,
             name="Historia",
             teacher=teacher_user,
+            course=course,
         )
 
         request = MagicMock()
@@ -256,6 +258,42 @@ class TestSubjectSerializer:
 
         assert not serializer.is_valid()
         assert "Historia" in str(serializer.errors)
+
+    def test_create_subject_allows_equivalent_name_in_different_course(
+        self, admin_user, teacher_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(
+            name="Tenant Subject Duplicate Across Courses",
+            slug="tenant-subject-dup-courses",
+        )
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+
+        first_course = _create_course_for_tenant(tenant, suffix="dup-a")
+        second_course = _create_course_for_tenant(tenant, suffix="dup-b")
+
+        Subject.objects.create(
+            tenant=tenant,
+            name="Matemáticas",
+            teacher=teacher_user,
+            course=first_course,
+        )
+
+        request = MagicMock()
+        request.user = admin_user
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
+
+        serializer = SubjectSerializer(
+            data={
+                "name": "matematicas",
+                "teacher_id": teacher_user.id,
+                "course_id": second_course.id,
+            },
+            context={"request": request},
+        )
+
+        assert serializer.is_valid(), serializer.errors
 
 
 @pytest.mark.django_db
