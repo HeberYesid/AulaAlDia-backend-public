@@ -83,6 +83,16 @@ def teacher_user(create_user):
 
 
 @pytest.fixture
+def tutor_user(create_user):
+    """Create a tutor user"""
+    return create_user(
+        email="tutor@example.com",
+        username="tutor@example.com",
+        role=User.Roles.TUTOR,
+    )
+
+
+@pytest.fixture
 def admin_user(create_user):
     """Create an admin user"""
     return create_user(

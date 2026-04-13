@@ -47,6 +47,8 @@ RESOURCE_LABELS = {
     "student-tutor-invitation": ("student_tutor_invitation", "Invitación de acudiente"),
     "tenant-users": ("user", "Usuario"),
     "tenant-support-tickets": ("support_ticket", "Ticket de soporte"),
+    "conversation-lock": ("conversation", "Bloqueo de conversación"),
+    "conversation-unlock": ("conversation", "Desbloqueo de conversación"),
 }
 RESOURCE_CATEGORIES = {
     "subject": TenantOperationAudit.Category.ACADEMIC,
@@ -65,6 +67,8 @@ RESOURCE_CATEGORIES = {
     "student-tutor-invitation": TenantOperationAudit.Category.USER_MANAGEMENT,
     "tenant-users": TenantOperationAudit.Category.USER_MANAGEMENT,
     "tenant-support-tickets": TenantOperationAudit.Category.OTHER,
+    "conversation-lock": TenantOperationAudit.Category.MESSAGING,
+    "conversation-unlock": TenantOperationAudit.Category.MESSAGING,
     "select-tenant": TenantOperationAudit.Category.ACCESS,
     "support-access-session": TenantOperationAudit.Category.ACCESS,
     "tenant-commercial-config": TenantOperationAudit.Category.CONFIGURATION,
@@ -330,6 +334,16 @@ def _build_operation_descriptor(request, payload):
         else:
             action = "USER_EXECUTED"
             summary = "Ejecutó una operación de usuarios"
+    elif view_name == "conversation-lock":
+        category = TenantOperationAudit.Category.MESSAGING
+        target_type = "conversation"
+        action = "CONVERSATION_LOCKED"
+        summary = "Bloqueó una conversación"
+    elif view_name == "conversation-unlock":
+        category = TenantOperationAudit.Category.MESSAGING
+        target_type = "conversation"
+        action = "CONVERSATION_UNLOCKED"
+        summary = "Desbloqueó una conversación"
     elif view_name == "tenant-support-tickets":
         category = TenantOperationAudit.Category.OTHER
         target_type = "support_ticket"

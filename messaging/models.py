@@ -5,12 +5,30 @@ User = get_user_model()
 
 
 class Conversation(models.Model):
+    class ModerationStatus(models.TextChoices):
+        ACTIVE = "ACTIVE", "Activa"
+        LOCKED = "LOCKED", "Bloqueada"
+
     tenant = models.ForeignKey(
         "accounts.Tenant",
         on_delete=models.CASCADE,
         related_name="conversations",
     )
     participants = models.ManyToManyField(User, related_name="conversations")
+    status = models.CharField(
+        max_length=12,
+        choices=ModerationStatus.choices,
+        default=ModerationStatus.ACTIVE,
+    )
+    moderation_reason = models.CharField(max_length=500, blank=True, default="")
+    moderated_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="moderated_conversations",
+    )
+    moderated_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

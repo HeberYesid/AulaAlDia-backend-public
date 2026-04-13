@@ -871,6 +871,11 @@ class CalendarEvent(models.Model):
 
 
 class Announcement(models.Model):
+    class TargetScope(models.TextChoices):
+        ALL = "ALL", "Toda la institución"
+        ROLES = "ROLES", "Por roles"
+        COURSES = "COURSES", "Por cursos"
+
     tenant = models.ForeignKey(
         "accounts.Tenant",
         on_delete=models.CASCADE,
@@ -878,6 +883,24 @@ class Announcement(models.Model):
     )
     title = models.CharField(max_length=200)
     content = models.TextField()
+    target_scope = models.CharField(
+        max_length=20,
+        choices=TargetScope.choices,
+        default=TargetScope.ALL,
+    )
+    target_roles = models.JSONField(default=list, blank=True)
+    target_courses = models.ManyToManyField(
+        Course,
+        related_name="announcements",
+        blank=True,
+    )
+    published_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="published_announcements",
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -24,10 +24,20 @@ class ConversationSerializer(serializers.ModelSerializer):
     participants = UserSimpleSerializer(many=True, read_only=True)
     last_message = serializers.SerializerMethodField()
     unread_count = serializers.SerializerMethodField()
+    is_locked = serializers.SerializerMethodField()
+    moderation_reason = serializers.CharField(read_only=True)
 
     class Meta:
         model = Conversation
-        fields = ["id", "participants", "last_message", "unread_count", "updated_at"]
+        fields = [
+            "id",
+            "participants",
+            "last_message",
+            "unread_count",
+            "is_locked",
+            "moderation_reason",
+            "updated_at",
+        ]
 
     def get_last_message(self, obj):
         prefetched_messages = getattr(obj, "prefetched_messages_desc", None)
@@ -50,6 +60,9 @@ class ConversationSerializer(serializers.ModelSerializer):
 
         user = self.context["request"].user
         return obj.messages.exclude(sender=user).filter(is_read=False).count()
+
+    def get_is_locked(self, obj):
+        return obj.status == Conversation.ModerationStatus.LOCKED
 
 
 class CreateMessageSerializer(serializers.ModelSerializer):

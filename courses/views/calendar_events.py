@@ -1,5 +1,6 @@
 """Calendar event views."""
 
+from django.db.models import Q
 from rest_framework import viewsets, permissions, decorators
 from rest_framework.response import Response
 
@@ -9,6 +10,9 @@ from courses.models import (
     CalendarEvent,
     Exercise,
     Announcement,
+    Enrollment,
+    Subject,
+    CourseSubject,
 )
 from courses.serializers import (
     CalendarEventSerializer,
@@ -61,8 +65,6 @@ class CalendarViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             start_datetime_lookup="start_time",
             end_datetime_lookup="end_time",
         )
-
-        from django.db.models import Q
 
         if role == "ADMIN" or _is_global_support_user(user):
             return qs
@@ -250,9 +252,43 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     serializer_class = AnnouncementSerializer
     permission_classes = [permissions.IsAuthenticated]
 
+    def _target_course_ids_for_user(self, user, active_tenant):
+        role = getattr(user, "role", None)
+
+        if role == "TEACHER":
+            subject_course_ids = Subject.objects.filter(
+                tenant=active_tenant,
+                teacher=user,
+            ).values_list("course_id", flat=True)
+            course_subject_course_ids = CourseSubject.objects.filter(
+                tenant=active_tenant,
+                teacher=user,
+            ).values_list("course_id", flat=True)
+            return set(subject_course_ids) | set(course_subject_course_ids)
+
+        if role == "STUDENT":
+            enrollments = Enrollment.objects.filter(tenant=active_tenant, student=user)
+        elif role == "TUTOR":
+            enrollments = Enrollment.objects.filter(tenant=active_tenant, student__tutor=user)
+        else:
+            return set()
+
+        course_ids = set()
+        for subject_course_id, course_subject_course_id in enrollments.values_list(
+            "subject__course_id",
+            "course_subject__course_id",
+        ):
+            if subject_course_id:
+                course_ids.add(subject_course_id)
+            if course_subject_course_id:
+                course_ids.add(course_subject_course_id)
+        return course_ids
+
     def get_queryset(self):
         role = getattr(self.request.user, "role", None)
-        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
+        require_active_tenant = (
+            role in {"TEACHER", "ADMIN", "TUTOR", "STUDENT"} and self.action == "list"
+        )
         qs = Announcement.objects.all()
         qs = _tenant_scope_or_none(
             qs,
@@ -266,11 +302,45 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             self.request,
             require_active_school_year=True,
         )
-        return _filter_queryset_by_school_year_datetime(
+        scoped_qs = _filter_queryset_by_school_year_datetime(
             qs,
             active_school_year,
             datetime_lookup="created_at",
         )
+
+        if self.action != "list":
+            return scoped_qs
+
+        if role == "ADMIN" or _is_global_support_user(self.request.user):
+            return scoped_qs
+
+        scoped_qs = scoped_qs.filter(is_active=True)
+
+        role_target_ids = []
+        for announcement_id, target_roles in scoped_qs.filter(
+            target_scope=Announcement.TargetScope.ROLES
+        ).values_list("id", "target_roles"):
+            normalized_roles = [str(item).upper() for item in (target_roles or [])]
+            if role in normalized_roles:
+                role_target_ids.append(announcement_id)
+
+        active_tenant = _active_tenant_for_request(self.request)
+        course_ids = (
+            self._target_course_ids_for_user(self.request.user, active_tenant)
+            if active_tenant
+            else set()
+        )
+
+        target_filter = Q(target_scope=Announcement.TargetScope.ALL)
+        if role_target_ids:
+            target_filter = target_filter | Q(id__in=role_target_ids)
+        if course_ids:
+            target_filter = target_filter | Q(
+                target_scope=Announcement.TargetScope.COURSES,
+                target_courses__id__in=list(course_ids),
+            )
+
+        return scoped_qs.filter(target_filter).distinct()
 
     def get_permissions(self):
         return super().get_permissions()
@@ -284,7 +354,7 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             raise permissions.PermissionDenied("Solo los administradores pueden crear anuncios.")
 
         tenant = _active_tenant_for_request(self.request)
-        serializer.save(tenant=tenant)
+        serializer.save(tenant=tenant, published_by=self.request.user)
 
     def perform_update(self, serializer):
         _active_school_year_for_request(
