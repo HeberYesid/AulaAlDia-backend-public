@@ -1,4 +1,5 @@
 """Invitation detail views for teachers, tutors, and student-tutor invitations."""
+
 import logging
 from datetime import timedelta
 
@@ -86,9 +87,7 @@ class StudentTutorInvitationView(TenantOperationAuditMixin, APIView):
             }
 
         if pending_invitation:
-            preview = _serialize_invitation_preview(
-                pending_invitation, User.Roles.TUTOR
-            )
+            preview = _serialize_invitation_preview(pending_invitation, User.Roles.TUTOR)
             if preview:
                 data["pending_invitation"] = {
                     "email": preview["email"],
@@ -112,9 +111,7 @@ class StudentTutorInvitationView(TenantOperationAuditMixin, APIView):
         tenant = resolve_active_tenant(request, student)
         if tenant is None:
             return Response(
-                {
-                    "detail": "Debes pertenecer a una institución activa para invitar acudientes."
-                },
+                {"detail": "Debes pertenecer a una institución activa para invitar acudientes."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -176,6 +173,12 @@ class StudentTutorInvitationView(TenantOperationAuditMixin, APIView):
         return Response(
             {
                 "message": message,
+                "invitation_code": invitation.code,
+                "tenant_id": (
+                    str(invitation.tenant.public_id)
+                    if getattr(invitation, "tenant_id", None)
+                    else None
+                ),
                 "invitation": {
                     "email": invitation.email,
                     "expires_at": invitation.expires_at,
