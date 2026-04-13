@@ -1,4 +1,5 @@
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import Tenant
@@ -19,9 +20,7 @@ class TestCoursesNotificationsAPI:
         teacher_user,
         assign_user_to_tenant,
     ):
-        tenant = Tenant.objects.create(
-            name="Colegio Notifications", slug="colegio-notifications"
-        )
+        tenant = Tenant.objects.create(name="Colegio Notifications", slug="colegio-notifications")
         assign_user_to_tenant(student_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
         authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
@@ -92,9 +91,7 @@ class TestCoursesNotificationsAPI:
             is_read=False,
         )
 
-        count_response = authenticated_client.get(
-            "/api/v1/courses/notifications/unread-count/"
-        )
+        count_response = authenticated_client.get("/api/v1/courses/notifications/unread-count/")
 
         assert count_response.status_code == 200
         assert count_response.data["unread_count"] == 1
@@ -104,14 +101,8 @@ class TestCoursesNotificationsAPI:
         )
 
         assert mark_all_response.status_code == 200
-        assert (
-            Notification.objects.filter(recipient=student_user, is_read=False).count()
-            == 0
-        )
-        assert (
-            Notification.objects.filter(recipient=teacher_user, is_read=False).count()
-            == 1
-        )
+        assert Notification.objects.filter(recipient=student_user, is_read=False).count() == 0
+        assert Notification.objects.filter(recipient=teacher_user, is_read=False).count() == 1
 
     def test_list_exposes_pagination_headers_and_optional_meta(
         self,
@@ -166,9 +157,7 @@ class TestCoursesNotificationsAPI:
         student_user,
         assign_user_to_tenant,
     ):
-        tenant = Tenant.objects.create(
-            name="Colegio Observation", slug="colegio-observation"
-        )
+        tenant = Tenant.objects.create(name="Colegio Observation", slug="colegio-observation")
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(student_user, tenant)
         self._clear_user_notifications(student_user, teacher_user)
@@ -193,6 +182,7 @@ class TestCoursesNotificationsAPI:
                 "student_email": student_user.email,
                 "subject": subject.id,
                 "category": "MISBEHAVIOR",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Interrumpe la clase",
                 "description": "Se registró una observación de comportamiento.",
             },
@@ -205,10 +195,7 @@ class TestCoursesNotificationsAPI:
         assert notifications_response.status_code == 200
         assert len(notifications_response.data) == 1
         item = notifications_response.data[0]
-        assert (
-            item["notification_type"]
-            == Notification.Type.OBSERVATION_CREATED
-        )
+        assert item["notification_type"] == Notification.Type.OBSERVATION_CREATED
         assert item["title"] == "📋 Nueva observación: Mal comportamiento"
         assert "Interrumpe la clase" in item["message"]
         assert item["link"] == "/observer"

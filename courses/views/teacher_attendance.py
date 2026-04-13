@@ -1,5 +1,6 @@
 from rest_framework import status, viewsets, decorators, permissions
 from rest_framework.response import Response
+from django.utils import timezone
 
 from accounts.audit import TenantOperationAuditMixin
 from accounts.tenant_context import resolve_active_tenant
@@ -90,11 +91,61 @@ class TeacherAttendanceViewSet(TenantOperationAuditMixin, viewsets.ReadOnlyModel
             return error_response
 
         shift = get_current_teacher_shift(tenant=tenant, teacher=request.user)
+        today = timezone.localdate()
+        today_shift = (
+            TeacherAttendanceShift.objects.filter(
+                tenant=tenant,
+                teacher=request.user,
+                working_date=today,
+            )
+            .order_by("-check_in_at", "-id")
+            .first()
+        )
         payload = {
             "has_open_shift": shift is not None,
             "shift": shift,
+            "has_marked_today": today_shift is not None,
+            "today_shift": today_shift,
         }
         data = TeacherAttendanceCurrentSerializer(payload).data
+        return Response(data)
+
+    @decorators.action(detail=False, methods=["get"], url_path="my-history")
+    def my_history(self, request):
+        tenant, error_response = self._active_tenant_or_response()
+        if error_response is not None:
+            return error_response
+
+        serializer = TeacherAttendanceAdminFilterSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        filters = serializer.validated_data
+
+        queryset = TeacherAttendanceShift.objects.select_related("teacher", "tenant").filter(
+            tenant=tenant,
+            teacher=request.user,
+        )
+
+        date_from = filters.get("date_from")
+        if date_from is not None:
+            queryset = queryset.filter(working_date__gte=date_from)
+
+        date_to = filters.get("date_to")
+        if date_to is not None:
+            queryset = queryset.filter(working_date__lte=date_to)
+
+        status_filter = filters.get("status")
+        if status_filter == "open":
+            queryset = queryset.filter(check_out_at__isnull=True)
+        elif status_filter == "closed":
+            queryset = queryset.filter(check_out_at__isnull=False)
+
+        order = filters.get("order", "desc")
+        if order == "asc":
+            queryset = queryset.order_by("check_in_at", "id")
+        else:
+            queryset = queryset.order_by("-check_in_at", "-id")
+
+        data = TeacherAttendanceShiftSerializer(queryset, many=True).data
         return Response(data)
 
     @decorators.action(detail=False, methods=["post"], url_path="check-in")

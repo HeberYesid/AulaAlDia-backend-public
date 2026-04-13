@@ -82,6 +82,7 @@ class TestActiveAcademicPeriodGate:
             {
                 "student_email": student_user.email,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Seguimiento",
                 "description": "Debe fallar sin periodo vigente.",
             },
@@ -239,9 +240,7 @@ class TestActiveAcademicPeriodGate:
             status=None,
         )
 
-        response = teacher_client.get(
-            reverse("enrollment-results", kwargs={"pk": enrollment.id})
-        )
+        response = teacher_client.get(reverse("enrollment-results", kwargs={"pk": enrollment.id}))
 
         assert response.status_code == 200
         assert len(response.data["results"]) == 1

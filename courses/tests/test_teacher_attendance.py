@@ -1,5 +1,6 @@
 import pytest
 from datetime import timedelta, timezone as dt_timezone, datetime, date
+from zoneinfo import ZoneInfo
 from django.test import override_settings
 from django.db import IntegrityError
 from django.urls import reverse
@@ -305,9 +306,68 @@ class TestTeacherAttendanceApi:
             reverse("teacher-attendance-check-in"), {}, format="json"
         )
         list_response = api_client.get(reverse("teacher-attendance-list"))
+        my_history_response = api_client.get(reverse("teacher-attendance-my-history"))
 
         assert check_in_response.status_code == 403
         assert list_response.status_code == 403
+        assert my_history_response.status_code == 403
+
+    def test_teacher_can_access_only_own_history(
+        self,
+        api_client,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio History", slug="colegio-history")
+        assign_user_to_tenant(teacher_user, tenant)
+
+        other_teacher = create_user(
+            email="teacher-history-2@example.com",
+            username="teacher-history-2@example.com",
+            role="TEACHER",
+        )
+        assign_user_to_tenant(other_teacher, tenant)
+
+        own_shift = TeacherAttendanceShift.objects.create(
+            tenant=tenant,
+            teacher=teacher_user,
+            check_in_at=timezone.now(),
+            check_out_at=timezone.now() + timedelta(hours=6),
+            working_date=timezone.localdate(),
+        )
+        TeacherAttendanceShift.objects.create(
+            tenant=tenant,
+            teacher=other_teacher,
+            check_in_at=timezone.now(),
+            check_out_at=timezone.now() + timedelta(hours=6),
+            working_date=timezone.localdate(),
+        )
+
+        api_client.force_authenticate(user=teacher_user)
+        api_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        response = api_client.get(reverse("teacher-attendance-my-history"))
+
+        assert response.status_code == 200
+        assert len(response.data) == 1
+        assert response.data[0]["id"] == own_shift.id
+        assert response.data[0]["teacher"]["id"] == teacher_user.id
+
+    def test_admin_cannot_access_teacher_my_history_action(
+        self,
+        api_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Admin Deny", slug="colegio-admin-deny")
+        assign_user_to_tenant(admin_user, tenant)
+        api_client.force_authenticate(user=admin_user)
+        api_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        response = api_client.get(reverse("teacher-attendance-my-history"))
+
+        assert response.status_code == 403
 
     def test_successful_check_in_and_out_generate_audit_logs(
         self,
@@ -368,10 +428,84 @@ class TestTeacherAttendanceTimezoneSemantics:
         api_client.force_authenticate(user=teacher_user)
         api_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
-        fixed_now_utc = datetime(2026, 4, 6, 2, 30, tzinfo=dt_timezone.utc)
+        fixed_now_utc = datetime(2026, 4, 7, 2, 30, tzinfo=dt_timezone.utc)
         monkeypatch.setattr("courses.services_attendance.timezone.now", lambda: fixed_now_utc)
 
         response = api_client.post(reverse("teacher-attendance-check-in"), {}, format="json")
 
         assert response.status_code == 201
-        assert response.data["shift"]["working_date"] == str(date(2026, 4, 5))
+        assert response.data["shift"]["working_date"] == str(date(2026, 4, 6))
+
+
+@pytest.mark.django_db
+class TestTeacherAttendanceWorkingDayRules:
+    @override_settings(USE_TZ=True, TIME_ZONE="America/Bogota")
+    def test_check_in_is_rejected_on_non_working_day(
+        self,
+        api_client,
+        teacher_user,
+        assign_user_to_tenant,
+        monkeypatch,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Weekend", slug="colegio-weekend")
+        assign_user_to_tenant(teacher_user, tenant)
+        api_client.force_authenticate(user=teacher_user)
+        api_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        sunday_utc = datetime(2026, 4, 5, 15, 0, tzinfo=dt_timezone.utc)
+        monkeypatch.setattr("courses.services_attendance.timezone.now", lambda: sunday_utc)
+
+        response = api_client.post(reverse("teacher-attendance-check-in"), {}, format="json")
+
+        assert response.status_code == 200
+        assert response.data["result"] == "non_working_day"
+        assert response.data["idempotent"] is True
+        assert response.data["shift"] is None
+
+    @override_settings(USE_TZ=True, TIME_ZONE="America/Bogota")
+    def test_teacher_can_only_mark_one_shift_per_working_day(
+        self,
+        api_client,
+        teacher_user,
+        assign_user_to_tenant,
+        monkeypatch,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Daily Limit", slug="colegio-daily-limit")
+        assign_user_to_tenant(teacher_user, tenant)
+        api_client.force_authenticate(user=teacher_user)
+        api_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        bogota = ZoneInfo("America/Bogota")
+        morning_local = datetime(2026, 4, 6, 8, 0, tzinfo=bogota)
+        afternoon_local = datetime(2026, 4, 6, 15, 0, tzinfo=bogota)
+
+        monkeypatch.setattr(
+            "courses.services_attendance.timezone.now",
+            lambda: morning_local.astimezone(dt_timezone.utc),
+        )
+        first_check_in = api_client.post(reverse("teacher-attendance-check-in"), {}, format="json")
+        check_out = api_client.post(reverse("teacher-attendance-check-out"), {}, format="json")
+
+        monkeypatch.setattr(
+            "courses.services_attendance.timezone.now",
+            lambda: afternoon_local.astimezone(dt_timezone.utc),
+        )
+        second_check_in = api_client.post(reverse("teacher-attendance-check-in"), {}, format="json")
+
+        assert first_check_in.status_code == 201
+        assert first_check_in.data["result"] == "created"
+        assert check_out.status_code == 200
+        assert check_out.data["result"] == "closed"
+        assert second_check_in.status_code == 200
+        assert second_check_in.data["result"] == "already_marked_today"
+        assert second_check_in.data["idempotent"] is True
+        assert second_check_in.data["shift"] is not None
+
+        assert (
+            TeacherAttendanceShift.objects.filter(
+                tenant=tenant,
+                teacher=teacher_user,
+                working_date=date(2026, 4, 6),
+            ).count()
+            == 1
+        )

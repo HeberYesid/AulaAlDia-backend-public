@@ -17,6 +17,11 @@ class AttendanceServiceResult:
     idempotent: bool = False
 
 
+def is_working_day(value) -> bool:
+    # Monday=0 ... Sunday=6
+    return value.weekday() < 5
+
+
 def get_current_teacher_shift(*, tenant, teacher: User) -> TeacherAttendanceShift | None:
     return (
         TeacherAttendanceShift.objects.filter(
@@ -31,6 +36,16 @@ def get_current_teacher_shift(*, tenant, teacher: User) -> TeacherAttendanceShif
 
 def check_in_teacher(*, tenant, teacher: User) -> AttendanceServiceResult:
     with transaction.atomic():
+        now = timezone.now()
+        today = timezone.localdate(now)
+
+        if not is_working_day(today):
+            return AttendanceServiceResult(
+                result="non_working_day",
+                shift=None,
+                idempotent=True,
+            )
+
         open_shift = (
             TeacherAttendanceShift.objects.select_for_update()
             .filter(
@@ -48,19 +63,39 @@ def check_in_teacher(*, tenant, teacher: User) -> AttendanceServiceResult:
                 idempotent=True,
             )
 
-        now = timezone.now()
         try:
-            shift = TeacherAttendanceShift.objects.create(
-                tenant=tenant,
-                teacher=teacher,
-                check_in_at=now,
-                working_date=timezone.localdate(now),
-            )
+            with transaction.atomic():
+                shift = TeacherAttendanceShift.objects.create(
+                    tenant=tenant,
+                    teacher=teacher,
+                    check_in_at=now,
+                    working_date=today,
+                )
         except IntegrityError:
-            existing_shift = get_current_teacher_shift(tenant=tenant, teacher=teacher)
+            existing_shift = (
+                TeacherAttendanceShift.objects.filter(
+                    tenant=tenant,
+                    teacher=teacher,
+                    working_date=today,
+                )
+                .order_by("-check_in_at", "-id")
+                .first()
+            )
+            if existing_shift is not None:
+                return AttendanceServiceResult(
+                    result="already_open"
+                    if existing_shift.check_out_at is None
+                    else "already_marked_today",
+                    shift=existing_shift,
+                    idempotent=True,
+                )
+
+            fallback_open_shift = get_current_teacher_shift(tenant=tenant, teacher=teacher)
             return AttendanceServiceResult(
-                result="already_open",
-                shift=existing_shift,
+                result="already_open"
+                if fallback_open_shift is not None
+                else "already_marked_today",
+                shift=fallback_open_shift,
                 idempotent=True,
             )
 
@@ -69,6 +104,16 @@ def check_in_teacher(*, tenant, teacher: User) -> AttendanceServiceResult:
 
 def check_out_teacher(*, tenant, teacher: User) -> AttendanceServiceResult:
     with transaction.atomic():
+        now = timezone.now()
+        today = timezone.localdate(now)
+
+        if not is_working_day(today):
+            return AttendanceServiceResult(
+                result="non_working_day",
+                shift=None,
+                idempotent=True,
+            )
+
         open_shift = (
             TeacherAttendanceShift.objects.select_for_update()
             .filter(
@@ -87,6 +132,6 @@ def check_out_teacher(*, tenant, teacher: User) -> AttendanceServiceResult:
                 idempotent=True,
             )
 
-        open_shift.check_out_at = timezone.now()
+        open_shift.check_out_at = now
         open_shift.save(update_fields=["check_out_at", "updated_at"])
         return AttendanceServiceResult(result="closed", shift=open_shift)

@@ -15,6 +15,7 @@ from .models import (
     Bulletin,
     BulletinEntry,
     CalendarEvent,
+    TeacherAttendanceShift,
 )
 
 
@@ -107,10 +108,7 @@ class TeacherEvaluationAdmin(admin.ModelAdmin):
         "teacher",
         "enrollment",
         "academic_period",
-        "clarity_score",
-        "methodology_score",
-        "engagement_score",
-        "respect_score",
+        "overall_score_display",
         "created_at",
     )
     search_fields = (
@@ -123,12 +121,19 @@ class TeacherEvaluationAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at")
     list_per_page = 50
 
+    @staticmethod
+    def overall_score_display(obj):
+        return obj.overall_score
+
+    overall_score_display.short_description = "Promedio"
+
 
 @admin.register(TeacherEvaluationQuestion)
 class TeacherEvaluationQuestionAdmin(admin.ModelAdmin):
     list_display = (
         "id",
         "tenant",
+        "code",
         "prompt",
         "question_type",
         "is_required",
@@ -136,7 +141,7 @@ class TeacherEvaluationQuestionAdmin(admin.ModelAdmin):
         "display_order",
         "created_at",
     )
-    search_fields = ("prompt", "tenant__name")
+    search_fields = ("prompt", "code", "tenant__name")
     list_filter = ("tenant", "question_type", "is_required", "is_active")
     readonly_fields = ("created_at", "updated_at")
     list_per_page = 50
@@ -239,3 +244,37 @@ class CalendarEventAdmin(admin.ModelAdmin):
     list_filter = ("event_type", "start_time", "subject")
     readonly_fields = ("created_at",)
     list_per_page = 50
+
+
+@admin.register(TeacherAttendanceShift)
+class TeacherAttendanceShiftAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "tenant",
+        "teacher",
+        "working_date",
+        "check_in_at",
+        "check_out_at",
+        "status_display",
+        "created_at",
+    )
+    search_fields = (
+        "teacher__email",
+        "teacher__first_name",
+        "teacher__last_name",
+        "tenant__name",
+    )
+    list_filter = (
+        "tenant",
+        "working_date",
+        "check_in_at",
+    )
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("-working_date", "-check_in_at", "-id")
+    list_per_page = 50
+
+    @staticmethod
+    def status_display(obj):
+        return "Abierto" if obj.check_out_at is None else "Cerrado"
+
+    status_display.short_description = "Estado"

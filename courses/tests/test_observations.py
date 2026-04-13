@@ -1,5 +1,7 @@
 import pytest
+from datetime import timedelta
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import Tenant
@@ -71,8 +73,15 @@ class TestObservationModel:
         assert obs.title == "Disrupting class"
         assert obs.created_at is not None
 
-    def test_create_observation_without_subject(self, teacher_user, student_user):
+    def test_create_observation_without_subject(
+        self, teacher_user, student_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Observaciones Modelo", slug="observaciones-modelo")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
         obs = Observation.objects.create(
+            tenant=tenant,
             teacher=teacher_user,
             student=student_user,
             category="TARDINESS",
@@ -81,8 +90,13 @@ class TestObservationModel:
         )
         assert obs.subject is None
 
-    def test_str_representation(self, teacher_user, student_user):
+    def test_str_representation(self, teacher_user, student_user, assign_user_to_tenant):
+        tenant = Tenant.objects.create(name="Observaciones Str", slug="observaciones-str")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
         obs = Observation.objects.create(
+            tenant=tenant,
             teacher=teacher_user,
             student=student_user,
             category="POSITIVE",
@@ -93,8 +107,13 @@ class TestObservationModel:
         assert "Positivo" in str(obs)
         assert "Great participation" in str(obs)
 
-    def test_ordering_newest_first(self, teacher_user, student_user):
+    def test_ordering_newest_first(self, teacher_user, student_user, assign_user_to_tenant):
+        tenant = Tenant.objects.create(name="Observaciones Orden", slug="observaciones-orden")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
         obs1 = Observation.objects.create(
+            tenant=tenant,
             teacher=teacher_user,
             student=student_user,
             category="OTHER",
@@ -102,6 +121,7 @@ class TestObservationModel:
             description="First observation",
         )
         obs2 = Observation.objects.create(
+            tenant=tenant,
             teacher=teacher_user,
             student=student_user,
             category="OTHER",
@@ -112,10 +132,15 @@ class TestObservationModel:
         assert qs[0].id == obs2.id
         assert qs[1].id == obs1.id
 
-    def test_category_choices(self, teacher_user, student_user):
+    def test_category_choices(self, teacher_user, student_user, assign_user_to_tenant):
+        tenant = Tenant.objects.create(name="Observaciones Cat", slug="observaciones-cat")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
         valid_categories = ["MISBEHAVIOR", "TARDINESS", "ABSENCE", "POSITIVE", "OTHER"]
         for cat in valid_categories:
             obs = Observation.objects.create(
+                tenant=tenant,
                 teacher=teacher_user,
                 student=student_user,
                 category=cat,
@@ -166,9 +191,7 @@ class TestObservationSignals:
         assert notif.exists()
         assert "StudentWithTutor" in notif.first().message
 
-    def test_no_tutor_notification_when_no_tutor(
-        self, teacher_user, student_user, subject
-    ):
+    def test_no_tutor_notification_when_no_tutor(self, teacher_user, student_user, subject):
         Observation.objects.create(
             teacher=teacher_user,
             student=student_user,
@@ -182,8 +205,15 @@ class TestObservationSignals:
         assert notifs.count() == 1
         assert notifs.first().recipient == student_user
 
-    def test_notification_link_points_to_observer(self, teacher_user, student_user):
+    def test_notification_link_points_to_observer(
+        self, teacher_user, student_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Observaciones Link", slug="observaciones-link")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
         Observation.objects.create(
+            tenant=tenant,
             teacher=teacher_user,
             student=student_user,
             category="POSITIVE",
@@ -209,27 +239,44 @@ class TestObservationAPI:
     def test_teacher_can_create_observation(
         self, teacher_client, teacher_user, student_user, subject
     ):
+        occurred_on = timezone.localdate().isoformat()
         response = teacher_client.post(
             self.URL,
             {
                 "student_email": student_user.email,
                 "subject": subject.id,
                 "category": "MISBEHAVIOR",
+                "occurred_on": occurred_on,
                 "title": "Disrupting class",
                 "description": "Student was disrupting.",
             },
         )
         assert response.status_code == 201
         assert response.data["category"] == "MISBEHAVIOR"
+        assert response.data["occurred_on"] == occurred_on
         assert response.data["title"] == "Disrupting class"
         assert response.data["teacher"] == teacher_user.id
 
-    def test_teacher_can_create_without_subject(self, teacher_client, student_user):
+    def test_teacher_can_create_without_subject(
+        self,
+        teacher_client,
+        teacher_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Observaciones Sin Materia", slug="observaciones-sin-materia"
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
         response = teacher_client.post(
             self.URL,
             {
                 "student_email": student_user.email,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Seguimiento general",
                 "description": "Observación general sin materia asociada.",
             },
@@ -250,6 +297,7 @@ class TestObservationAPI:
             {
                 "student_email": student_user.email,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Observación general",
                 "description": "Debe quedar visible dentro del tenant activo.",
             },
@@ -264,14 +312,13 @@ class TestObservationAPI:
         assert len(list_response.data) == 1
         assert list_response.data[0]["id"] == response.data["id"]
 
-    def test_student_cannot_create_observation(
-        self, authenticated_client, teacher_user
-    ):
+    def test_student_cannot_create_observation(self, authenticated_client, teacher_user):
         response = authenticated_client.post(
             self.URL,
             {
                 "student_email": teacher_user.email,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Test",
                 "description": "Should fail.",
             },
@@ -307,6 +354,7 @@ class TestObservationAPI:
                 "student_email": student_user.email,
                 "subject": subject.id,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Seguimiento",
                 "description": "Observación para el estudiante.",
             },
@@ -326,6 +374,7 @@ class TestObservationAPI:
             {
                 "student_email": other_student.email,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Other student",
                 "description": "Not for me.",
             },
@@ -345,6 +394,8 @@ class TestObservationAPI:
         student_user.tenant = tenant
         student_user.active_tenant = tenant
         student_user.save(update_fields=["tenant", "active_tenant"])
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
         teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         # Create two observations
@@ -354,6 +405,7 @@ class TestObservationAPI:
                 "student_email": student_user.email,
                 "subject": subject.id,
                 "category": "MISBEHAVIOR",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "First",
                 "description": "First obs.",
             },
@@ -372,6 +424,7 @@ class TestObservationAPI:
             {
                 "student_email": other_student.email,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Second",
                 "description": "Second obs.",
             },
@@ -388,6 +441,8 @@ class TestObservationAPI:
             current_user.tenant = tenant
             current_user.active_tenant = tenant
             current_user.save(update_fields=["tenant", "active_tenant"])
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
 
         teacher_cli = APIClient()
         teacher_cli.force_authenticate(user=teacher_user)
@@ -403,6 +458,7 @@ class TestObservationAPI:
                 "student_email": student_with_tutor.email,
                 "subject": subject.id,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Seguimiento tutor",
                 "description": "Observación visible para el acudiente.",
             },
@@ -413,6 +469,7 @@ class TestObservationAPI:
             {
                 "student_email": student_user.email,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Other",
                 "description": "Not tutor student.",
             },
@@ -443,6 +500,7 @@ class TestObservationAPI:
                 "student_email": student_user.email,
                 "subject": subject.id,
                 "category": "MISBEHAVIOR",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "To delete",
                 "description": "Will be deleted.",
             },
@@ -475,6 +533,7 @@ class TestObservationAPI:
                 "student_email": student_user.email,
                 "subject": subject.id,
                 "category": "MISBEHAVIOR",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "To delete",
                 "description": "Should not be deletable by other teacher.",
             },
@@ -517,6 +576,7 @@ class TestObservationAPI:
                 "student_email": student_user.email,
                 "subject": subject.id,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Admin delete",
                 "description": "Admin should be able to delete.",
             },
@@ -531,6 +591,7 @@ class TestObservationAPI:
             {
                 "student_email": "nonexistent@example.com",
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Test",
                 "description": "Should fail.",
             },
@@ -543,6 +604,7 @@ class TestObservationAPI:
             {
                 "student_email": student_user.email,
                 "category": "POSITIVE",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Test",
                 "description": "Should fail.",
             },
@@ -606,6 +668,7 @@ class TestObservationAPI:
                 "student_email": student_user.email,
                 "subject": subject.id,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Sin tenant activo",
                 "description": "Debe bloquear el listado.",
             },
@@ -631,6 +694,7 @@ class TestObservationAPI:
             {
                 "student_email": student_user.email,
                 "category": "MISBEHAVIOR",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Bad",
                 "description": "Bad behavior.",
             },
@@ -640,6 +704,7 @@ class TestObservationAPI:
             {
                 "student_email": student_user.email,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "Good",
                 "description": "Good behavior.",
             },
@@ -657,6 +722,8 @@ class TestObservationAPI:
         student_user.tenant = tenant
         student_user.active_tenant = tenant
         student_user.save(update_fields=["tenant", "active_tenant"])
+        subject.tenant = tenant
+        subject.save(update_fields=["tenant"])
         teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         teacher_client.post(
@@ -665,6 +732,7 @@ class TestObservationAPI:
                 "student_email": student_user.email,
                 "subject": subject.id,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "With subject",
                 "description": "Has subject.",
             },
@@ -674,6 +742,7 @@ class TestObservationAPI:
             {
                 "student_email": student_user.email,
                 "category": "OTHER",
+                "occurred_on": timezone.localdate().isoformat(),
                 "title": "No subject",
                 "description": "No subject.",
             },
@@ -686,3 +755,30 @@ class TestObservationAPI:
     def test_unauthenticated_cannot_access(self, api_client):
         response = api_client.get(self.URL)
         assert response.status_code == 401
+
+    def test_teacher_cannot_create_observation_with_future_occurred_on(
+        self,
+        teacher_client,
+        teacher_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Observaciones Future", slug="observaciones-future")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        future_date = (timezone.localdate() + timedelta(days=1)).isoformat()
+        response = teacher_client.post(
+            self.URL,
+            {
+                "student_email": student_user.email,
+                "category": "OTHER",
+                "occurred_on": future_date,
+                "title": "Fecha inválida",
+                "description": "No debería permitir fechas futuras.",
+            },
+        )
+
+        assert response.status_code == 400
+        assert "occurred_on" in response.data

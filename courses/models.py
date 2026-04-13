@@ -967,6 +967,10 @@ class Observation(models.Model):
         choices=Category.choices,
         default=Category.OTHER,
     )
+    occurred_on = models.DateField(
+        default=timezone.localdate,
+        help_text="Fecha en la que ocurrieron los hechos",
+    )
     title = models.CharField(max_length=200)
     description = models.TextField(help_text="Descripción detallada de la observación")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -990,6 +994,14 @@ class Observation(models.Model):
                 self.tenant = self.course_subject.tenant
             elif self.subject_id and self.subject.tenant_id:
                 self.tenant = self.subject.tenant
+            elif self.teacher_id and getattr(self.teacher, "active_tenant_id", None):
+                self.tenant = self.teacher.active_tenant
+            elif self.teacher_id and getattr(self.teacher, "tenant_id", None):
+                self.tenant = self.teacher.tenant
+            elif self.student_id and getattr(self.student, "active_tenant_id", None):
+                self.tenant = self.student.active_tenant
+            elif self.student_id and getattr(self.student, "tenant_id", None):
+                self.tenant = self.student.tenant
         super().save(*args, **kwargs)
 
 
@@ -1085,6 +1097,10 @@ class TeacherAttendanceShift(models.Model):
                 condition=models.Q(check_out_at__isnull=True),
                 name="courses_teacher_attendance_unique_open_shift",
             ),
+            models.UniqueConstraint(
+                fields=["tenant", "teacher", "working_date"],
+                name="courses_teacher_attendance_unique_daily_shift",
+            ),
             models.CheckConstraint(
                 check=(
                     models.Q(check_out_at__isnull=True)
@@ -1107,6 +1123,13 @@ class TeacherAttendanceShift(models.Model):
 class TeacherEvaluationQuestion(models.Model):
     """Tenant-scoped configurable extra question for teacher evaluations."""
 
+    DEFAULT_CODES = {
+        "CLARITY": "clarity",
+        "METHODOLOGY": "methodology",
+        "ENGAGEMENT": "engagement",
+        "RESPECT": "respect",
+    }
+
     class QuestionType(models.TextChoices):
         SCALE_1_5 = "SCALE_1_5", "Escala 1 a 5"
         TEXT = "TEXT", "Respuesta abierta"
@@ -1115,6 +1138,15 @@ class TeacherEvaluationQuestion(models.Model):
         "accounts.Tenant",
         on_delete=models.CASCADE,
         related_name="teacher_evaluation_questions",
+    )
+    code = models.CharField(
+        max_length=50,
+        blank=True,
+        default="",
+        help_text=(
+            "Código interno opcional para preguntas preconfiguradas. "
+            "Las personalizadas pueden dejarlo vacío."
+        ),
     )
     prompt = models.CharField(max_length=240)
     help_text = models.CharField(max_length=500, blank=True, default="")
@@ -1140,13 +1172,92 @@ class TeacherEvaluationQuestion(models.Model):
         verbose_name = "Pregunta de Evaluación Docente"
         verbose_name_plural = "Preguntas de Evaluación Docente"
         ordering = ["display_order", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "code"],
+                condition=~models.Q(code=""),
+                name="courses_teacher_eval_question_unique_tenant_code",
+            ),
+        ]
         indexes = [
             models.Index(fields=["tenant", "is_active", "display_order"]),
             models.Index(fields=["tenant", "question_type"]),
+            models.Index(fields=["tenant", "code"], name="courses_tea_tenant__96bc0f_idx"),
         ]
 
     def __str__(self) -> str:
         return f"{self.prompt} ({self.get_question_type_display()})"
+
+
+DEFAULT_TEACHER_EVALUATION_QUESTIONS = (
+    {
+        "code": TeacherEvaluationQuestion.DEFAULT_CODES["CLARITY"],
+        "prompt": "Claridad al explicar",
+        "help_text": "Evalúa qué tan claro fue el docente al explicar los temas.",
+        "question_type": TeacherEvaluationQuestion.QuestionType.SCALE_1_5,
+        "is_required": True,
+        "is_active": True,
+        "display_order": 1,
+    },
+    {
+        "code": TeacherEvaluationQuestion.DEFAULT_CODES["METHODOLOGY"],
+        "prompt": "Metodología",
+        "help_text": "Evalúa si la metodología usada facilitó el aprendizaje.",
+        "question_type": TeacherEvaluationQuestion.QuestionType.SCALE_1_5,
+        "is_required": True,
+        "is_active": True,
+        "display_order": 2,
+    },
+    {
+        "code": TeacherEvaluationQuestion.DEFAULT_CODES["ENGAGEMENT"],
+        "prompt": "Motivación y acompañamiento",
+        "help_text": "Evalúa el nivel de acompañamiento y motivación brindado.",
+        "question_type": TeacherEvaluationQuestion.QuestionType.SCALE_1_5,
+        "is_required": True,
+        "is_active": True,
+        "display_order": 3,
+    },
+    {
+        "code": TeacherEvaluationQuestion.DEFAULT_CODES["RESPECT"],
+        "prompt": "Respeto y trato",
+        "help_text": "Evalúa el respeto y trato recibido por parte del docente.",
+        "question_type": TeacherEvaluationQuestion.QuestionType.SCALE_1_5,
+        "is_required": True,
+        "is_active": True,
+        "display_order": 4,
+    },
+)
+
+
+def ensure_default_teacher_evaluation_questions(tenant, *, created_by=None):
+    """Ensure each tenant has the four preconfigured teacher-evaluation questions."""
+
+    if tenant is None:
+        return []
+
+    desired_codes = [definition["code"] for definition in DEFAULT_TEACHER_EVALUATION_QUESTIONS]
+    existing_by_code = {
+        question.code: question
+        for question in TeacherEvaluationQuestion.objects.filter(
+            tenant=tenant,
+            code__in=desired_codes,
+        )
+    }
+
+    for definition in DEFAULT_TEACHER_EVALUATION_QUESTIONS:
+        code = definition["code"]
+        if code in existing_by_code:
+            continue
+
+        TeacherEvaluationQuestion.objects.create(
+            tenant=tenant,
+            created_by=created_by,
+            **definition,
+        )
+
+    return list(
+        TeacherEvaluationQuestion.objects.filter(tenant=tenant).order_by("display_order", "id")
+    )
 
 
 class TeacherEvaluation(models.Model):
@@ -1176,19 +1287,6 @@ class TeacherEvaluation(models.Model):
         related_name="teacher_evaluations",
         help_text="Periodo académico vigente al momento de la evaluación.",
     )
-    clarity_score = models.PositiveSmallIntegerField(
-        validators=[MinValueValidator(1), MaxValueValidator(5)]
-    )
-    methodology_score = models.PositiveSmallIntegerField(
-        validators=[MinValueValidator(1), MaxValueValidator(5)]
-    )
-    engagement_score = models.PositiveSmallIntegerField(
-        validators=[MinValueValidator(1), MaxValueValidator(5)]
-    )
-    respect_score = models.PositiveSmallIntegerField(
-        validators=[MinValueValidator(1), MaxValueValidator(5)]
-    )
-    comment = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1211,11 +1309,12 @@ class TeacherEvaluation(models.Model):
     @property
     def overall_score(self) -> float:
         scores = [
-            self.clarity_score,
-            self.methodology_score,
-            self.engagement_score,
-            self.respect_score,
+            response.numeric_score
+            for response in self.extra_responses.all()
+            if response.numeric_score is not None
         ]
+        if not scores:
+            return 0.0
         return round(sum(scores) / len(scores), 2)
 
     def __str__(self) -> str:

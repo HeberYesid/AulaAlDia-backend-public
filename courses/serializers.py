@@ -20,6 +20,7 @@ from .models import (
     TeacherEvaluation,
     TeacherEvaluationQuestion,
     TeacherEvaluationExtraResponse,
+    ensure_default_teacher_evaluation_questions,
     TeacherAttendanceShift,
     CalendarEvent,
     Announcement,
@@ -851,6 +852,7 @@ class ObservationSerializer(serializers.ModelSerializer):
     subject = serializers.PrimaryKeyRelatedField(
         queryset=Subject.objects.all(), required=False, allow_null=True
     )
+    occurred_on = serializers.DateField(required=True)
     category_display = serializers.CharField(source="get_category_display", read_only=True)
 
     class Meta:
@@ -869,6 +871,7 @@ class ObservationSerializer(serializers.ModelSerializer):
             "course_subject_name",
             "category",
             "category_display",
+            "occurred_on",
             "title",
             "description",
             "created_at",
@@ -934,6 +937,11 @@ class ObservationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "La categoría seleccionada no está disponible para nuevas observaciones."
             )
+        return value
+
+    def validate_occurred_on(self, value):
+        if value > timezone.localdate():
+            raise serializers.ValidationError("La fecha de los hechos no puede estar en el futuro.")
         return value
 
     def create(self, validated_data):
@@ -1151,13 +1159,17 @@ class AbsenceSerializer(serializers.ModelSerializer):
 
 
 class TeacherEvaluationSerializer(serializers.ModelSerializer):
+    answers = serializers.ListField(
+        child=serializers.DictField(),
+        write_only=True,
+        required=False,
+    )
     extra_answers = serializers.ListField(
         child=serializers.DictField(),
         write_only=True,
         required=False,
-        default=list,
     )
-    extra_responses = serializers.SerializerMethodField()
+    responses = serializers.SerializerMethodField()
     enrollment_id = serializers.PrimaryKeyRelatedField(
         source="enrollment",
         queryset=Enrollment.objects.select_related(
@@ -1190,14 +1202,10 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
             "teacher_id",
             "teacher_name",
             "academic_period",
-            "clarity_score",
-            "methodology_score",
-            "engagement_score",
-            "respect_score",
             "overall_score",
-            "comment",
+            "answers",
             "extra_answers",
-            "extra_responses",
+            "responses",
             "created_at",
             "updated_at",
         ]
@@ -1211,26 +1219,30 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
             "teacher_name",
             "academic_period",
             "overall_score",
-            "extra_responses",
+            "responses",
             "created_at",
             "updated_at",
         ]
 
     @staticmethod
-    def _active_questions_for_tenant(active_tenant):
+    def _active_questions_for_tenant(active_tenant, *, created_by=None):
         if active_tenant is None:
             return TeacherEvaluationQuestion.objects.none()
 
+        ensure_default_teacher_evaluation_questions(active_tenant, created_by=created_by)
         return TeacherEvaluationQuestion.objects.filter(
             tenant=active_tenant,
             is_active=True,
         ).order_by("display_order", "id")
 
-    def get_extra_responses(self, obj):
-        responses_qs = obj.extra_responses.select_related("question").order_by(
-            "question__display_order",
-            "question_id",
-            "id",
+    def get_responses(self, obj):
+        responses_qs = list(obj.extra_responses.all())
+        responses_qs.sort(
+            key=lambda response: (
+                response.question.display_order,
+                response.question_id,
+                response.id,
+            )
         )
 
         payload = []
@@ -1239,6 +1251,7 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
             payload.append(
                 {
                     "question_id": question.id,
+                    "code": question.code,
                     "prompt": question.prompt,
                     "question_type": question.question_type,
                     "is_required": question.is_required,
@@ -1249,18 +1262,31 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
             )
         return payload
 
-    def _validate_extra_answers(self, attrs, enrollment):
+    def _validate_answers(self, attrs, enrollment):
         active_tenant = self.context.get("active_tenant")
-        raw_answers = attrs.pop("extra_answers", []) or []
+        request = self.context.get("request")
+        created_by = getattr(request, "user", None)
+        raw_answers = attrs.pop("answers", None)
+        legacy_answers = attrs.pop("extra_answers", None)
+        if raw_answers is None:
+            raw_answers = legacy_answers if legacy_answers is not None else []
+        raw_answers = raw_answers or []
 
-        active_questions = list(self._active_questions_for_tenant(active_tenant))
+        active_questions = list(
+            self._active_questions_for_tenant(active_tenant, created_by=created_by)
+        )
         if not active_questions:
-            attrs["_validated_extra_answers"] = []
+            if raw_answers:
+                raise serializers.ValidationError(
+                    {"answers": "No hay preguntas activas para responder en este momento."}
+                )
+
+            attrs["_validated_answers"] = []
             return
 
         if not isinstance(raw_answers, list):
             raise serializers.ValidationError(
-                {"extra_answers": "Este campo debe ser una lista de respuestas."}
+                {"answers": "Este campo debe ser una lista de respuestas."}
             )
 
         question_by_id = {question.id: question for question in active_questions}
@@ -1269,18 +1295,14 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
         for index, item in enumerate(raw_answers):
             if not isinstance(item, dict):
                 raise serializers.ValidationError(
-                    {
-                        "extra_answers": (
-                            f"La respuesta en la posición {index + 1} debe ser un objeto."
-                        )
-                    }
+                    {"answers": (f"La respuesta en la posición {index + 1} debe ser un objeto.")}
                 )
 
             question_id = item.get("question_id")
             if question_id is None:
                 raise serializers.ValidationError(
                     {
-                        "extra_answers": (
+                        "answers": (
                             f"La respuesta en la posición {index + 1} debe incluir question_id."
                         )
                     }
@@ -1290,26 +1312,18 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
                 question_id = int(question_id)
             except (TypeError, ValueError):
                 raise serializers.ValidationError(
-                    {"extra_answers": (f"question_id inválido en la posición {index + 1}.")}
+                    {"answers": (f"question_id inválido en la posición {index + 1}.")}
                 )
 
             question = question_by_id.get(question_id)
             if question is None:
                 raise serializers.ValidationError(
-                    {
-                        "extra_answers": (
-                            "Incluiste una pregunta que no está activa para la institución."
-                        )
-                    }
+                    {"answers": ("Incluiste una pregunta que no está activa para la institución.")}
                 )
 
             if question_id in answers_by_question_id:
                 raise serializers.ValidationError(
-                    {
-                        "extra_answers": (
-                            "No puedes enviar más de una respuesta para la misma pregunta."
-                        )
-                    }
+                    {"answers": ("No puedes enviar más de una respuesta para la misma pregunta.")}
                 )
 
             numeric_score = item.get("numeric_score")
@@ -1317,19 +1331,27 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
 
             if question.question_type == TeacherEvaluationQuestion.QuestionType.SCALE_1_5:
                 if numeric_score in (None, ""):
-                    raise serializers.ValidationError(
-                        {
-                            "extra_answers": (
-                                f"La pregunta '{question.prompt}' requiere un valor numérico."
-                            )
-                        }
-                    )
+                    if question.is_required:
+                        raise serializers.ValidationError(
+                            {
+                                "answers": (
+                                    f"La pregunta '{question.prompt}' requiere un valor numérico."
+                                )
+                            }
+                        )
+                    normalized = {
+                        "question": question,
+                        "numeric_score": None,
+                        "text_answer": "",
+                    }
+                    answers_by_question_id[question_id] = normalized
+                    continue
                 try:
                     numeric_score = int(numeric_score)
                 except (TypeError, ValueError):
                     raise serializers.ValidationError(
                         {
-                            "extra_answers": (
+                            "answers": (
                                 f"La pregunta '{question.prompt}' requiere un número entre 1 y 5."
                             )
                         }
@@ -1337,7 +1359,7 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
                 if numeric_score < 1 or numeric_score > 5:
                     raise serializers.ValidationError(
                         {
-                            "extra_answers": (
+                            "answers": (
                                 f"La pregunta '{question.prompt}' requiere un número entre 1 y 5."
                             )
                         }
@@ -1350,13 +1372,13 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
             else:
                 if question.is_required and not text_answer:
                     raise serializers.ValidationError(
-                        {"extra_answers": (f"La pregunta '{question.prompt}' es obligatoria.")}
+                        {"answers": (f"La pregunta '{question.prompt}' es obligatoria.")}
                     )
 
                 if len(text_answer) > 1200:
                     raise serializers.ValidationError(
                         {
-                            "extra_answers": (
+                            "answers": (
                                 f"La respuesta de '{question.prompt}' no puede superar 1200 caracteres."
                             )
                         }
@@ -1377,14 +1399,10 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
         ]
         if missing_required_questions:
             raise serializers.ValidationError(
-                {
-                    "extra_answers": (
-                        "Debes responder todas las preguntas extra obligatorias activas."
-                    )
-                }
+                {"answers": "Debes responder todas las preguntas obligatorias activas."}
             )
 
-        attrs["_validated_extra_answers"] = list(answers_by_question_id.values())
+        attrs["_validated_answers"] = list(answers_by_question_id.values())
 
     @staticmethod
     def _subject_from_enrollment(enrollment):
@@ -1471,12 +1489,6 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
     def get_overall_score(self, obj):
         return obj.overall_score
 
-    def validate_comment(self, value):
-        trimmed = (value or "").strip()
-        if len(trimmed) > 1200:
-            raise serializers.ValidationError("El comentario no puede superar los 1200 caracteres.")
-        return trimmed
-
     def validate(self, attrs):
         request = self.context.get("request")
         user = getattr(request, "user", None)
@@ -1533,14 +1545,14 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
                 }
             )
 
-        self._validate_extra_answers(attrs, enrollment)
+        self._validate_answers(attrs, enrollment)
 
         attrs["_resolved_teacher"] = teacher
         return attrs
 
     def create(self, validated_data):
         teacher = validated_data.pop("_resolved_teacher")
-        validated_extra_answers = validated_data.pop("_validated_extra_answers", [])
+        validated_answers = validated_data.pop("_validated_answers", [])
         enrollment = validated_data["enrollment"]
         active_tenant = self.context.get("active_tenant")
         active_period = self.context.get("active_period")
@@ -1551,7 +1563,7 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
 
         evaluation = super().create(validated_data)
 
-        if validated_extra_answers:
+        if validated_answers:
             TeacherEvaluationExtraResponse.objects.bulk_create(
                 [
                     TeacherEvaluationExtraResponse(
@@ -1561,7 +1573,7 @@ class TeacherEvaluationSerializer(serializers.ModelSerializer):
                         numeric_score=item["numeric_score"],
                         text_answer=item["text_answer"],
                     )
-                    for item in validated_extra_answers
+                    for item in validated_answers
                 ]
             )
 
@@ -1573,6 +1585,7 @@ class TeacherEvaluationQuestionSerializer(serializers.ModelSerializer):
         model = TeacherEvaluationQuestion
         fields = [
             "id",
+            "code",
             "prompt",
             "help_text",
             "question_type",
@@ -1584,6 +1597,7 @@ class TeacherEvaluationQuestionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "code",
             "created_at",
             "updated_at",
         ]
@@ -1613,6 +1627,7 @@ class TeacherEvaluationQuestionStudentSerializer(serializers.ModelSerializer):
         model = TeacherEvaluationQuestion
         fields = [
             "id",
+            "code",
             "prompt",
             "help_text",
             "question_type",
@@ -2154,6 +2169,8 @@ class TeacherAttendanceShiftSerializer(serializers.ModelSerializer):
 class TeacherAttendanceCurrentSerializer(serializers.Serializer):
     has_open_shift = serializers.BooleanField()
     shift = TeacherAttendanceShiftSerializer(allow_null=True)
+    has_marked_today = serializers.BooleanField()
+    today_shift = TeacherAttendanceShiftSerializer(allow_null=True)
 
 
 class TeacherAttendanceActionResponseSerializer(serializers.Serializer):

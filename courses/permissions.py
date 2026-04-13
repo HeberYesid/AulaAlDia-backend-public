@@ -60,7 +60,7 @@ class IsTeacherOrAdmin(BasePermission):
 
 
 class IsTeacherAttendanceActionAllowed(BasePermission):
-    teacher_actions = {"current", "check_in", "check_out"}
+    teacher_actions = {"current", "check_in", "check_out", "my_history"}
     admin_actions = {"list", "retrieve"}
 
     def has_permission(self, request, view):

@@ -49,6 +49,7 @@ RESOURCE_LABELS = {
     "tenant-support-tickets": ("support_ticket", "Ticket de soporte"),
     "conversation-lock": ("conversation", "Bloqueo de conversación"),
     "conversation-unlock": ("conversation", "Desbloqueo de conversación"),
+    "teacher-attendance": ("teacher_attendance_shift", "Asistencia docente"),
 }
 RESOURCE_CATEGORIES = {
     "subject": TenantOperationAudit.Category.ACADEMIC,

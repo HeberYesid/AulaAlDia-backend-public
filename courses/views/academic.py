@@ -144,14 +144,14 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                     obs_qs = obs_qs.none()
 
                 if period.start_date:
-                    obs_qs = obs_qs.filter(created_at__date__gte=period.start_date)
+                    obs_qs = obs_qs.filter(occurred_on__gte=period.start_date)
                 else:
-                    obs_qs = obs_qs.filter(created_at__gte=period.created_at)
+                    obs_qs = obs_qs.filter(occurred_on__gte=period.created_at.date())
 
                 if period.end_date:
-                    obs_qs = obs_qs.filter(created_at__date__lte=period.end_date)
+                    obs_qs = obs_qs.filter(occurred_on__lte=period.end_date)
                 elif period.closed_at:
-                    obs_qs = obs_qs.filter(created_at__lte=period.closed_at)
+                    obs_qs = obs_qs.filter(occurred_on__lte=period.closed_at.date())
 
                 observations_summary = "\n".join(
                     f"[{obs.get_category_display()}] {obs.title}: {obs.description}"

@@ -1,16 +1,26 @@
 """Teacher evaluation views (anonymous student feedback)."""
 
-from django.db.models import Q
+from django.db.models import Q, Prefetch
 from django.utils.decorators import method_decorator
-from rest_framework import decorators, permissions, viewsets
+from rest_framework import decorators, permissions, status, viewsets
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied
 
 from accounts.audit import TenantOperationAuditMixin
 from accounts.ratelimit import ratelimit_api_write
-from courses.models import Enrollment, TeacherEvaluation
-from courses.permissions import IsStudent, IsTeacherOrAdmin
-from courses.serializers import TeacherEvaluationSerializer
+from courses.models import (
+    Enrollment,
+    TeacherEvaluation,
+    TeacherEvaluationExtraResponse,
+    TeacherEvaluationQuestion,
+    ensure_default_teacher_evaluation_questions,
+)
+from courses.permissions import IsAdmin, IsStudent, IsTeacherOrAdmin
+from courses.serializers import (
+    TeacherEvaluationQuestionSerializer,
+    TeacherEvaluationQuestionStudentSerializer,
+    TeacherEvaluationSerializer,
+)
 
 from .helpers import (
     _active_academic_period_for_request,
@@ -19,6 +29,14 @@ from .helpers import (
     _is_global_support_user,
     _tenant_scope_or_none,
 )
+
+
+PRECONFIGURED_QUESTION_CODES = {
+    TeacherEvaluationQuestion.DEFAULT_CODES["CLARITY"],
+    TeacherEvaluationQuestion.DEFAULT_CODES["METHODOLOGY"],
+    TeacherEvaluationQuestion.DEFAULT_CODES["ENGAGEMENT"],
+    TeacherEvaluationQuestion.DEFAULT_CODES["RESPECT"],
+}
 
 
 class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
@@ -43,6 +61,11 @@ class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet)
         user = self.request.user
         role = getattr(user, "role", None)
 
+        question_prefetch = Prefetch(
+            "extra_responses",
+            queryset=TeacherEvaluationExtraResponse.objects.select_related("question"),
+        )
+
         qs = TeacherEvaluation.objects.select_related(
             "teacher",
             "enrollment",
@@ -51,7 +74,7 @@ class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet)
             "enrollment__course_subject",
             "enrollment__course_subject__curriculum_subject",
             "academic_period",
-        )
+        ).prefetch_related(question_prefetch)
 
         qs = _tenant_scope_or_none(
             qs,
@@ -120,6 +143,9 @@ class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet)
         active_tenant = _active_tenant_for_request(request)
         if active_tenant is None:
             raise PermissionDenied("Access denied. You do not have access to this institution.")
+
+        ensure_default_teacher_evaluation_questions(active_tenant, created_by=request.user)
+
         active_school_year = _active_school_year_for_request(
             request,
             require_active_school_year=True,
@@ -168,6 +194,11 @@ class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet)
             existing = existing.filter(academic_period__isnull=True)
 
         evaluated_ids = set(existing.values_list("enrollment_id", flat=True))
+        questions = TeacherEvaluationQuestion.objects.filter(
+            tenant=active_tenant,
+            is_active=True,
+        ).order_by("display_order", "id")
+        question_payload = TeacherEvaluationQuestionStudentSerializer(questions, many=True).data
 
         options = []
         for enrollment in enrollments:
@@ -206,6 +237,7 @@ class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet)
                     "subject_code": subject_code,
                     "teacher_id": teacher.id,
                     "teacher_name": teacher_name,
+                    "questions": question_payload,
                 }
             )
 
@@ -235,14 +267,7 @@ class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet)
 
         grouped_rows = {}
 
-        summary_totals = {
-            "total_responses": 0,
-            "clarity": 0,
-            "methodology": 0,
-            "engagement": 0,
-            "respect": 0,
-            "overall": 0,
-        }
+        summary_totals = {"total_responses": 0, "overall": 0}
 
         for evaluation in queryset:
             enrollment = evaluation.enrollment
@@ -285,37 +310,67 @@ class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet)
                     },
                     "_totals": {
                         "count": 0,
-                        "clarity": 0,
-                        "methodology": 0,
-                        "engagement": 0,
-                        "respect": 0,
                         "overall": 0,
                     },
+                    "_question_totals": {},
                     "comments": [],
                 }
 
             bucket = grouped_rows[key]
             bucket_totals = bucket["_totals"]
             bucket_totals["count"] += 1
-            bucket_totals["clarity"] += evaluation.clarity_score
-            bucket_totals["methodology"] += evaluation.methodology_score
-            bucket_totals["engagement"] += evaluation.engagement_score
-            bucket_totals["respect"] += evaluation.respect_score
             bucket_totals["overall"] += evaluation.overall_score
 
-            if evaluation.comment and len(bucket["comments"]) < 5:
+            for answer in evaluation.extra_responses.all():
+                question = answer.question
+                question_bucket = bucket["_question_totals"].setdefault(
+                    question.id,
+                    {
+                        "question_id": question.id,
+                        "code": question.code,
+                        "prompt": question.prompt,
+                        "question_type": question.question_type,
+                        "display_order": question.display_order,
+                        "responses_count": 0,
+                        "numeric_sum": 0,
+                        "numeric_count": 0,
+                        "comments": [],
+                    },
+                )
+
+                question_bucket["responses_count"] += 1
+
+                if answer.numeric_score is not None:
+                    question_bucket["numeric_sum"] += answer.numeric_score
+                    question_bucket["numeric_count"] += 1
+
+                if answer.text_answer and len(question_bucket["comments"]) < 5:
+                    question_bucket["comments"].append(
+                        {
+                            "comment": answer.text_answer,
+                            "created_at": answer.created_at,
+                        }
+                    )
+
+            generic_comments = [
+                answer
+                for answer in evaluation.extra_responses.all()
+                if answer.question.question_type == TeacherEvaluationQuestion.QuestionType.TEXT
+                and answer.text_answer
+            ]
+            for answer in generic_comments:
+                if len(bucket["comments"]) >= 5:
+                    break
                 bucket["comments"].append(
                     {
-                        "comment": evaluation.comment,
-                        "created_at": evaluation.created_at,
+                        "comment": answer.text_answer,
+                        "created_at": answer.created_at,
+                        "question_id": answer.question_id,
+                        "question_prompt": answer.question.prompt,
                     }
                 )
 
             summary_totals["total_responses"] += 1
-            summary_totals["clarity"] += evaluation.clarity_score
-            summary_totals["methodology"] += evaluation.methodology_score
-            summary_totals["engagement"] += evaluation.engagement_score
-            summary_totals["respect"] += evaluation.respect_score
             summary_totals["overall"] += evaluation.overall_score
 
         rows = []
@@ -328,15 +383,32 @@ class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet)
                     "subject": bucket["subject"],
                     "metrics": {
                         "responses_count": bucket["_totals"]["count"],
-                        "avg_clarity": round(bucket["_totals"]["clarity"] / count, 2),
-                        "avg_methodology": round(bucket["_totals"]["methodology"] / count, 2),
-                        "avg_engagement": round(
-                            bucket["_totals"]["engagement"] / count,
-                            2,
-                        ),
-                        "avg_respect": round(bucket["_totals"]["respect"] / count, 2),
                         "avg_overall": round(bucket["_totals"]["overall"] / count, 2),
                     },
+                    "question_metrics": sorted(
+                        [
+                            {
+                                "question_id": question_totals["question_id"],
+                                "code": question_totals["code"],
+                                "prompt": question_totals["prompt"],
+                                "question_type": question_totals["question_type"],
+                                "display_order": question_totals["display_order"],
+                                "responses_count": question_totals["responses_count"],
+                                "avg_score": (
+                                    round(
+                                        question_totals["numeric_sum"]
+                                        / max(question_totals["numeric_count"], 1),
+                                        2,
+                                    )
+                                    if question_totals["numeric_count"]
+                                    else None
+                                ),
+                                "comments": question_totals["comments"],
+                            }
+                            for question_totals in bucket["_question_totals"].values()
+                        ],
+                        key=lambda item: (item["display_order"], item["question_id"]),
+                    ),
                     "comments": bucket["comments"],
                 }
             )
@@ -354,30 +426,6 @@ class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet)
         payload = {
             "summary": {
                 "total_responses": summary_totals["total_responses"],
-                "avg_clarity": round(
-                    summary_totals["clarity"] / summary_count,
-                    2,
-                )
-                if summary_totals["total_responses"]
-                else 0,
-                "avg_methodology": round(
-                    summary_totals["methodology"] / summary_count,
-                    2,
-                )
-                if summary_totals["total_responses"]
-                else 0,
-                "avg_engagement": round(
-                    summary_totals["engagement"] / summary_count,
-                    2,
-                )
-                if summary_totals["total_responses"]
-                else 0,
-                "avg_respect": round(
-                    summary_totals["respect"] / summary_count,
-                    2,
-                )
-                if summary_totals["total_responses"]
-                else 0,
                 "avg_overall": round(
                     summary_totals["overall"] / summary_count,
                     2,
@@ -388,3 +436,105 @@ class TeacherEvaluationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet)
             "results": rows,
         }
         return Response(payload)
+
+
+class TeacherEvaluationQuestionViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
+    serializer_class = TeacherEvaluationQuestionSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    http_method_names = ["get", "post", "patch", "head", "options"]
+
+    def get_permissions(self):
+        if self.action in {"list", "retrieve", "create", "partial_update", "reorder"}:
+            return [permissions.IsAuthenticated(), IsAdmin()]
+        return super().get_permissions()
+
+    def get_queryset(self):
+        tenant = _active_tenant_for_request(self.request)
+        if tenant is None:
+            return TeacherEvaluationQuestion.objects.none()
+
+        ensure_default_teacher_evaluation_questions(tenant, created_by=self.request.user)
+        return TeacherEvaluationQuestion.objects.filter(tenant=tenant).order_by(
+            "display_order", "id"
+        )
+
+    def perform_create(self, serializer):
+        tenant = _active_tenant_for_request(self.request)
+        if tenant is None:
+            raise PermissionDenied("Access denied. You do not have access to this institution.")
+
+        next_order = (
+            TeacherEvaluationQuestion.objects.filter(tenant=tenant)
+            .order_by("-display_order")
+            .values_list("display_order", flat=True)
+            .first()
+            or 0
+        ) + 1
+
+        serializer.save(
+            tenant=tenant,
+            created_by=self.request.user,
+            display_order=serializer.validated_data.get("display_order", next_order),
+        )
+
+    def partial_update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if instance.code in PRECONFIGURED_QUESTION_CODES and "code" in request.data:
+            return Response(
+                {"detail": "No puedes modificar el código de una pregunta preconfigurada."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().partial_update(request, *args, **kwargs)
+
+    @decorators.action(detail=False, methods=["post"], url_path="reorder")
+    def reorder(self, request):
+        tenant = _active_tenant_for_request(request)
+        if tenant is None:
+            raise PermissionDenied("Access denied. You do not have access to this institution.")
+
+        question_ids = request.data.get("question_ids")
+        if not isinstance(question_ids, list) or not question_ids:
+            return Response(
+                {"detail": "Debes enviar question_ids como lista no vacía."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            normalized_ids = [int(question_id) for question_id in question_ids]
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "Todos los question_ids deben ser enteros válidos."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if len(set(normalized_ids)) != len(normalized_ids):
+            return Response(
+                {"detail": "No puedes enviar ids repetidos en question_ids."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        questions = list(
+            TeacherEvaluationQuestion.objects.filter(tenant=tenant, id__in=normalized_ids).order_by(
+                "id"
+            )
+        )
+        if len(questions) != len(normalized_ids):
+            return Response(
+                {"detail": "Algunas preguntas no existen o no pertenecen a la institución activa."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        question_by_id = {question.id: question for question in questions}
+        for index, question_id in enumerate(normalized_ids, start=1):
+            question = question_by_id.get(question_id)
+            if question is None:
+                return Response(
+                    {"detail": "Orden inválido: incluye ids repetidos o inexistentes."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if question.display_order != index:
+                question.display_order = index
+                question.save(update_fields=["display_order", "updated_at"])
+
+        serializer = self.get_serializer(self.get_queryset(), many=True)
+        return Response(serializer.data)

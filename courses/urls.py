@@ -14,6 +14,7 @@ from .views import (
     ObservationViewSet,
     AbsenceViewSet,
     TeacherEvaluationViewSet,
+    TeacherEvaluationQuestionViewSet,
     SchoolYearViewSet,
     AcademicPeriodViewSet,
     AcademicSettingsView,
@@ -54,6 +55,11 @@ router.register(
     r"teacher-evaluations",
     TeacherEvaluationViewSet,
     basename="teacher-evaluation",
+)
+router.register(
+    r"teacher-evaluation-questions",
+    TeacherEvaluationQuestionViewSet,
+    basename="teacher-evaluation-question",
 )
 router.register(r"school-years", SchoolYearViewSet, basename="school-year")
 router.register(r"academic-periods", AcademicPeriodViewSet, basename="academic-period")

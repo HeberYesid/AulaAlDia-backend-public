@@ -25,7 +25,6 @@ from .helpers import (
     _is_global_support_user,
     _active_tenant_for_request,
     _active_academic_period_for_request,
-    _filter_queryset_by_academic_period_datetime,
     _filter_queryset_by_academic_period_date,
     _tenant_scope_or_none,
 )
@@ -42,9 +41,7 @@ class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         role = getattr(user, "role", None)
-        require_active_tenant = (
-            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
-        )
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
         qs = Observation.objects.select_related("teacher", "student", "subject")
         qs = _tenant_scope_or_none(
             qs,
@@ -57,10 +54,10 @@ class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             self.request,
             require_active_academic_period=True,
         )
-        qs = _filter_queryset_by_academic_period_datetime(
+        qs = _filter_queryset_by_academic_period_date(
             qs,
             active_period,
-            datetime_lookup="created_at",
+            date_lookup="occurred_on",
         )
 
         if role == "ADMIN" or role == "TEACHER" or _is_global_support_user(user):
@@ -111,9 +108,7 @@ class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
         active_tenant = _active_tenant_for_request(request)
         if active_tenant is None and not _is_global_support_user(request.user):
-            raise PermissionDenied(
-                "Access denied. You do not have access to this institution."
-            )
+            raise PermissionDenied("Access denied. You do not have access to this institution.")
 
         students = User.objects.filter(role="STUDENT")
         if active_tenant is not None:
@@ -135,9 +130,7 @@ class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             {
                 "id": student.id,
                 "email": student.email,
-                "full_name": (
-                    f"{student.first_name} {student.last_name}".strip() or student.email
-                ),
+                "full_name": (f"{student.first_name} {student.last_name}".strip() or student.email),
             }
             for student in students
         ]
@@ -162,10 +155,7 @@ class ObservationViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     def perform_update(self, serializer):
         """Only the author teacher or an admin can update."""
         user = self.request.user
-        if (
-            getattr(user, "role", None) != "ADMIN"
-            and serializer.instance.teacher_id != user.id
-        ):
+        if getattr(user, "role", None) != "ADMIN" and serializer.instance.teacher_id != user.id:
             raise PermissionDenied(
                 "Solo el autor o un administrador puede editar esta observaci\u00f3n."
             )
@@ -185,10 +175,10 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         role = getattr(user, "role", None)
-        require_active_tenant = (
-            role in {"TEACHER", "ADMIN", "TUTOR"}
-            and self.action in {"list", "summary"}
-        )
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action in {
+            "list",
+            "summary",
+        }
         qs = Absence.objects.select_related(
             "enrollment__student",
             "enrollment__subject",
@@ -255,10 +245,7 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         """Only the recording teacher or an admin can delete."""
         user = self.request.user
-        if (
-            getattr(user, "role", None) != "ADMIN"
-            and instance.recorded_by_id != user.id
-        ):
+        if getattr(user, "role", None) != "ADMIN" and instance.recorded_by_id != user.id:
             from rest_framework.exceptions import PermissionDenied
 
             raise PermissionDenied(
@@ -269,10 +256,7 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     def perform_update(self, serializer):
         """Only the recording teacher or an admin can update."""
         user = self.request.user
-        if (
-            getattr(user, "role", None) != "ADMIN"
-            and serializer.instance.recorded_by_id != user.id
-        ):
+        if getattr(user, "role", None) != "ADMIN" and serializer.instance.recorded_by_id != user.id:
             from rest_framework.exceptions import PermissionDenied
 
             raise PermissionDenied(
@@ -286,11 +270,7 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         absence_date = serializer.validated_data.get("date", serializer.instance.date)
         if active_period is not None and not active_period.contains_date(absence_date):
             raise ValidationError(
-                {
-                    "date": (
-                        "La fecha de la falta debe estar dentro del periodo académico vigente."
-                    )
-                }
+                {"date": ("La fecha de la falta debe estar dentro del periodo académico vigente.")}
             )
         serializer.save()
 
@@ -304,11 +284,7 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             raise ValidationError({"date": "La fecha es obligatoria."})
         if active_period is not None and not active_period.contains_date(absence_date):
             raise ValidationError(
-                {
-                    "date": (
-                        "La fecha de la falta debe estar dentro del periodo académico vigente."
-                    )
-                }
+                {"date": ("La fecha de la falta debe estar dentro del periodo académico vigente.")}
             )
         serializer.save()
 
@@ -352,4 +328,3 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             )
 
         return Response(result)
-

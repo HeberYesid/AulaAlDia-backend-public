@@ -420,6 +420,7 @@ class TestClosePeriodAPI:
             student=student_user,
             subject=subject,
             category="POSITIVE",
+            occurred_on=timezone.localdate(),
             title="Excellent work",
             description="Great participation in class.",
         )
