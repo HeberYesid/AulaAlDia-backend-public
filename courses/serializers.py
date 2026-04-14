@@ -279,24 +279,17 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"detail": "Usuario no autenticado."})
 
         user_role = getattr(request.user, "role", None)
-        if user_role not in ["ADMIN", "TEACHER"]:
+        if user_role != "ADMIN":
             raise serializers.ValidationError(
                 {
-                    "detail": "No tienes permisos para inscribir estudiantes. Solo profesores y administradores pueden hacerlo."
+                    "detail": "No tienes permisos para inscribir estudiantes. Solo administradores pueden hacerlo."
                 }
             )
 
         if course_subject:
-            teacher_id = course_subject.course.teacher_id
             tenant = course_subject.course.tenant
         else:
-            teacher_id = subject.teacher_id
             tenant = subject.tenant
-
-        if user_role == "TEACHER" and teacher_id != request.user.id:
-            raise serializers.ValidationError(
-                {"detail": "Solo el profesor dueño de la materia puede inscribir estudiantes."}
-            )
 
         # Store subject in attrs for create method
         if subject:

@@ -326,6 +326,37 @@ class TestEnrollmentAPI:
 
         response = authenticated_client.post(url, data, format="json")
 
+        assert response.status_code == 403
+        assert Enrollment.objects.filter(student=student_user, subject=subject).exists() is False
+
+    def test_admin_can_enroll_in_subject(
+        self,
+        admin_client,
+        admin_user,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Enroll Admin", slug="colegio-enroll-admin")
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        _create_active_school_year(tenant, admin_user)
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
+        )
+
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        url = reverse("subject-enrollments", args=[subject.id])
+        data = {"student_email": student_user.email}
+
+        response = admin_client.post(url, data, format="json")
+
         assert response.status_code == 201
         assert Enrollment.objects.filter(student=student_user, subject=subject).exists()
 
@@ -431,13 +462,15 @@ class TestEnrollmentAPI:
 
     def test_cannot_enroll_twice(
         self,
-        authenticated_client,
+        admin_client,
+        admin_user,
         student_user,
         teacher_user,
         assign_user_to_tenant,
     ):
         """Test that student cannot be enrolled twice in same subject"""
         tenant = Tenant.objects.create(name="Colegio Enroll Twice", slug="colegio-enroll-twice")
+        assign_user_to_tenant(admin_user, tenant)
         assign_user_to_tenant(teacher_user, tenant)
         assign_user_to_tenant(student_user, tenant)
         _create_active_school_year(tenant, teacher_user)
@@ -450,14 +483,12 @@ class TestEnrollmentAPI:
         )
         Enrollment.objects.create(tenant=tenant, student=student_user, subject=subject)
 
-        # Authenticate as teacher
-        authenticated_client.force_authenticate(user=teacher_user)
-        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
         url = reverse("subject-enrollments", args=[subject.id])
         data = {"student_email": student_user.email}
 
-        response = authenticated_client.post(url, data, format="json")
+        response = admin_client.post(url, data, format="json")
         # Expect 400 because student already enrolled
         assert response.status_code == 400
 

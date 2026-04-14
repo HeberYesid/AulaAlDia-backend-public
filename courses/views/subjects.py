@@ -214,7 +214,13 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ["create", "update", "partial_update", "destroy"]:
             return [permissions.IsAuthenticated(), IsAdmin()]
-        if self.action in ["upload_enrollments_csv", "upload_results_csv"]:
+        if self.action == "upload_enrollments_csv":
+            return [
+                permissions.IsAuthenticated(),
+                IsAdmin(),
+                IsOwnerTeacherOrAdmin(),
+            ]
+        if self.action == "upload_results_csv":
             return [
                 permissions.IsAuthenticated(),
                 IsTeacherOrAdmin(),
@@ -243,10 +249,19 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             require_active_school_year=True,
         )
         if request.method == "GET":
+            user_role = getattr(request.user, "role", None)
             enrollments = self._active_year_enrollment_queryset(
                 subject.enrollments.select_related("student"),
                 active_school_year,
             )
+
+            if user_role == "TEACHER":
+                return Response(
+                    {
+                        "count": enrollments.count(),
+                    }
+                )
+
             if _is_tutor(request.user):
                 enrollments = enrollments.filter(student__tutor=request.user)
             data = [
@@ -266,7 +281,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             ]
             return Response(data)
         elif request.method == "POST":
-            if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
+            if getattr(request.user, "role", None) != "ADMIN":
                 return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
             serializer = EnrollmentSerializer(
                 data=request.data, context={"request": request, "subject": subject}
@@ -275,7 +290,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             enrollment = serializer.save()
             return Response(EnrollmentSerializer(enrollment).data, status=status.HTTP_201_CREATED)
         else:
-            if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
+            if getattr(request.user, "role", None) != "ADMIN":
                 return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
             enrollment_id = request.data.get("enrollment_id")
@@ -326,12 +341,6 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 active_school_year,
             )
             enrollment = get_object_or_404(enrollments_qs, id=enrollment_id)
-            if (
-                getattr(request.user, "role", None) == "TEACHER"
-                and subject.teacher_id != request.user.id
-            ):
-                return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
-
             enrollment.manual_final_grade = round(parsed_grade, 2)
             enrollment.save(update_fields=["manual_final_grade"])
             return Response(EnrollmentSerializer(enrollment).data)

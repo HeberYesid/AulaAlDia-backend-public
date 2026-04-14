@@ -25,7 +25,7 @@ from .serializers_curriculum import (
 from .serializers import EnrollmentSerializer
 from .models import Enrollment, AcademicPeriod, validate_grade_value_for_tenant
 from .views.helpers import _is_tutor, _active_school_year_for_request, _tenant_scope_or_none
-from .permissions import IsAdmin, IsTeacherOrAdmin
+from .permissions import IsAdmin
 
 
 class CurriculumBaseViewSet(viewsets.ModelViewSet):
@@ -155,7 +155,7 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
 
     def get_permissions(self):
         if self.action == "enrollments":
-            return [permissions.IsAuthenticated(), IsTeacherOrAdmin()]
+            return [permissions.IsAuthenticated()]
         return super().get_permissions()
 
     def _apply_active_school_year_scope(self, queryset, school_year):
@@ -166,11 +166,7 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
     @action(detail=True, methods=["get", "post", "patch"], url_path="enrollments")
     def enrollments(self, request, pk=None):
         course_subject = self.get_object()
-        if (
-            getattr(request.user, "role", None) == "TEACHER"
-            and course_subject.teacher_id != request.user.id
-        ):
-            return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
+        user_role = getattr(request.user, "role", None)
 
         school_year = _active_school_year_for_request(
             request,
@@ -186,6 +182,13 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
             )
         ).distinct()
         if request.method == "GET":
+            if user_role == "TEACHER":
+                return Response(
+                    {
+                        "count": enrollments_base.count(),
+                    }
+                )
+
             enrollments = enrollments_base.select_related("student")
             if _is_tutor(request.user):
                 enrollments = enrollments.filter(student__tutor=request.user)
@@ -207,7 +210,7 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
             ]
             return Response(data)
         elif request.method == "POST":
-            if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
+            if user_role != "ADMIN":
                 return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
             serializer = EnrollmentSerializer(
                 data=request.data,
@@ -217,7 +220,7 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
             enrollment = serializer.save()
             return Response(EnrollmentSerializer(enrollment).data, status=status.HTTP_201_CREATED)
         else:
-            if getattr(request.user, "role", None) not in ["ADMIN", "TEACHER"]:
+            if user_role != "ADMIN":
                 return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
             enrollment_id = request.data.get("enrollment_id")
