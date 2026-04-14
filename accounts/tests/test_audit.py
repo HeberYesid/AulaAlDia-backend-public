@@ -166,6 +166,30 @@ class TestAuditOperationDescriptor:
         assert desc["target_type"] == "teacher_attendance_shift"
         assert desc["category"] == TenantOperationAudit.Category.ACADEMIC
 
+    def test_build_operation_descriptor_teacher_evaluation_post_is_academic(self):
+        request = MagicMock()
+        request.method = "POST"
+        request.path = "/api/v1/courses/teacher-evaluation/"
+        request.resolver_match.view_name = "teacher-evaluation-list"
+        request.resolver_match.kwargs = {}
+
+        desc = _build_operation_descriptor(request, {})
+        assert desc["action"] == "TEACHER_EVALUATION_CREATED"
+        assert desc["summary"] == "Creó evaluación docente"
+        assert desc["category"] == TenantOperationAudit.Category.ACADEMIC
+
+    def test_build_operation_descriptor_announcement_post_is_academic(self):
+        request = MagicMock()
+        request.method = "POST"
+        request.path = "/api/v1/courses/announcements/"
+        request.resolver_match.view_name = "announcement-list"
+        request.resolver_match.kwargs = {}
+
+        desc = _build_operation_descriptor(request, {})
+        assert desc["action"] == "ANNOUNCEMENT_CREATED"
+        assert desc["summary"] == "Creó anuncio"
+        assert desc["category"] == TenantOperationAudit.Category.ACADEMIC
+
 
 @pytest.mark.django_db
 class TestAuditTenantResolver:
