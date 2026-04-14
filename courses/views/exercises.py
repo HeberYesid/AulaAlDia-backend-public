@@ -85,8 +85,24 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             )
 
     def perform_create(self, serializer):
-        self._validate_period_for_write(serializer.validated_data.get("academic_period"))
-        serializer.save()
+        period = serializer.validated_data.get("academic_period")
+        if period is None:
+            period = _active_academic_period_for_request(
+                self.request,
+                require_active_academic_period=True,
+            )
+
+        if period is not None and period.is_grade_locked():
+            raise serializers.ValidationError(
+                {
+                    "academic_period": (
+                        "No puedes asociar ejercicios a un periodo académico bloqueado."
+                    )
+                }
+            )
+
+        self._validate_period_for_write(period)
+        serializer.save(academic_period=period)
 
     def perform_update(self, serializer):
         period = serializer.validated_data.get(
@@ -99,9 +115,7 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         role = getattr(user, "role", None)
-        require_active_tenant = (
-            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
-        )
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
         qs = Exercise.objects.select_related("subject", "subject__teacher")
         qs = _tenant_scope_or_none(
             qs,
@@ -130,8 +144,7 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             ).distinct()
         elif _is_tutor(user):
             filtered_qs = qs.filter(
-                Q(subject__enrollments__student__tutor=user)
-                | Q(subject__enrollments__student=user)
+                Q(subject__enrollments__student__tutor=user) | Q(subject__enrollments__student=user)
             ).distinct()
         else:
             filtered_qs = qs.filter(subject__enrollments__student=user).distinct()
@@ -180,9 +193,7 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
         if active_period is not None and exercise.academic_period_id != active_period.id:
             return Response(
-                {
-                    "detail": "Solo puedes enviar soluciones del periodo académico vigente."
-                },
+                {"detail": "Solo puedes enviar soluciones del periodo académico vigente."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -220,15 +231,11 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if submission_file:
             # Validate magic bytes
             try:
-                validate_file_content(
-                    submission_file, allowed_types=ALLOWED_SUBMISSION_FILE_TYPES
-                )
+                validate_file_content(submission_file, allowed_types=ALLOWED_SUBMISSION_FILE_TYPES)
             except Exception as e:
                 # Check if e is ValidationError (has .detail) or not
                 if hasattr(e, "detail"):
-                    return Response(
-                        {"detail": e.detail}, status=status.HTTP_400_BAD_REQUEST
-                    )
+                    return Response({"detail": e.detail}, status=status.HTTP_400_BAD_REQUEST)
                 return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
             # Validate file size (1MB = 1024 * 1024 bytes)
@@ -255,9 +262,7 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         # AI Auto-Grading is currently disabled.
         # To re-enable, restore the grading block and ensure GEMINI_API_KEY is configured.
 
-        return Response(
-            StudentExerciseResultSerializer(result, context={"request": request}).data
-        )
+        return Response(StudentExerciseResultSerializer(result, context={"request": request}).data)
 
     @extend_schema(
         summary="Download exercise attachment",
@@ -362,9 +367,9 @@ class EnrollmentResultsView(viewsets.ViewSet):
         if not allowed:
             return Response({"detail": "No autorizado."}, status=403)
 
-        results = StudentExerciseResult.objects.filter(
-            enrollment=enrollment
-        ).select_related("exercise")
+        results = StudentExerciseResult.objects.filter(enrollment=enrollment).select_related(
+            "exercise"
+        )
         results = _filter_queryset_by_academic_period(
             results,
             active_period,
@@ -432,9 +437,7 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
     def get_queryset(self):
         user = self.request.user
         role = getattr(user, "role", None)
-        require_active_tenant = (
-            role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
-        )
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
         qs = StudentExerciseResult.objects.select_related(
             "enrollment__student",
             "enrollment__subject",
@@ -469,13 +472,9 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         if role == "ADMIN" or _is_global_support_user(user):
             return qs
         if role == "TEACHER":
-            return qs.filter(
-                Q(enrollment__subject__teacher=user) | Q(enrollment__student=user)
-            )
+            return qs.filter(Q(enrollment__subject__teacher=user) | Q(enrollment__student=user))
         if _is_tutor(user):
-            return qs.filter(
-                Q(enrollment__student__tutor=user) | Q(enrollment__student=user)
-            )
+            return qs.filter(Q(enrollment__student__tutor=user) | Q(enrollment__student=user))
         # Students can only see their own results
         return qs.filter(enrollment__student=user)
 
@@ -487,9 +486,7 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         # Only teachers and admins can create results
         if user_role not in ["ADMIN", "TEACHER"]:
             return Response(
-                {
-                    "detail": "Solo profesores y administradores pueden crear resultados."
-                },
+                {"detail": "Solo profesores y administradores pueden crear resultados."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -511,9 +508,7 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             parsed_score = float(result_score)
         except (TypeError, ValueError):
             return Response(
-                {
-                    "detail": "La nota debe ser un número válido dentro de la escala activa."
-                },
+                {"detail": "La nota debe ser un número válido dentro de la escala activa."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -595,9 +590,7 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         if user_role == "TEACHER":
             if enrollment.subject.teacher_id != user.id:
                 return Response(
-                    {
-                        "detail": "No tienes permiso para crear resultados en esta materia."
-                    },
+                    {"detail": "No tienes permiso para crear resultados en esta materia."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
 
@@ -644,9 +637,7 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         # Only teachers and admins can edit
         if user_role not in ["ADMIN", "TEACHER"]:
             return Response(
-                {
-                    "detail": "Solo profesores y administradores pueden editar resultados."
-                },
+                {"detail": "Solo profesores y administradores pueden editar resultados."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -654,9 +645,7 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         if user_role == "TEACHER":
             if instance.enrollment.subject.teacher_id != user.id:
                 return Response(
-                    {
-                        "detail": "No tienes permiso para modificar resultados de esta materia."
-                    },
+                    {"detail": "No tienes permiso para modificar resultados de esta materia."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
 
@@ -666,9 +655,7 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         )
         if active_period is not None and instance.exercise.academic_period_id != active_period.id:
             return Response(
-                {
-                    "detail": "Solo puedes editar resultados del periodo académico vigente."
-                },
+                {"detail": "Solo puedes editar resultados del periodo académico vigente."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -710,9 +697,7 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         """
         user = request.user
         if getattr(user, "role", None) not in ["ADMIN", "TEACHER"]:
-            return Response(
-                {"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN
-            )
+            return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
         exercise_id = request.data.get("exercise_id")
         result_score = request.data.get("score")
@@ -744,13 +729,9 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             # Find the student user first
             student_user = User.objects.get(email=student_email)
             # Find the enrollment
-            enrollment = Enrollment.objects.get(
-                subject=exercise.subject, student=student_user
-            )
+            enrollment = Enrollment.objects.get(subject=exercise.subject, student=student_user)
             # Find the result
-            result = StudentExerciseResult.objects.get(
-                enrollment=enrollment, exercise=exercise
-            )
+            result = StudentExerciseResult.objects.get(enrollment=enrollment, exercise=exercise)
             if result.submission_file:
                 submission_file = result.submission_file.open("rb")
                 submission_file_name = result.submission_file.name
@@ -774,9 +755,7 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         except Exception:
             traceback.print_exc()
             return Response(
-                {
-                    "detail": "Ocurrió un error inesperado. Por favor, inténtalo de nuevo más tarde."
-                },
+                {"detail": "Ocurrió un error inesperado. Por favor, inténtalo de nuevo más tarde."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
         finally:

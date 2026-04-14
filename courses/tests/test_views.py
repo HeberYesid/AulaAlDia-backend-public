@@ -3,9 +3,24 @@ import io
 from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
-from courses.models import Subject, Enrollment, Exercise, StudentExerciseResult
-from courses.models_curriculum import GradeLevel, CourseSection, Course
+from courses.models import (
+    Subject,
+    Enrollment,
+    Exercise,
+    StudentExerciseResult,
+    SchoolYear,
+    AcademicPeriod,
+)
+from courses.models_curriculum import (
+    GradeLevel,
+    CourseSection,
+    Course,
+    Curriculum,
+    CurriculumSubject,
+    CourseSubject,
+)
 from accounts.models import Tenant
 
 User = get_user_model()
@@ -22,6 +37,32 @@ def _create_course(tenant, *, school_year=None):
         display_name=f"Curso-{marker}",
         school_year=school_year,
     )
+
+
+def _create_active_school_year_and_period(tenant, created_by):
+    today = timezone.localdate()
+    school_year = SchoolYear.objects.create(
+        tenant=tenant,
+        start_date=today.replace(month=1, day=1),
+        end_date=today.replace(month=12, day=31),
+        enrollment_open_date=today.replace(month=1, day=10),
+        enrollment_close_date=today.replace(month=3, day=10),
+        evaluation_type=SchoolYear.EvaluationType.TRIMESTER,
+        is_active=True,
+        created_by=created_by,
+    )
+    period = AcademicPeriod.objects.create(
+        tenant=tenant,
+        year=today.year,
+        period_number=1,
+        sequence=1,
+        name="Periodo vigente",
+        start_date=today - timezone.timedelta(days=5),
+        end_date=today + timezone.timedelta(days=5),
+        is_closed=False,
+        created_by=created_by,
+    )
+    return school_year, period
 
 
 @pytest.mark.django_db
@@ -185,6 +226,47 @@ class TestSubjectViewSetAdvanced:
         response = teacher_client.get(url)
 
         assert response.status_code == 200
+        assert response.data["count"] == 2
+
+    def test_admin_get_subject_enrollments_list(
+        self,
+        admin_client,
+        admin_user,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Views Subject Admin List", slug="views-subject-admin-list"
+        )
+        assign_user_to_tenant(admin_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH101",
+            teacher=teacher_user,
+        )
+
+        student1 = create_user(
+            email="s1-admin@test.com", username="s1-admin@test.com", role=User.Roles.STUDENT
+        )
+        student2 = create_user(
+            email="s2-admin@test.com", username="s2-admin@test.com", role=User.Roles.STUDENT
+        )
+        assign_user_to_tenant(student1, tenant)
+        assign_user_to_tenant(student2, tenant)
+
+        Enrollment.objects.create(tenant=tenant, subject=subject, student=student1)
+        Enrollment.objects.create(tenant=tenant, subject=subject, student=student2)
+
+        url = reverse("subject-enrollments", kwargs={"pk": subject.pk})
+        response = admin_client.get(url)
+
+        assert response.status_code == 200
+        assert isinstance(response.data, list)
         assert len(response.data) == 2
 
     def test_subject_dashboard(
@@ -764,6 +846,143 @@ class TestExerciseViewSet:
 
         assert response.status_code == 201
         assert Exercise.objects.filter(name="Homework 1").exists()
+
+
+@pytest.mark.django_db
+class TestExerciseViewSetAutoPeriodLinking:
+    def test_teacher_create_exercise_auto_links_active_period_when_missing(
+        self,
+        teacher_client,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Views Exercise Auto Period",
+            slug="views-exercise-auto-period",
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        _, active_period = _create_active_school_year_and_period(tenant, teacher_user)
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Matemáticas",
+            code="MAT-AUTO",
+            teacher=teacher_user,
+        )
+
+        response = teacher_client.post(
+            reverse("exercise-list"),
+            {
+                "subject": subject.id,
+                "name": "Taller automático",
+                "order": 1,
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201
+        created = Exercise.objects.get(id=response.data["id"])
+        assert created.academic_period_id == active_period.id
+
+    def test_teacher_create_course_subject_exercise_auto_links_active_period_when_missing(
+        self,
+        teacher_client,
+        teacher_user,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Views Exercise Auto Period Course",
+            slug="views-exercise-auto-period-course",
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(admin_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        school_year, active_period = _create_active_school_year_and_period(tenant, admin_user)
+
+        grade = GradeLevel.objects.create(tenant=tenant, name="9", order=9)
+        section = CourseSection.objects.create(tenant=tenant, name="A")
+        course = Course.objects.create(
+            tenant=tenant,
+            grade_level=grade,
+            section=section,
+            display_name="9A",
+            school_year=school_year,
+        )
+        curriculum = Curriculum.objects.create(
+            tenant=tenant,
+            name="Malla 9",
+            scope_type=Curriculum.ScopeType.GRADE,
+            grade_level=grade,
+        )
+        curriculum_subject = CurriculumSubject.objects.create(
+            tenant=tenant,
+            curriculum=curriculum,
+            name="Física",
+            code="FIS-AUTO",
+            order=1,
+        )
+        course_subject = CourseSubject.objects.create(
+            tenant=tenant,
+            course=course,
+            curriculum_subject=curriculum_subject,
+            teacher=teacher_user,
+            code="FIS9A",
+        )
+
+        response = teacher_client.post(
+            reverse("exercise-list"),
+            {
+                "course_subject": course_subject.id,
+                "name": "Laboratorio automático",
+                "order": 1,
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201
+        created = Exercise.objects.get(id=response.data["id"])
+        assert created.academic_period_id == active_period.id
+
+    def test_teacher_create_accepts_explicit_active_period(
+        self,
+        teacher_client,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Views Exercise Explicit Active Period",
+            slug="views-exercise-explicit-active-period",
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        _, active_period = _create_active_school_year_and_period(tenant, teacher_user)
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Historia",
+            code="HIS-ACT",
+            teacher=teacher_user,
+        )
+
+        response = teacher_client.post(
+            reverse("exercise-list"),
+            {
+                "subject": subject.id,
+                "academic_period": active_period.id,
+                "name": "Ensayo explícito",
+                "order": 1,
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201
+        created = Exercise.objects.get(id=response.data["id"])
+        assert created.academic_period_id == active_period.id
 
     def test_student_cannot_create_exercise(self, authenticated_client, teacher_user):
         """Test that student cannot create exercise"""
