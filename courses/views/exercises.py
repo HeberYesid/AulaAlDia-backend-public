@@ -468,6 +468,11 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         if subject_id:
             qs = qs.filter(enrollment__subject_id=subject_id)
 
+        # Filter by exercise if provided
+        exercise_id = self.request.query_params.get("exercise")
+        if exercise_id:
+            qs = qs.filter(exercise_id=exercise_id)
+
         # Permission filtering
         if role == "ADMIN" or _is_global_support_user(user):
             return qs

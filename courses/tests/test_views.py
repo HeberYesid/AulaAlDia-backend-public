@@ -1252,6 +1252,194 @@ class TestStudentExerciseResultViewSet:
         assert response.status_code == 403
         assert "Access denied" in str(response.data.get("detail", ""))
 
+    def test_list_results_filtered_by_exercise(
+        self,
+        teacher_client,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Views Result Filter Exercise", slug="views-result-filter-ex"
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Math",
+            code="MATH-FILTER",
+            teacher=teacher_user,
+        )
+        ex1 = Exercise.objects.create(tenant=tenant, subject=subject, name="Ex 1", order=1)
+        ex2 = Exercise.objects.create(tenant=tenant, subject=subject, name="Ex 2", order=2)
+
+        student = create_user(
+            email="filter-student@test.com",
+            username="filter-student@test.com",
+            role=User.Roles.STUDENT,
+        )
+        assign_user_to_tenant(student, tenant)
+        enrollment = Enrollment.objects.create(tenant=tenant, subject=subject, student=student)
+
+        StudentExerciseResult.objects.create(
+            tenant=tenant,
+            enrollment=enrollment,
+            exercise=ex1,
+            score=4.0,
+            status=None,
+        )
+        StudentExerciseResult.objects.create(
+            tenant=tenant,
+            enrollment=enrollment,
+            exercise=ex2,
+            score=3.5,
+            status=None,
+        )
+
+        response = teacher_client.get(reverse("result-list"), {"exercise": ex1.id})
+
+        assert response.status_code == 200
+        assert len(response.data) == 1
+        assert response.data[0]["exercise"] == ex1.id
+        assert response.data[0]["exercise_name"] == "Ex 1"
+
+    def test_student_list_results_filtered_by_exercise_keeps_own_scope(
+        self,
+        api_client,
+        teacher_user,
+        student_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Views Result Student Scope", slug="views-result-stu-scope"
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
+        other_student = create_user(
+            email="other-filter@student.com",
+            username="other-filter@student.com",
+            role=User.Roles.STUDENT,
+        )
+        assign_user_to_tenant(other_student, tenant)
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Biology",
+            code="BIO-FILTER",
+            teacher=teacher_user,
+        )
+        exercise = Exercise.objects.create(tenant=tenant, subject=subject, name="Lab", order=1)
+
+        own_enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=student_user,
+        )
+        other_enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            subject=subject,
+            student=other_student,
+        )
+
+        own_result = StudentExerciseResult.objects.create(
+            tenant=tenant,
+            enrollment=own_enrollment,
+            exercise=exercise,
+            score=4.7,
+            status=None,
+        )
+        StudentExerciseResult.objects.create(
+            tenant=tenant,
+            enrollment=other_enrollment,
+            exercise=exercise,
+            score=2.1,
+            status=None,
+        )
+
+        api_client.force_authenticate(user=student_user)
+        api_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+        response = api_client.get(reverse("result-list"), {"exercise": exercise.id})
+
+        assert response.status_code == 200
+        assert len(response.data) == 1
+        assert response.data[0]["id"] == own_result.id
+        assert response.data[0]["student_email"] == student_user.email
+
+    def test_exercise_filter_rejects_teacher_without_access_to_tenant(
+        self,
+        teacher_client,
+        teacher_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        tenant_a = Tenant.objects.create(name="Views Result Tenant A", slug="views-result-tenant-a")
+        tenant_b = Tenant.objects.create(name="Views Result Tenant B", slug="views-result-tenant-b")
+        assign_user_to_tenant(teacher_user, tenant_a)
+        teacher_client.credentials(HTTP_X_TENANT_ID=str(tenant_b.public_id))
+
+        subject_a = Subject.objects.create(
+            tenant=tenant_a,
+            name="Math A",
+            code="MATH-A",
+            teacher=teacher_user,
+        )
+        subject_b = Subject.objects.create(
+            tenant=tenant_b,
+            name="Math B",
+            code="MATH-B",
+            teacher=teacher_user,
+        )
+
+        exercise_a = Exercise.objects.create(
+            tenant=tenant_a, subject=subject_a, name="Ex A", order=1
+        )
+        exercise_b = Exercise.objects.create(
+            tenant=tenant_b, subject=subject_b, name="Ex B", order=1
+        )
+
+        student_a = create_user(
+            email="tenant-a-student@test.com",
+            username="tenant-a-student@test.com",
+            role=User.Roles.STUDENT,
+        )
+        student_b = create_user(
+            email="tenant-b-student@test.com",
+            username="tenant-b-student@test.com",
+            role=User.Roles.STUDENT,
+        )
+        assign_user_to_tenant(student_a, tenant_a)
+        assign_user_to_tenant(student_b, tenant_b)
+
+        enrollment_a = Enrollment.objects.create(
+            tenant=tenant_a, subject=subject_a, student=student_a
+        )
+        enrollment_b = Enrollment.objects.create(
+            tenant=tenant_b, subject=subject_b, student=student_b
+        )
+
+        StudentExerciseResult.objects.create(
+            tenant=tenant_a,
+            enrollment=enrollment_a,
+            exercise=exercise_a,
+            score=4.8,
+            status=None,
+        )
+        StudentExerciseResult.objects.create(
+            tenant=tenant_b,
+            enrollment=enrollment_b,
+            exercise=exercise_b,
+            score=4.1,
+            status=None,
+        )
+
+        response = teacher_client.get(reverse("result-list"), {"exercise": exercise_b.id})
+
+        assert response.status_code == 403
+        assert "Access denied" in str(response.data.get("detail", ""))
+
 
 @pytest.mark.django_db
 class TestTenantFileDownloads:
