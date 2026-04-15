@@ -85,9 +85,7 @@ ASGI_APPLICATION = "config.asgi.application"
 
 # --- Password Validation ---
 AUTH_PASSWORD_VALIDATORS = [
-    {
-        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"
-    },
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
@@ -149,17 +147,32 @@ SPECTACULAR_SETTINGS = {
 }
 
 # --- Email (defaults; override per environment) ---
-EMAIL_BACKEND = os.getenv(
-    "EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend"
-)
+EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
 EMAIL_HOST = os.getenv("EMAIL_HOST", "")
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True") == "True"
-DEFAULT_FROM_EMAIL = os.getenv(
-    "DEFAULT_FROM_EMAIL", "AulaAlDía <no-reply@aulaaldia.local>"
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "AulaAlDía <no-reply@aulaaldia.local>")
+
+# --- Transactional Email Delivery Providers ---
+EMAIL_PROVIDER_ORDER = os.getenv("EMAIL_PROVIDER_ORDER", "brevo,resend,mailersend,mailtrap,django")
+EMAIL_PROVIDER_REQUEST_TIMEOUT_SECONDS = float(
+    os.getenv("EMAIL_PROVIDER_REQUEST_TIMEOUT_SECONDS", "8")
 )
+EMAIL_PROVIDER_COOLDOWN_SECONDS = int(os.getenv("EMAIL_PROVIDER_COOLDOWN_SECONDS", "300"))
+
+BREVO_API_KEY = os.getenv("BREVO_API_KEY", "")
+BREVO_MONTHLY_QUOTA = int(os.getenv("BREVO_MONTHLY_QUOTA", "300"))
+
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+RESEND_MONTHLY_QUOTA = int(os.getenv("RESEND_MONTHLY_QUOTA", "100"))
+
+MAILERSEND_API_KEY = os.getenv("MAILERSEND_API_KEY", "")
+MAILERSEND_MONTHLY_QUOTA = int(os.getenv("MAILERSEND_MONTHLY_QUOTA", "3000"))
+
+MAILTRAP_API_TOKEN = os.getenv("MAILTRAP_API_TOKEN", "")
+MAILTRAP_MONTHLY_QUOTA = int(os.getenv("MAILTRAP_MONTHLY_QUOTA", "1000"))
 
 # Frontend/API base urls (for email links)
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
@@ -201,16 +214,12 @@ else:
     }
 
 # --- Rate Limiting ---
-IS_PYTEST_RUN = (
-    "pytest" in Path(sys.argv[0]).name.lower() or "PYTEST_CURRENT_TEST" in os.environ
-)
+IS_PYTEST_RUN = "pytest" in Path(sys.argv[0]).name.lower() or "PYTEST_CURRENT_TEST" in os.environ
 ratelimit_default = "False" if IS_PYTEST_RUN else "True"
 RATELIMIT_ENABLE = os.getenv("RATELIMIT_ENABLE", ratelimit_default) == "True"
 RATELIMIT_USE_CACHE = os.getenv("RATELIMIT_USE_CACHE", "ratelimit")
 SUPPORT_ACCESS_MAX_MINUTES = int(os.getenv("SUPPORT_ACCESS_MAX_MINUTES", "120"))
-SUPPORT_CONTACT_EMAIL = os.getenv(
-    "SUPPORT_CONTACT_EMAIL", "support@aulaaldia.com"
-)
+SUPPORT_CONTACT_EMAIL = os.getenv("SUPPORT_CONTACT_EMAIL", "support@aulaaldia.com")
 LEGAL_CONSENT_VERSION = os.getenv("LEGAL_CONSENT_VERSION", "2026-03-30")
 
 # --- API Observability ---
@@ -223,9 +232,7 @@ API_REQUEST_LOGGING_ENABLED = (
     .lower()
     == "true"
 )
-API_SLOW_REQUEST_THRESHOLD_MS = int(
-    os.getenv("API_SLOW_REQUEST_THRESHOLD_MS", "800")
-)
+API_SLOW_REQUEST_THRESHOLD_MS = int(os.getenv("API_SLOW_REQUEST_THRESHOLD_MS", "800"))
 
 # --- Cookie & Session Security ---
 SESSION_COOKIE_HTTPONLY = True
@@ -301,9 +308,7 @@ LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
-        "verbose": {
-            "format": "%(asctime)s %(levelname)s %(name)s event=%(event)s %(message)s"
-        },
+        "verbose": {"format": "%(asctime)s %(levelname)s %(name)s event=%(event)s %(message)s"},
         "standard": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"},
     },
     "handlers": {

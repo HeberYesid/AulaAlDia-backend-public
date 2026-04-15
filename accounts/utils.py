@@ -1,9 +1,9 @@
 import os
 import logging
 import requests
-from django.core.mail import send_mail
 from django.conf import settings
 from django.template.loader import render_to_string
+from .email_delivery import send_transactional_email
 from .models import User
 from .tenant_context import resolve_invitation_tenant
 
@@ -22,84 +22,43 @@ def get_client_ip(request) -> str | None:
 
 # Allowed file extensions for student submissions (academic documents, code, etc.)
 ALLOWED_SUBMISSION_FILE_TYPES = [
-    "pdf", "zip", "rar", "tar", "gz",
-    "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-    "jpg", "jpeg", "png",
-    "txt", "py", "js", "html", "css", "java", "c", "cpp",
+    "pdf",
+    "zip",
+    "rar",
+    "tar",
+    "gz",
+    "doc",
+    "docx",
+    "xls",
+    "xlsx",
+    "ppt",
+    "pptx",
+    "jpg",
+    "jpeg",
+    "png",
+    "txt",
+    "py",
+    "js",
+    "html",
+    "css",
+    "java",
+    "c",
+    "cpp",
 ]
 
-# SendGrid imports
-try:
-    from sendgrid import SendGridAPIClient
-    from sendgrid.helpers.mail import Mail, Content, MimeType
 
-    SENDGRID_AVAILABLE = True
-except ImportError:
-    SENDGRID_AVAILABLE = False
-
-
-def send_email_with_sendgrid(
-    to_email: str, subject: str, plain_text: str, html_content: str = None
-) -> bool:
+def _send_email(to_email: str, subject: str, plain_text: str, html_content: str = None) -> None:
     """
-    Envía un email usando SendGrid API con soporte para HTML.
-    Retorna True si se envió exitosamente, False en caso contrario.
-    """
-    if not SENDGRID_AVAILABLE:
-        logger.warning("SendGrid no está instalado, usando Django mail backend")
-        return False
-
-    sendgrid_api_key = os.getenv("SENDGRID_API_KEY")
-    if not sendgrid_api_key:
-        logger.warning("SENDGRID_API_KEY no configurado, usando Django mail backend")
-        return False
-
-    try:
-        from_email = os.getenv(
-            "SENDGRID_FROM_EMAIL",
-            getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@aulaaldia.com"),
-        )
-
-        mail = Mail(from_email=from_email, to_emails=to_email, subject=subject)
-        mail.add_content(Content(MimeType.text, plain_text))
-        if html_content:
-            mail.add_content(Content(MimeType.html, html_content))
-
-        sg = SendGridAPIClient(sendgrid_api_key)
-        response = sg.send(mail)
-
-        if response.status_code in [200, 201, 202]:
-            logger.info("Email enviado exitosamente a %s vía SendGrid", to_email)
-            return True
-        else:
-            logger.warning("SendGrid respondió con código %s", response.status_code)
-            return False
-
-    except Exception as e:
-        logger.error("Error enviando email con SendGrid: %s", e, exc_info=True)
-        return False
-
-
-def _send_email(
-    to_email: str, subject: str, plain_text: str, html_content: str = None
-) -> None:
-    """
-    Sends an email via SendGrid with Django SMTP fallback.
+    Sends an email via configured providers with automatic failover.
     Raises RuntimeError if all providers fail.
     """
-    if send_email_with_sendgrid(to_email, subject, plain_text, html_content):
-        return
-
     try:
-        send_mail(
+        send_transactional_email(
+            to_email=to_email,
             subject=subject,
-            message=plain_text,
-            from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@localhost"),
-            recipient_list=[to_email],
-            html_message=html_content,
-            fail_silently=False,
+            plain_text=plain_text,
+            html_content=html_content,
         )
-        logger.info("Email enviado exitosamente a %s vía Django SMTP", to_email)
     except Exception as e:
         logger.error("Error enviando email a %s: %s", to_email, e, exc_info=True)
         raise RuntimeError(f"No se pudo enviar el email a {to_email}: {e}") from e
@@ -115,11 +74,7 @@ def send_verification_code_email(user: User, is_password_reset: bool = False) ->
     code = user.create_email_verification_code(code_type=code_type)
 
     if settings.DEBUG:
-        label = (
-            "RECUPERACIÓN DE CONTRASEÑA"
-            if is_password_reset
-            else "VERIFICACIÓN DE CUENTA"
-        )
+        label = "RECUPERACIÓN DE CONTRASEÑA" if is_password_reset else "VERIFICACIÓN DE CUENTA"
         logger.debug(
             "\n%s\n🔐 CÓDIGO DE %s\n%s\nEmail: %s\nCódigo: %s\nVálido por: 15 minutos\n%s",
             "=" * 50,
