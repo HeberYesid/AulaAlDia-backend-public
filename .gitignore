@@ -1,0 +1,29 @@
+# Python cache and bytecode
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+
+# Local environment files
+.env
+
+# Test and coverage artifacts
+.coverage
+.pytest_cache/
+.ruff_cache/
+htmlcov/
+coverage.xml
+
+# Local data and generated assets
+db.sqlite3
+*.sqlite3
+mediafiles/
+staticfiles/
+
+# Logs
+*.log
+
+# Editor/system files
+.vscode/
+.DS_Store

@@ -1,0 +1,12 @@
+﻿[phases.setup]
+nixPkgs = ['python313', 'python313Packages.pip', 'gcc', 'bash']
+aptPkgs = ['default-libmysqlclient-dev', 'libpq-dev', 'pkg-config']
+
+[phases.install]
+cmds = [
+    'python3 -m pip install --upgrade uv',
+    'uv sync --frozen'
+]
+
+[start]
+cmd = 'bash start.sh'
