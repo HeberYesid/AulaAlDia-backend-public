@@ -1,4 +1,4 @@
-﻿# DevTrack Backend
+﻿# AulaAlDia Backend
 
 Repositorio backend (Django + DRF) extraido desde el monorepo principal.
 
