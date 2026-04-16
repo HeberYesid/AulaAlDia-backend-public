@@ -44,6 +44,7 @@ from .academic import (
 )
 
 from .teacher_attendance import TeacherAttendanceViewSet
+from .schedules import ScheduleViewSet
 
 __all__ = [
     "SubjectViewSet",
@@ -66,4 +67,5 @@ __all__ = [
     "MyBulletinsView",
     "BulletinDetailView",
     "TeacherAttendanceViewSet",
+    "ScheduleViewSet",
 ]

@@ -437,6 +437,9 @@ class Subject(models.Model):
                 name="courses_subject_unique_tenant_code",
             )
         ]
+        indexes = [
+            models.Index(fields=["tenant", "teacher", "course"]),
+        ]
 
     @staticmethod
     def build_internal_code(subject_id: int) -> str:
@@ -650,6 +653,75 @@ class Enrollment(models.Model):
             "justified_absences": justified_absences,
             "unjustified_absences": unjustified_absences,
         }
+
+
+class ScheduleSlot(models.Model):
+    class DayOfWeek(models.IntegerChoices):
+        MONDAY = 0, "Lunes"
+        TUESDAY = 1, "Martes"
+        WEDNESDAY = 2, "Miércoles"
+        THURSDAY = 3, "Jueves"
+        FRIDAY = 4, "Viernes"
+        SATURDAY = 5, "Sábado"
+        SUNDAY = 6, "Domingo"
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="schedule_slots",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.CASCADE,
+        related_name="schedule_slots",
+    )
+    academic_period = models.ForeignKey(
+        AcademicPeriod,
+        on_delete=models.CASCADE,
+        related_name="schedule_slots",
+    )
+    day_of_week = models.PositiveSmallIntegerField(choices=DayOfWeek.choices)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_schedule_slots",
+    )
+    updated_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="updated_schedule_slots",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Franja Horaria"
+        verbose_name_plural = "Franjas Horarias"
+        ordering = ["day_of_week", "start_time", "id"]
+        constraints = [
+            models.CheckConstraint(
+                check=models.Q(start_time__lt=models.F("end_time")),
+                name="courses_schedule_slot_valid_time_range",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["tenant", "academic_period", "day_of_week", "start_time", "end_time"]
+            ),
+            models.Index(fields=["tenant", "academic_period", "subject", "day_of_week"]),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"{self.subject.code} · {self.get_day_of_week_display()} "
+            f"{self.start_time.strftime('%H:%M')}-{self.end_time.strftime('%H:%M')}"
+        )
 
 
 class Exercise(models.Model):

@@ -24,10 +24,16 @@ from .models import (
     TeacherAttendanceShift,
     CalendarEvent,
     Announcement,
+    ScheduleSlot,
     validate_grade_value_for_tenant,
 )
 from .models_curriculum import Course, CourseSubject
 from .services_bulletins_official import can_download_official_pdf, get_financial_hold_message
+from .services_schedules import (
+    AcademicPeriodRequired,
+    InvalidTimeRange,
+    validate_schedule_conflicts,
+)
 
 from notifications.models import Notification
 from .validators import (
@@ -2187,3 +2193,141 @@ class TeacherAttendanceAdminFilterSerializer(serializers.Serializer):
                 {"date_to": "La fecha final debe ser mayor o igual a la fecha inicial."}
             )
         return attrs
+
+
+class ScheduleSlotSerializer(serializers.ModelSerializer):
+    subject_name = serializers.CharField(source="subject.name", read_only=True)
+    subject_code = serializers.CharField(source="subject.code", read_only=True)
+    teacher_id = serializers.IntegerField(source="subject.teacher_id", read_only=True)
+    teacher_name = serializers.SerializerMethodField()
+    academic_period_label = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ScheduleSlot
+        fields = [
+            "id",
+            "tenant",
+            "subject",
+            "subject_name",
+            "subject_code",
+            "teacher_id",
+            "teacher_name",
+            "academic_period",
+            "academic_period_label",
+            "day_of_week",
+            "start_time",
+            "end_time",
+            "created_by",
+            "updated_by",
+            "created_at",
+            "updated_at",
+        ]
+        extra_kwargs = {
+            "academic_period": {"required": False},
+        }
+        read_only_fields = [
+            "tenant",
+            "subject_name",
+            "subject_code",
+            "teacher_id",
+            "teacher_name",
+            "academic_period_label",
+            "created_by",
+            "updated_by",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_teacher_name(self, obj):
+        teacher = getattr(obj.subject, "teacher", None)
+        if teacher is None:
+            return ""
+        full_name = f"{teacher.first_name} {teacher.last_name}".strip()
+        return full_name or teacher.email
+
+    def get_academic_period_label(self, obj):
+        return str(obj.academic_period)
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        active_tenant = resolve_active_tenant(request, request.user) if request else None
+
+        if active_tenant is None:
+            raise serializers.ValidationError(
+                {
+                    "detail": "No hay una institución activa para gestionar horarios.",
+                    "error_code": "PERMISSION_DENIED",
+                }
+            )
+
+        subject = attrs.get("subject", getattr(self.instance, "subject", None))
+        academic_period = attrs.get(
+            "academic_period", getattr(self.instance, "academic_period", None)
+        )
+        day_of_week = attrs.get("day_of_week", getattr(self.instance, "day_of_week", None))
+        start_time = attrs.get("start_time", getattr(self.instance, "start_time", None))
+        end_time = attrs.get("end_time", getattr(self.instance, "end_time", None))
+
+        if subject is None:
+            raise serializers.ValidationError({"subject": "Este campo es obligatorio."})
+
+        if academic_period is None:
+            raise AcademicPeriodRequired()
+
+        if active_tenant and subject.tenant_id != active_tenant.id:
+            raise serializers.ValidationError(
+                {"subject": "La materia debe pertenecer a la institución activa."}
+            )
+
+        if active_tenant and academic_period.tenant_id != active_tenant.id:
+            raise serializers.ValidationError(
+                {
+                    "academic_period": (
+                        "El período académico debe pertenecer a la institución activa."
+                    )
+                }
+            )
+
+        if day_of_week is None or day_of_week < 0 or day_of_week > 6:
+            raise serializers.ValidationError(
+                {"day_of_week": "El día debe estar entre 0 (lunes) y 6 (domingo)."}
+            )
+
+        try:
+            validate_schedule_conflicts(
+                tenant=active_tenant,
+                subject=subject,
+                academic_period=academic_period,
+                day_of_week=day_of_week,
+                start_time=start_time,
+                end_time=end_time,
+                exclude_schedule_slot_id=getattr(self.instance, "id", None),
+            )
+        except InvalidTimeRange:
+            raise
+
+        return attrs
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+        active_tenant = resolve_active_tenant(request, request.user) if request else None
+        validated_data["tenant"] = active_tenant
+        validated_data["created_by"] = request.user if request else None
+        validated_data["updated_by"] = request.user if request else None
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        request = self.context.get("request")
+        if request and request.user:
+            validated_data["updated_by"] = request.user
+        return super().update(instance, validated_data)
+
+
+class StudentWeeklyQuerySerializer(serializers.Serializer):
+    student_id = serializers.IntegerField(required=False)
+    academic_period_id = serializers.IntegerField(required=False)
+
+
+class TeacherDailyQuerySerializer(serializers.Serializer):
+    date = serializers.DateField(required=True)
+    academic_period_id = serializers.IntegerField(required=False)

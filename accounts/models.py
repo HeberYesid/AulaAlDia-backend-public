@@ -234,6 +234,11 @@ class Tenant(models.Model):
         validators=[HEX_COLOR_VALIDATOR],
         help_text="Color acento de marca en formato HEX (#RRGGBB).",
     )
+    timezone = models.CharField(
+        max_length=64,
+        default="America/Bogota",
+        help_text="Timezone institucional IANA usada como fuente de verdad para horarios.",
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,

@@ -141,19 +141,13 @@ def _validate_invitation_registration(attrs, request, invitation_model):
         .first()
     )
     if invitation is None:
-        raise serializers.ValidationError(
-            {"invitation_code": "Código de invitación inválido."}
-        )
+        raise serializers.ValidationError({"invitation_code": "Código de invitación inválido."})
 
     if invitation.used:
-        raise serializers.ValidationError(
-            {"invitation_code": "Este código ya ha sido utilizado."}
-        )
+        raise serializers.ValidationError({"invitation_code": "Este código ya ha sido utilizado."})
 
     if not invitation.is_valid():
-        raise serializers.ValidationError(
-            {"invitation_code": "Este código ha expirado."}
-        )
+        raise serializers.ValidationError({"invitation_code": "Este código ha expirado."})
 
     if invitation.email.lower() != email:
         raise serializers.ValidationError(
@@ -173,11 +167,7 @@ def _validate_invitation_registration(attrs, request, invitation_model):
     request_tenant = resolve_request_tenant(request)
     if request_tenant and request_tenant.id != tenant.id:
         raise serializers.ValidationError(
-            {
-                "invitation_code": (
-                    "Esta invitación pertenece a otra institución activa."
-                )
-            }
+            {"invitation_code": ("Esta invitación pertenece a otra institución activa.")}
         )
 
     if invitation_model is TutorInvitationCode:
@@ -190,10 +180,7 @@ def _validate_invitation_registration(attrs, request, invitation_model):
                 }
             )
 
-        if (
-            invitation.student.tutor_id
-            and invitation.student.tutor.email.lower() != email
-        ):
+        if invitation.student.tutor_id and invitation.student.tutor.email.lower() != email:
             raise serializers.ValidationError(
                 {"invitation_code": ("El estudiante ya tiene un acudiente asociado.")}
             )
@@ -277,9 +264,7 @@ class UserSerializer(serializers.ModelSerializer):
     is_active = serializers.BooleanField(read_only=True)
     is_global_admin = serializers.BooleanField(read_only=True)
     support_access_expires_at = serializers.DateTimeField(read_only=True)
-    active_tenant_id = serializers.UUIDField(
-        source="active_tenant.public_id", read_only=True
-    )
+    active_tenant_id = serializers.UUIDField(source="active_tenant.public_id", read_only=True)
     tutor_email = serializers.EmailField(source="tutor.email", read_only=True)
     tutor_name = serializers.SerializerMethodField()
 
@@ -313,12 +298,8 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class RegisterSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(
-        write_only=True, validators=[validate_password_strength]
-    )
-    role = serializers.ChoiceField(
-        choices=[User.Roles.STUDENT], default=User.Roles.STUDENT
-    )
+    password = serializers.CharField(write_only=True, validators=[validate_password_strength])
+    role = serializers.ChoiceField(choices=[User.Roles.STUDENT], default=User.Roles.STUDENT)
     legal_acceptance = serializers.BooleanField(write_only=True, required=True)
     turnstile_token = serializers.CharField(write_only=True, required=True)
 
@@ -372,9 +353,7 @@ class LoginSerializer(serializers.Serializer):
                     "ip": client_ip,
                 },
             )
-            raise AuthenticationFailed(
-                "Credenciales inválidas.", code="invalid_credentials"
-            )
+            raise AuthenticationFailed("Credenciales inválidas.", code="invalid_credentials")
 
         if not user.check_password(password):
             audit_logger.warning(
@@ -387,9 +366,7 @@ class LoginSerializer(serializers.Serializer):
                     "ip": client_ip,
                 },
             )
-            raise AuthenticationFailed(
-                "Credenciales inválidas.", code="invalid_credentials"
-            )
+            raise AuthenticationFailed("Credenciales inválidas.", code="invalid_credentials")
 
         clear_failed_login_attempts(email, client_ip)
 
@@ -435,9 +412,7 @@ class LoginSerializer(serializers.Serializer):
                 tenant=active_tenant,
                 action=TenantAccessAudit.Action.LOGIN,
                 ip_address=client_ip,
-                user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000]
-                if request
-                else "",
+                user_agent=request.META.get("HTTP_USER_AGENT", "")[:1000] if request else "",
             )
 
         token_data = issue_tenant_scoped_tokens(user, active_tenant)
@@ -491,9 +466,7 @@ class TenantTokenRefreshSerializer(TokenRefreshSerializer):
         access_token = refresh.access_token
         access_token["tenant_id"] = effective_claim
         data["access"] = str(access_token)
-        data["active_tenant_id"] = (
-            None if effective_claim == NULL_TENANT_CLAIM else effective_claim
-        )
+        data["active_tenant_id"] = None if effective_claim == NULL_TENANT_CLAIM else effective_claim
 
         return data
 
@@ -537,9 +510,7 @@ class ResendCodeSerializer(serializers.Serializer):
 
 
 class RegisterTeacherSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(
-        write_only=True, validators=[validate_password_strength]
-    )
+    password = serializers.CharField(write_only=True, validators=[validate_password_strength])
     invitation_code = serializers.CharField(write_only=True, required=True)
     legal_acceptance = serializers.BooleanField(write_only=True, required=True)
     turnstile_token = serializers.CharField(write_only=True, required=True)
@@ -565,9 +536,7 @@ class RegisterTeacherSerializer(serializers.ModelSerializer):
 
 
 class RegisterTutorSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(
-        write_only=True, validators=[validate_password_strength]
-    )
+    password = serializers.CharField(write_only=True, validators=[validate_password_strength])
     invitation_code = serializers.CharField(write_only=True, required=True)
     legal_acceptance = serializers.BooleanField(write_only=True, required=True)
     turnstile_token = serializers.CharField(write_only=True, required=True)
@@ -638,9 +607,7 @@ class ContactMessageSerializer(serializers.Serializer):
     legal_acceptance = serializers.BooleanField(
         required=True,
         error_messages={
-            "required": (
-                "Debes aceptar el tratamiento de datos personales para enviar el mensaje"
-            )
+            "required": ("Debes aceptar el tratamiento de datos personales para enviar el mensaje")
         },
     )
 
@@ -668,13 +635,9 @@ class ContactMessageSerializer(serializers.Serializer):
         """Validar longitud del mensaje"""
         value = value.strip()
         if len(value) < 10:
-            raise serializers.ValidationError(
-                "El mensaje debe tener al menos 10 caracteres"
-            )
+            raise serializers.ValidationError("El mensaje debe tener al menos 10 caracteres")
         if len(value) > 2000:
-            raise serializers.ValidationError(
-                "El mensaje no puede exceder 2000 caracteres"
-            )
+            raise serializers.ValidationError("El mensaje no puede exceder 2000 caracteres")
         return value
 
     def validate_legal_acceptance(self, value):
@@ -709,9 +672,7 @@ class WaitlistEntrySerializer(serializers.Serializer):
         if not name:
             raise serializers.ValidationError("El nombre no puede estar vacío.")
         if len(name) < 2:
-            raise serializers.ValidationError(
-                "El nombre debe tener al menos 2 caracteres."
-            )
+            raise serializers.ValidationError("El nombre debe tener al menos 2 caracteres.")
         return name
 
     def validate_email(self, value):
@@ -824,18 +785,15 @@ class CreateTenantSerializer(serializers.Serializer):
 class TenantMembershipSerializer(serializers.ModelSerializer):
     tenant_id = serializers.UUIDField(source="public_id", read_only=True)
     tenant_name = serializers.CharField(source="name", read_only=True)
-    tenant_display_name = serializers.CharField(
-        source="effective_display_name", read_only=True
-    )
+    tenant_display_name = serializers.CharField(source="effective_display_name", read_only=True)
     tenant_slug = serializers.CharField(source="slug", read_only=True)
     tenant_status = serializers.CharField(source="status", read_only=True)
     tenant_plan = serializers.CharField(source="plan", read_only=True)
-    tenant_sidebar_logo_url = serializers.CharField(
-        source="sidebar_logo_url", read_only=True
-    )
+    tenant_sidebar_logo_url = serializers.CharField(source="sidebar_logo_url", read_only=True)
     tenant_favicon_url = serializers.CharField(source="favicon_url", read_only=True)
     tenant_primary_color = serializers.CharField(source="primary_color", read_only=True)
     tenant_accent_color = serializers.CharField(source="accent_color", read_only=True)
+    tenant_timezone = serializers.CharField(source="timezone", read_only=True)
     max_subjects = serializers.IntegerField(read_only=True)
     max_students = serializers.IntegerField(read_only=True)
     max_teachers = serializers.IntegerField(read_only=True)
@@ -856,6 +814,7 @@ class TenantMembershipSerializer(serializers.ModelSerializer):
             "tenant_favicon_url",
             "tenant_primary_color",
             "tenant_accent_color",
+            "tenant_timezone",
             "max_subjects",
             "max_students",
             "max_teachers",
@@ -872,9 +831,7 @@ class TenantMembershipSerializer(serializers.ModelSerializer):
 
     def get_is_active(self, tenant):
         user = self.context.get("user")
-        return bool(
-            user and user.is_active and getattr(user, "tenant_id", None) == tenant.id
-        )
+        return bool(user and user.is_active and getattr(user, "tenant_id", None) == tenant.id)
 
 
 class TenantCommercialConfigSerializer(serializers.ModelSerializer):
@@ -901,9 +858,7 @@ class TenantCommercialConfigSerializer(serializers.ModelSerializer):
 
 
 class UpdateTenantBrandingSerializer(serializers.Serializer):
-    display_name = serializers.CharField(
-        max_length=180, required=False, allow_blank=True
-    )
+    display_name = serializers.CharField(max_length=180, required=False, allow_blank=True)
     sidebar_logo_url = serializers.URLField(required=False, allow_blank=True)
     favicon_url = serializers.URLField(required=False, allow_blank=True)
     primary_color = serializers.RegexField(
@@ -923,24 +878,16 @@ class UpdateTenantBrandingSerializer(serializers.Serializer):
     def validate(self, attrs):
         if not attrs:
             raise serializers.ValidationError(
-                {
-                    "detail": "Debes enviar al menos un campo de branding para actualizar."
-                }
+                {"detail": "Debes enviar al menos un campo de branding para actualizar."}
             )
         return attrs
 
 
 class UpdateTenantCommercialSerializer(serializers.Serializer):
     plan = serializers.ChoiceField(choices=Tenant.Plan.choices, required=False)
-    max_subjects = serializers.IntegerField(
-        required=False, allow_null=True, min_value=0
-    )
-    max_students = serializers.IntegerField(
-        required=False, allow_null=True, min_value=0
-    )
-    max_teachers = serializers.IntegerField(
-        required=False, allow_null=True, min_value=0
-    )
+    max_subjects = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    max_students = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    max_teachers = serializers.IntegerField(required=False, allow_null=True, min_value=0)
     max_members = serializers.IntegerField(required=False, allow_null=True, min_value=0)
     reset_to_plan_defaults = serializers.BooleanField(required=False, default=False)
     reason = serializers.CharField(min_length=10, max_length=500)
@@ -960,9 +907,7 @@ class UpdateTenantCommercialSerializer(serializers.Serializer):
 
         if not touched_fields and not attrs.get("reset_to_plan_defaults", False):
             raise serializers.ValidationError(
-                {
-                    "detail": "Debes enviar al menos plan, una cuota o reset_to_plan_defaults=true."
-                }
+                {"detail": "Debes enviar al menos plan, una cuota o reset_to_plan_defaults=true."}
             )
 
         return attrs
@@ -1009,9 +954,7 @@ class TenantOperationAuditSerializer(serializers.ModelSerializer):
 class SupportAccessSessionSerializer(serializers.Serializer):
     action = serializers.ChoiceField(choices=["ACTIVATE", "REVOKE"])
     reason = serializers.CharField(min_length=10, max_length=500)
-    duration_minutes = serializers.IntegerField(
-        required=False, min_value=1, max_value=240
-    )
+    duration_minutes = serializers.IntegerField(required=False, min_value=1, max_value=240)
 
     def validate_reason(self, value):
         return value.strip()
@@ -1038,11 +981,7 @@ class SupportAccessSessionSerializer(serializers.Serializer):
 
         if action == "ACTIVATE" and duration_minutes and duration_minutes > max_minutes:
             raise serializers.ValidationError(
-                {
-                    "duration_minutes": [
-                        f"La duración máxima permitida es {max_minutes} minutos."
-                    ]
-                }
+                {"duration_minutes": [f"La duración máxima permitida es {max_minutes} minutos."]}
             )
 
         return attrs

@@ -22,6 +22,7 @@ from .views import (
     MyBulletinsView,
     BulletinDetailView,
     TeacherAttendanceViewSet,
+    ScheduleViewSet,
 )
 
 from .views.academic import (
@@ -64,6 +65,7 @@ router.register(
 router.register(r"school-years", SchoolYearViewSet, basename="school-year")
 router.register(r"academic-periods", AcademicPeriodViewSet, basename="academic-period")
 router.register(r"teacher-attendance", TeacherAttendanceViewSet, basename="teacher-attendance")
+router.register(r"schedules", ScheduleViewSet, basename="schedule")
 
 # Nuevos endpoints (mallas y cursos)
 router.register(r"grade-levels", GradeLevelViewSet, basename="grade-level")
