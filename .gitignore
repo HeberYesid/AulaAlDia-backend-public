@@ -27,3 +27,6 @@ staticfiles/
 # Editor/system files
 .vscode/
 .DS_Store
+
+# Local agent artifacts
+.atl/
