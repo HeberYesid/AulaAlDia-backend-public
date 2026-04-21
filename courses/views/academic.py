@@ -1,11 +1,12 @@
 """Academic period and bulletin views."""
 
 import os
+from collections import defaultdict
 
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q, Sum
 from django.http import FileResponse
 
 from rest_framework import viewsets, permissions, status, decorators, views
@@ -19,6 +20,7 @@ from courses.models import (
     Exercise,
     StudentExerciseResult,
     Enrollment,
+    Absence,
     Bulletin,
     Observation,
     BulletinEntry,
@@ -37,6 +39,7 @@ from courses.permissions import IsAdmin
 from courses.services_bulletins_official import (
     BulletinStateError,
     approve_bulletin,
+    build_financial_hold_lookup,
     can_download_official_pdf,
     ensure_official_pdf,
     issue_bulletin,
@@ -107,74 +110,215 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         elif not _is_global_support_user(request.user):
             results_qs = results_qs.none()
 
-        enrollment_ids = results_qs.values_list("enrollment_id", flat=True).distinct()
-        enrollments = (
+        enrollment_ids = list(results_qs.values_list("enrollment_id", flat=True).distinct())
+        enrollments = list(
             Enrollment.objects.filter(id__in=enrollment_ids)
             .select_related("student", "subject", "course_subject")
             .order_by("student_id", "id")
         )
 
         bulletins_created = 0
-        student_ids_with_bulletin = set()
+        student_ids_with_bulletin = {enrollment.student_id for enrollment in enrollments}
 
         with transaction.atomic():
             period.is_closed = True
             period.closed_at = timezone.now()
             period.save(update_fields=["is_closed", "closed_at"])
 
-            for enrollment in enrollments:
-                student = enrollment.student
+            if enrollments:
+                tenant_by_student = {}
+                for enrollment in enrollments:
+                    tenant_by_student.setdefault(enrollment.student_id, enrollment.tenant)
 
-                bulletin, created = Bulletin.objects.get_or_create(
-                    student=student,
-                    academic_period=period,
-                    defaults={"tenant": enrollment.tenant},
+                bulletin_by_student = {
+                    bulletin.student_id: bulletin
+                    for bulletin in Bulletin.objects.filter(
+                        academic_period=period,
+                        student_id__in=student_ids_with_bulletin,
+                    )
+                }
+                missing_student_ids = student_ids_with_bulletin - set(bulletin_by_student.keys())
+
+                if missing_student_ids:
+                    missing_bulletins = [
+                        Bulletin(
+                            student_id=student_id,
+                            academic_period=period,
+                            tenant=tenant_by_student[student_id],
+                        )
+                        for student_id in missing_student_ids
+                    ]
+                    Bulletin.objects.bulk_create(missing_bulletins, ignore_conflicts=True)
+                    bulletins_created = len(missing_bulletins)
+
+                    bulletin_by_student.update(
+                        {
+                            bulletin.student_id: bulletin
+                            for bulletin in Bulletin.objects.filter(
+                                academic_period=period,
+                                student_id__in=missing_student_ids,
+                            )
+                        }
+                    )
+
+                result_rows = StudentExerciseResult.objects.filter(
+                    exercise__academic_period=period,
+                    enrollment_id__in=enrollment_ids,
+                ).values("enrollment_id").annotate(
+                    graded_count=Count("id", filter=Q(score__isnull=False)),
+                    submitted_count=Count(
+                        "id",
+                        filter=Q(status=StudentExerciseResult.Status.SUBMITTED),
+                    ),
+                    score_sum=Sum("score", filter=Q(score__isnull=False)),
                 )
-                if created:
-                    bulletins_created += 1
+                result_stats_by_enrollment = {
+                    row["enrollment_id"]: row for row in result_rows
+                }
 
-                period_stats = enrollment.stats(academic_period=period)
-
-                obs_qs = Observation.objects.filter(student=student)
-                if enrollment.subject_id:
-                    obs_qs = obs_qs.filter(subject_id=enrollment.subject_id)
-                elif enrollment.course_subject_id:
-                    obs_qs = obs_qs.filter(course_subject_id=enrollment.course_subject_id)
-                else:
-                    obs_qs = obs_qs.none()
-
+                absence_rows_qs = Absence.objects.filter(enrollment_id__in=enrollment_ids)
                 if period.start_date:
-                    obs_qs = obs_qs.filter(occurred_on__gte=period.start_date)
-                else:
-                    obs_qs = obs_qs.filter(occurred_on__gte=period.created_at.date())
-
+                    absence_rows_qs = absence_rows_qs.filter(date__gte=period.start_date)
                 if period.end_date:
-                    obs_qs = obs_qs.filter(occurred_on__lte=period.end_date)
+                    absence_rows_qs = absence_rows_qs.filter(date__lte=period.end_date)
                 elif period.closed_at:
-                    obs_qs = obs_qs.filter(occurred_on__lte=period.closed_at.date())
+                    absence_rows_qs = absence_rows_qs.filter(date__lte=period.closed_at.date())
 
-                observations_summary = "\n".join(
-                    f"[{obs.get_category_display()}] {obs.title}: {obs.description}"
-                    for obs in obs_qs.order_by("created_at")
+                absence_rows = absence_rows_qs.values("enrollment_id").annotate(
+                    total_absences=Count("id"),
+                    justified_absences=Count("id", filter=Q(justified=True)),
+                )
+                absence_by_enrollment = {
+                    row["enrollment_id"]: row for row in absence_rows
+                }
+
+                subject_ids = {enrollment.subject_id for enrollment in enrollments if enrollment.subject_id}
+                course_subject_ids = {
+                    enrollment.course_subject_id
+                    for enrollment in enrollments
+                    if enrollment.course_subject_id
+                }
+                observations_by_scope = defaultdict(list)
+
+                if subject_ids or course_subject_ids:
+                    observations_qs = Observation.objects.filter(
+                        student_id__in=student_ids_with_bulletin
+                    )
+                    if subject_ids and course_subject_ids:
+                        observations_qs = observations_qs.filter(
+                            Q(subject_id__in=subject_ids)
+                            | Q(course_subject_id__in=course_subject_ids)
+                        )
+                    elif subject_ids:
+                        observations_qs = observations_qs.filter(subject_id__in=subject_ids)
+                    else:
+                        observations_qs = observations_qs.filter(
+                            course_subject_id__in=course_subject_ids
+                        )
+
+                    if period.start_date:
+                        observations_qs = observations_qs.filter(occurred_on__gte=period.start_date)
+                    else:
+                        observations_qs = observations_qs.filter(
+                            occurred_on__gte=timezone.localdate(period.created_at)
+                        )
+
+                    if period.end_date:
+                        observations_qs = observations_qs.filter(occurred_on__lte=period.end_date)
+                    elif period.closed_at:
+                        observations_qs = observations_qs.filter(
+                            occurred_on__lte=period.closed_at.date()
+                        )
+
+                    category_labels = dict(Observation.Category.choices)
+                    for observation in observations_qs.order_by("created_at"):
+                        if observation.subject_id:
+                            scope_key = (observation.student_id, observation.subject_id, None)
+                        elif observation.course_subject_id:
+                            scope_key = (
+                                observation.student_id,
+                                None,
+                                observation.course_subject_id,
+                            )
+                        else:
+                            continue
+
+                        category_label = category_labels.get(
+                            observation.category,
+                            observation.category,
+                        )
+                        observations_by_scope[scope_key].append(
+                            f"[{category_label}] {observation.title}: {observation.description}"
+                        )
+
+                existing_entry_pairs = set(
+                    BulletinEntry.objects.filter(
+                        bulletin__academic_period=period,
+                        enrollment_id__in=enrollment_ids,
+                    ).values_list("bulletin_id", "enrollment_id")
                 )
 
-                BulletinEntry.objects.get_or_create(
-                    bulletin=bulletin,
-                    enrollment=enrollment,
-                    defaults={
-                        "tenant": enrollment.tenant,
-                        "grade": period_stats["grade"],
-                        "average_score": period_stats["average_score"],
-                        "graded_count": period_stats["graded_count"],
-                        "submitted_count": period_stats["submitted_count"],
-                        "total_exercises": period_stats["total_exercises"],
-                        "observations_summary": observations_summary,
-                        "absence_count": period_stats.get("total_absences", 0),
-                        "unjustified_absence_count": period_stats.get("unjustified_absences", 0),
-                    },
-                )
+                entries_to_create = []
+                for enrollment in enrollments:
+                    bulletin = bulletin_by_student.get(enrollment.student_id)
+                    if bulletin is None:
+                        continue
 
-                student_ids_with_bulletin.add(student.id)
+                    entry_pair = (bulletin.id, enrollment.id)
+                    if entry_pair in existing_entry_pairs:
+                        continue
+
+                    result_stats = result_stats_by_enrollment.get(enrollment.id, {})
+                    graded_count = int(result_stats.get("graded_count") or 0)
+                    submitted_count = int(result_stats.get("submitted_count") or 0)
+                    score_sum = result_stats.get("score_sum")
+                    average_score = (
+                        round(float(score_sum) / graded_count, 2)
+                        if graded_count > 0 and score_sum is not None
+                        else 0.0
+                    )
+
+                    absence_stats = absence_by_enrollment.get(enrollment.id, {})
+                    total_absences = int(absence_stats.get("total_absences") or 0)
+                    justified_absences = int(absence_stats.get("justified_absences") or 0)
+                    unjustified_absences = max(total_absences - justified_absences, 0)
+
+                    if enrollment.subject_id:
+                        observation_key = (enrollment.student_id, enrollment.subject_id, None)
+                    elif enrollment.course_subject_id:
+                        observation_key = (
+                            enrollment.student_id,
+                            None,
+                            enrollment.course_subject_id,
+                        )
+                    else:
+                        observation_key = (enrollment.student_id, None, None)
+                    observations_summary = "\n".join(
+                        observations_by_scope.get(observation_key, [])
+                    )
+
+                    entries_to_create.append(
+                        BulletinEntry(
+                            bulletin=bulletin,
+                            enrollment=enrollment,
+                            tenant=enrollment.tenant,
+                            grade=(
+                                float(enrollment.manual_final_grade)
+                                if enrollment.manual_final_grade is not None
+                                else 0.0
+                            ),
+                            average_score=average_score,
+                            graded_count=graded_count,
+                            submitted_count=submitted_count,
+                            total_exercises=graded_count,
+                            observations_summary=observations_summary,
+                            absence_count=total_absences,
+                            unjustified_absence_count=unjustified_absences,
+                        )
+                    )
+
+                if entries_to_create:
+                    BulletinEntry.objects.bulk_create(entries_to_create, batch_size=500)
 
             notifs = [
                 NotifModel(
@@ -497,10 +641,14 @@ class AdminBulletinsView(views.APIView):
             "student__email",
         ).distinct()
 
+        financial_hold_pairs = build_financial_hold_lookup(bulletins=bulletin_qs)
         serializer = AdminBulletinListSerializer(
             bulletin_qs,
             many=True,
-            context={"request": request},
+            context={
+                "request": request,
+                "financial_hold_pairs": financial_hold_pairs,
+            },
         )
         return Response({"bulletins": serializer.data})
 
@@ -709,7 +857,15 @@ class MyBulletinsView(views.APIView):
         if year:
             qs = qs.filter(academic_period__year=year)
 
-        serializer = BulletinListSerializer(qs, many=True, context={"request": request})
+        financial_hold_pairs = build_financial_hold_lookup(bulletins=qs)
+        serializer = BulletinListSerializer(
+            qs,
+            many=True,
+            context={
+                "request": request,
+                "financial_hold_pairs": financial_hold_pairs,
+            },
+        )
         return Response({"bulletins": serializer.data})
 
 

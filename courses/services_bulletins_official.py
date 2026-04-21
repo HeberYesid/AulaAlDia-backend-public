@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from django.core.files.base import ContentFile
+from django.db.models import Q
 from django.utils import timezone
 
 from courses.models import Bulletin, StudentFinancialHold
@@ -8,6 +9,9 @@ from courses.models import Bulletin, StudentFinancialHold
 
 class BulletinStateError(ValueError):
     pass
+
+
+FINANCIAL_HOLD_ACTIVE_MESSAGE = "Tu institución reporta un bloqueo por deuda financiera activa."
 
 
 def has_active_financial_hold(*, student, tenant) -> bool:
@@ -31,14 +35,59 @@ def has_active_financial_hold(*, student, tenant) -> bool:
     )
 
 
-def get_financial_hold_message(*, student, tenant) -> str | None:
-    if not has_active_financial_hold(student=student, tenant=tenant):
+def financial_hold_message_for_state(*, has_active_hold: bool) -> str | None:
+    if not has_active_hold:
         return None
-    return "Tu institución reporta un bloqueo por deuda financiera activa."
+    return FINANCIAL_HOLD_ACTIVE_MESSAGE
+
+
+def get_financial_hold_message(*, student, tenant) -> str | None:
+    return financial_hold_message_for_state(
+        has_active_hold=has_active_financial_hold(student=student, tenant=tenant)
+    )
+
+
+def build_financial_hold_lookup(*, bulletins, now=None) -> set[tuple[int, int]]:
+    """
+    Build a tenant/student lookup for active financial holds for a bulletin collection.
+
+    Returns a set of `(tenant_id, student_id)` tuples with an active hold.
+    """
+    if bulletins is None:
+        return set()
+
+    if hasattr(bulletins, "values_list"):
+        pairs = list(bulletins.values_list("tenant_id", "student_id"))
+    else:
+        pairs = [(item.tenant_id, item.student_id) for item in bulletins]
+
+    if not pairs:
+        return set()
+
+    tenant_ids = {tenant_id for tenant_id, _ in pairs if tenant_id is not None}
+    student_ids = {student_id for _, student_id in pairs if student_id is not None}
+    if not tenant_ids or not student_ids:
+        return set()
+
+    current_time = now or timezone.now()
+    active_pairs = StudentFinancialHold.objects.filter(
+        tenant_id__in=tenant_ids,
+        student_id__in=student_ids,
+        is_active=True,
+        starts_at__lte=current_time,
+    ).filter(
+        Q(ends_at__isnull=True) | Q(ends_at__gt=current_time)
+    )
+
+    return set(active_pairs.values_list("tenant_id", "student_id"))
 
 
 def can_download_official_pdf(
-    *, user, bulletin: Bulletin, allow_admin_override: bool
+    *,
+    user,
+    bulletin: Bulletin,
+    allow_admin_override: bool,
+    has_active_hold: bool | None = None,
 ) -> tuple[bool, str | None]:
     if bulletin.official_status != Bulletin.OfficialStatus.ISSUED:
         return False, "El boletín oficial aún no fue emitido."
@@ -46,7 +95,11 @@ def can_download_official_pdf(
     if allow_admin_override and getattr(user, "role", None) == "ADMIN":
         return True, None
 
-    hold_message = get_financial_hold_message(student=bulletin.student, tenant=bulletin.tenant)
+    if has_active_hold is None:
+        hold_message = get_financial_hold_message(student=bulletin.student, tenant=bulletin.tenant)
+    else:
+        hold_message = financial_hold_message_for_state(has_active_hold=has_active_hold)
+
     if hold_message:
         return False, hold_message
 

@@ -60,3 +60,8 @@ class TestMessageModel:
 
         assert str(student_user) in str(message)
         assert str(message.created_at) in str(message)
+
+    def test_message_has_timeline_index(self):
+        """Message model should have a composite index for conversation timeline queries."""
+        index_fields = {tuple(index.fields) for index in Message._meta.indexes}
+        assert ("conversation", "created_at") in index_fields

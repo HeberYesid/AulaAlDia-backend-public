@@ -52,6 +52,12 @@ class Message(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+        indexes = [
+            models.Index(
+                fields=["conversation", "created_at"],
+                name="messaging_m_convers_bf9d35_idx",
+            ),
+        ]
         verbose_name = "Mensaje"
         verbose_name_plural = "Mensajes"
 

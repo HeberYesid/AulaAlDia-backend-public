@@ -81,7 +81,12 @@ class TeacherAttendanceViewSet(TenantOperationAuditMixin, viewsets.ReadOnlyModel
         else:
             queryset = queryset.order_by("-check_in_at", "-id")
 
-        data = TeacherAttendanceShiftSerializer(queryset, many=True).data
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        data = self.get_serializer(queryset, many=True).data
         return Response(data)
 
     @decorators.action(detail=False, methods=["get"], url_path="current")
@@ -145,7 +150,12 @@ class TeacherAttendanceViewSet(TenantOperationAuditMixin, viewsets.ReadOnlyModel
         else:
             queryset = queryset.order_by("-check_in_at", "-id")
 
-        data = TeacherAttendanceShiftSerializer(queryset, many=True).data
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        data = self.get_serializer(queryset, many=True).data
         return Response(data)
 
     @decorators.action(detail=False, methods=["post"], url_path="check-in")

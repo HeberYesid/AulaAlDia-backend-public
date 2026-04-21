@@ -28,7 +28,11 @@ from .models import (
     validate_grade_value_for_tenant,
 )
 from .models_curriculum import Course, CourseSubject
-from .services_bulletins_official import can_download_official_pdf, get_financial_hold_message
+from .services_bulletins_official import (
+    can_download_official_pdf,
+    financial_hold_message_for_state,
+    get_financial_hold_message,
+)
 from .services_schedules import (
     AcademicPeriodRequired,
     InvalidTimeRange,
@@ -1930,7 +1934,26 @@ class BulletinEntrySerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class BulletinSerializer(serializers.ModelSerializer):
+class _BulletinHoldContextMixin:
+    def _hold_lookup(self):
+        return self.context.get("financial_hold_pairs")
+
+    def _has_active_hold(self, obj):
+        hold_lookup = self._hold_lookup()
+        if hold_lookup is None:
+            return bool(get_financial_hold_message(student=obj.student, tenant=obj.tenant))
+        return (obj.tenant_id, obj.student_id) in hold_lookup
+
+    def _hold_message(self, obj):
+        hold_lookup = self._hold_lookup()
+        if hold_lookup is None:
+            return get_financial_hold_message(student=obj.student, tenant=obj.tenant)
+        return financial_hold_message_for_state(
+            has_active_hold=(obj.tenant_id, obj.student_id) in hold_lookup
+        )
+
+
+class BulletinSerializer(_BulletinHoldContextMixin, serializers.ModelSerializer):
     entries = BulletinEntrySerializer(many=True, read_only=True)
     period_label = serializers.SerializerMethodField()
     year = serializers.IntegerField(source="academic_period.year", read_only=True)
@@ -1989,10 +2012,12 @@ class BulletinSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if request is None or getattr(request, "user", None) is None:
             return False, None
+        has_active_hold = self._has_active_hold(obj)
         return can_download_official_pdf(
             user=request.user,
             bulletin=obj,
             allow_admin_override=False,
+            has_active_hold=has_active_hold,
         )
 
     def get_can_download_official_pdf(self, obj):
@@ -2004,11 +2029,10 @@ class BulletinSerializer(serializers.ModelSerializer):
         return message
 
     def get_financial_hold_active(self, obj):
-        message = get_financial_hold_message(student=obj.student, tenant=obj.tenant)
-        return bool(message)
+        return self._has_active_hold(obj)
 
 
-class BulletinListSerializer(serializers.ModelSerializer):
+class BulletinListSerializer(_BulletinHoldContextMixin, serializers.ModelSerializer):
     """Lightweight serializer for bulletin list view (no nested entries)."""
 
     period_label = serializers.SerializerMethodField()
@@ -2052,10 +2076,12 @@ class BulletinListSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if request is None or getattr(request, "user", None) is None:
             return False, None
+        has_active_hold = self._has_active_hold(obj)
         return can_download_official_pdf(
             user=request.user,
             bulletin=obj,
             allow_admin_override=False,
+            has_active_hold=has_active_hold,
         )
 
     def get_can_download_official_pdf(self, obj):
@@ -2067,11 +2093,10 @@ class BulletinListSerializer(serializers.ModelSerializer):
         return message
 
     def get_financial_hold_active(self, obj):
-        message = get_financial_hold_message(student=obj.student, tenant=obj.tenant)
-        return bool(message)
+        return self._has_active_hold(obj)
 
 
-class AdminBulletinListSerializer(serializers.ModelSerializer):
+class AdminBulletinListSerializer(_BulletinHoldContextMixin, serializers.ModelSerializer):
     """Bulletin list serializer for institutional admin view."""
 
     period_label = serializers.SerializerMethodField()
@@ -2123,11 +2148,10 @@ class AdminBulletinListSerializer(serializers.ModelSerializer):
         return bool(obj.official_pdf and obj.official_status == Bulletin.OfficialStatus.ISSUED)
 
     def get_financial_hold_active(self, obj):
-        message = get_financial_hold_message(student=obj.student, tenant=obj.tenant)
-        return bool(message)
+        return self._has_active_hold(obj)
 
     def get_financial_hold_message(self, obj):
-        return get_financial_hold_message(student=obj.student, tenant=obj.tenant)
+        return self._hold_message(obj)
 
 
 class TeacherAttendanceTeacherSerializer(serializers.ModelSerializer):

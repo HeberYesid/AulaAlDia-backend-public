@@ -9,6 +9,7 @@ from courses.models import AcademicPeriod, Bulletin, StudentFinancialHold
 from courses.services_bulletins_official import (
     BulletinStateError,
     approve_bulletin,
+    build_financial_hold_lookup,
     can_download_official_pdf,
     has_active_financial_hold,
     issue_bulletin,
@@ -173,3 +174,42 @@ class TestOfficialBulletinService:
 
         assert issued.official_pdf
         assert issued.official_pdf.name == existing_name
+
+    def test_build_financial_hold_lookup_includes_only_active_pairs(self):
+        StudentFinancialHold.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            is_active=True,
+            reason="Bloqueo vigente",
+            amount_due="100000.00",
+            starts_at=timezone.now() - timezone.timedelta(days=1),
+            created_by=self.admin_user,
+        )
+
+        pairs = build_financial_hold_lookup(
+            bulletins=Bulletin.objects.filter(pk=self.bulletin.pk)
+        )
+
+        assert (self.tenant.id, self.student_user.id) in pairs
+
+    def test_can_download_uses_precomputed_hold_flag_when_provided(self, monkeypatch):
+        approve_bulletin(self.bulletin, actor=self.admin_user)
+        issue_bulletin(self.bulletin, actor=self.admin_user)
+
+        def _should_not_be_called(*, student, tenant):
+            raise AssertionError("get_financial_hold_message should not be called")
+
+        monkeypatch.setattr(
+            "courses.services_bulletins_official.get_financial_hold_message",
+            _should_not_be_called,
+        )
+
+        allowed, message = can_download_official_pdf(
+            user=self.student_user,
+            bulletin=self.bulletin,
+            allow_admin_override=False,
+            has_active_hold=False,
+        )
+
+        assert allowed is True
+        assert message is None

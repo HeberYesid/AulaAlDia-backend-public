@@ -39,6 +39,7 @@ from courses.permissions import (
     IsTeacherOrAdmin,
 )
 from courses.services import process_enrollments_csv, process_results_csv
+from courses.services_bulletins_official import build_financial_hold_lookup
 
 from .helpers import (
     _is_tutor,
@@ -729,10 +730,14 @@ class MyEnrollmentsView(views.APIView):
                 academic_period__year__gte=active_school_year.start_date.year,
                 academic_period__year__lte=active_school_year.end_date.year,
             ).select_related("student", "academic_period")
+            financial_hold_pairs = build_financial_hold_lookup(bulletins=bulletins_qs)
             bulletin_rows = BulletinListSerializer(
                 bulletins_qs,
                 many=True,
-                context={"request": request},
+                context={
+                    "request": request,
+                    "financial_hold_pairs": financial_hold_pairs,
+                },
             ).data
             student_by_bulletin = {b.id: b.student_id for b in bulletins_qs}
             for row in bulletin_rows:

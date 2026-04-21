@@ -15,6 +15,13 @@ from courses.models import (
     Observation,
     SchoolYear,
 )
+from courses.models_curriculum import (
+    Course,
+    CourseSubject,
+    Curriculum,
+    CurriculumSubject,
+    GradeLevel,
+)
 
 
 def _create_active_school_year(tenant, created_by):
@@ -432,6 +439,77 @@ class TestClosePeriodAPI:
         bulletin = Bulletin.objects.get(student=student_user, academic_period=period)
         entry = bulletin.entries.first()
         assert "Excellent work" in entry.observations_summary
+
+    def test_close_prioritizes_subject_observations_when_enrollment_has_both_scopes(
+        self, admin_client, admin_user, teacher_user, student_user
+    ):
+        admin_client.force_authenticate(user=admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+        period, subject, enrollment = self._setup(admin_user, teacher_user, student_user)
+
+        grade_level = GradeLevel.objects.create(
+            tenant=self.tenant,
+            name="10",
+            order=10,
+        )
+        course = Course.objects.create(
+            tenant=self.tenant,
+            grade_level=grade_level,
+            display_name="10A",
+        )
+        curriculum = Curriculum.objects.create(
+            tenant=self.tenant,
+            name="Curriculo 10A",
+            scope_type=Curriculum.ScopeType.COURSE,
+            course=course,
+        )
+        curriculum_subject = CurriculumSubject.objects.create(
+            tenant=self.tenant,
+            curriculum=curriculum,
+            name="Chemistry Ops",
+            code="CHEM-OPS",
+            order=1,
+        )
+        course_subject = CourseSubject.objects.create(
+            tenant=self.tenant,
+            course=course,
+            curriculum_subject=curriculum_subject,
+            teacher=teacher_user,
+            code="CHEM-CS",
+        )
+
+        enrollment.course_subject = course_subject
+        enrollment.save(update_fields=["course_subject"])
+
+        Observation.objects.create(
+            tenant=self.tenant,
+            teacher=teacher_user,
+            student=student_user,
+            subject=subject,
+            category="POSITIVE",
+            occurred_on=timezone.localdate(),
+            title="Subject note",
+            description="Expected in summary",
+        )
+        Observation.objects.create(
+            tenant=self.tenant,
+            teacher=teacher_user,
+            student=student_user,
+            course_subject=course_subject,
+            category="POSITIVE",
+            occurred_on=timezone.localdate(),
+            title="Course-subject note",
+            description="Should be ignored by precedence",
+        )
+
+        url = reverse("academic-period-close", kwargs={"pk": period.pk})
+        response = admin_client.post(url)
+        assert response.status_code == 200
+
+        bulletin = Bulletin.objects.get(student=student_user, academic_period=period)
+        entry = bulletin.entries.first()
+        assert "Subject note" in entry.observations_summary
+        assert "Course-subject note" not in entry.observations_summary
 
     def test_close_sends_notifications(self, admin_client, admin_user, teacher_user, student_user):
         from notifications.models import Notification
