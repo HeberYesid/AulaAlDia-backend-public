@@ -1,0 +1,45 @@
+name: Feature request
+description: Propose a backend feature or API enhancement.
+title: "feat(scope): short feature summary"
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem and the expected value clearly.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What user or business problem are we solving?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the endpoint/model/behavior to add or change.
+    validations:
+      required: true
+
+  - type: textarea
+    id: tenant-impact
+    attributes:
+      label: Tenant and permission impact
+      description: Explain tenant scoping and permissions implications.
+      placeholder: resolve_active_tenant + role permissions required.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: |
+        - [ ] API contract defined
+        - [ ] Tests added/updated
+        - [ ] Docs updated
+    validations:
+      required: true

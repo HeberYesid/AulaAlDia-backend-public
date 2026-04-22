@@ -20,3 +20,11 @@ uv run ruff check .
 uv run python manage.py check
 uv run pytest
 ```
+
+## Contribucion y GitHub Flow
+
+Este repositorio usa GitHub Flow adaptado con rama base `main`.
+
+- Flujo, convenciones y checklist: `CONTRIBUTING.md`
+- Plantilla de PR: `.github/PULL_REQUEST_TEMPLATE.md`
+- Plantillas de issues: `.github/ISSUE_TEMPLATE/`

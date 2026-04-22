@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a backend bug or regression.
+title: "fix(scope): short bug summary"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this issue. Please provide enough context to reproduce it.
+
+  - type: input
+    id: affected-area
+    attributes:
+      label: Affected area
+      description: App/module or endpoint where the issue appears.
+      placeholder: accounts/login endpoint
+    validations:
+      required: true
+
+  - type: textarea
+    id: current-behavior
+    attributes:
+      label: Current behavior
+      description: What happened?
+      placeholder: Describe the observed behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior
+      description: What should happen instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include request payloads, headers (like X-Tenant-ID), and environment when possible.
+      placeholder: |
+        1. Authenticate as ...
+        2. Call /api/v1/... with ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How do we know this is fixed?
+      placeholder: |
+        - [ ] Endpoint returns 200 with valid tenant scope
+        - [ ] Regression test added
+    validations:
+      required: true
