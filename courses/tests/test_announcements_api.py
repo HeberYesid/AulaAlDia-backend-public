@@ -7,8 +7,12 @@ from courses.models_curriculum import GradeLevel, CourseSection, Course
 
 
 def _create_course(tenant, grade_name, section_name, display_name):
-    grade = GradeLevel.objects.create(tenant=tenant, name=grade_name, order=1)
-    section = CourseSection.objects.create(tenant=tenant, name=section_name)
+    grade, _ = GradeLevel.objects.get_or_create(
+        tenant=tenant,
+        name=grade_name,
+        defaults={"order": 1},
+    )
+    section, _ = CourseSection.objects.get_or_create(tenant=tenant, name=section_name)
     return Course.objects.create(
         tenant=tenant,
         grade_level=grade,

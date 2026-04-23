@@ -182,15 +182,36 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         qs = Absence.objects.select_related(
             "enrollment__student",
             "enrollment__subject",
+            "enrollment__course_subject",
             "recorded_by",
         )
-        qs = _tenant_scope_or_none(
-            qs,
-            "enrollment__tenant",
-            self.request,
-            require_active_tenant=require_active_tenant,
-            require_active_academic_period=True,
-        )
+        active_tenant = _active_tenant_for_request(self.request)
+        if active_tenant is not None:
+            legacy_filter = Q(
+                tenant__slug="legacy-subjects",
+                enrollment__student__tenant=active_tenant,
+            ) | Q(
+                tenant__slug="legacy-subjects",
+                enrollment__subject__teacher__tenant=active_tenant,
+            ) | Q(
+                tenant__slug="legacy-subjects",
+                enrollment__course_subject__teacher__tenant=active_tenant,
+            )
+            qs = qs.filter(Q(tenant=active_tenant) | legacy_filter).distinct()
+            _active_academic_period_for_request(
+                self.request,
+                require_active_academic_period=True,
+            )
+        elif _is_global_support_user(user):
+            _active_academic_period_for_request(
+                self.request,
+                require_active_academic_period=True,
+            )
+        elif require_active_tenant:
+            raise PermissionDenied("Access denied. You do not have access to this institution.")
+        else:
+            return qs.none()
+
         active_period = _active_academic_period_for_request(
             self.request,
             require_active_academic_period=True,
@@ -204,7 +225,10 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if role == "ADMIN" or _is_global_support_user(user):
             pass  # admins see all
         elif role == "TEACHER":
-            qs = qs.filter(enrollment__subject__teacher=user)
+            qs = qs.filter(
+                Q(enrollment__subject__teacher=user)
+                | Q(enrollment__course_subject__teacher=user)
+            )
         elif role == "TUTOR":
             student_ids = _get_tutor_student_ids(user)
             qs = qs.filter(enrollment__student_id__in=student_ids)
@@ -219,7 +243,10 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
         subject_id = self.request.query_params.get("subject")
         if subject_id:
-            qs = qs.filter(enrollment__subject_id=subject_id)
+            qs = qs.filter(
+                Q(enrollment__subject_id=subject_id)
+                | Q(enrollment__course_subject_id=subject_id)
+            )
 
         justified = self.request.query_params.get("justified")
         if justified is not None:
@@ -298,8 +325,9 @@ class AbsenceViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        qs = self.get_queryset().filter(enrollment__subject_id=subject_id)
-
+        qs = self.get_queryset().filter(
+            Q(enrollment__subject_id=subject_id) | Q(enrollment__course_subject_id=subject_id)
+        )
         stats = (
             qs.values(
                 "enrollment__student__email",

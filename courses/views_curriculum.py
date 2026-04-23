@@ -160,7 +160,12 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
 
     def _apply_active_school_year_scope(self, queryset, school_year):
         return queryset.filter(
-            course__school_year=school_year,
+            Q(course__school_year=school_year)
+            | Q(
+                course__school_year__isnull=True,
+                course__academic_period__year__gte=school_year.start_date.year,
+                course__academic_period__year__lte=school_year.end_date.year,
+            )
         )
 
     @action(detail=True, methods=["get", "post", "patch"], url_path="enrollments")
@@ -220,7 +225,13 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
             enrollment = serializer.save()
             return Response(EnrollmentSerializer(enrollment).data, status=status.HTTP_201_CREATED)
         else:
-            if user_role != "ADMIN":
+            is_admin = user_role == "ADMIN"
+            is_owner_teacher = (
+                user_role == "TEACHER"
+                and getattr(course_subject, "teacher_id", None) == request.user.id
+            )
+
+            if not (is_admin or is_owner_teacher):
                 return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
             enrollment_id = request.data.get("enrollment_id")

@@ -218,7 +218,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if self.action == "upload_enrollments_csv":
             return [
                 permissions.IsAuthenticated(),
-                IsAdmin(),
+                IsTeacherOrAdmin(),
                 IsOwnerTeacherOrAdmin(),
             ]
         if self.action == "upload_results_csv":

@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 @receiver(post_save, sender=User)
 def enroll_new_student_in_demo(sender, instance, created, **kwargs):
     """Enroll all new users in a demo subject automatically"""
+    if kwargs.get("raw", False):
+        return
+
     if created:
         tenant = getattr(instance, "tenant", None)
         if tenant is None:
@@ -85,26 +88,48 @@ def enroll_new_student_in_demo(sender, instance, created, **kwargs):
 @receiver(post_save, sender=Enrollment)
 def notify_enrollment_created(sender, instance: Enrollment, created: bool, **kwargs):
     """Notify student and teacher when a new enrollment is created"""
+    if kwargs.get("raw", False):
+        return
+
     if not created:
         return
     try:
         subject = instance.subject
+        course_subject = instance.course_subject
+
+        if subject is not None:
+            subject_code = subject.code
+            subject_name = subject.name
+            teacher = subject.teacher
+            link_url = f"/subjects/{subject.id}"
+        elif course_subject is not None:
+            subject_code = course_subject.code
+            subject_name = course_subject.curriculum_subject.name
+            teacher = course_subject.teacher
+            link_url = f"/course-subjects/{course_subject.id}"
+        else:
+            return
+
         # Notify student
         Notification.objects.create(
             recipient=instance.student,
             type=Notification.Type.ENROLLMENT_CREATED,
-            title=f"📚 Inscrito en {subject.code}",
-            message=f"Has sido inscrito en {subject.name}. Profesor: {subject.teacher.email}",
-            link_url=f"/subjects/{subject.id}",
+            title=f"📚 Inscrito en {subject_code}",
+            message=(
+                f"Has sido inscrito en {subject_name}. "
+                f"Profesor: {getattr(teacher, 'email', 'No asignado')}"
+            ),
+            link_url=link_url,
         )
-        # Notify teacher
-        Notification.objects.create(
-            recipient=subject.teacher,
-            type=Notification.Type.ENROLLMENT_CREATED,
-            title=f"👥 Nuevo estudiante en {subject.code}",
-            message=f"{instance.student.email} fue inscrito en tu materia.",
-            link_url=f"/subjects/{subject.id}",
-        )
+        # Notify teacher when assigned
+        if teacher is not None:
+            Notification.objects.create(
+                recipient=teacher,
+                type=Notification.Type.ENROLLMENT_CREATED,
+                title=f"👥 Nuevo estudiante en {subject_code}",
+                message=f"{instance.student.email} fue inscrito en tu materia.",
+                link_url=link_url,
+            )
     except Exception as e:
         # Avoid breaking main flow on notification errors
         logger.error("Error creating enrollment notification: %s", e, exc_info=True)
@@ -113,19 +138,38 @@ def notify_enrollment_created(sender, instance: Enrollment, created: bool, **kwa
 @receiver(post_save, sender=StudentExerciseResult)
 def notify_result_updated(sender, instance: StudentExerciseResult, created: bool, **kwargs):
     """Notify student and teacher when a result is created or updated"""
+    if kwargs.get("raw", False):
+        return
+
     try:
         enrollment = instance.enrollment
         subject = enrollment.subject
+        course_subject = enrollment.course_subject
+
+        if subject is not None:
+            subject_code = subject.code
+            teacher = subject.teacher
+            link_url = f"/subjects/{subject.id}"
+        elif course_subject is not None:
+            subject_code = course_subject.code
+            teacher = course_subject.teacher
+            link_url = f"/course-subjects/{course_subject.id}"
+        else:
+            return
 
         if instance.status == "SUBMITTED":
             # Notify Teacher about submission
-            Notification.objects.create(
-                recipient=subject.teacher,
-                type=Notification.Type.GENERAL,  # Fallback as SUBMISSION_CREATED is not in current Type enum for notifications app?
-                title=f"📄 Nueva entrega en {subject.code}",
-                message=f"El estudiante {enrollment.student.email} ha entregado el ejercicio '{instance.exercise.name}'.",
-                link_url=f"/subjects/{subject.id}",
-            )
+            if teacher is not None:
+                Notification.objects.create(
+                    recipient=teacher,
+                    type=Notification.Type.GENERAL,  # Fallback as SUBMISSION_CREATED is not in current Type enum for notifications app?
+                    title=f"📄 Nueva entrega en {subject_code}",
+                    message=(
+                        f"El estudiante {enrollment.student.email} ha entregado "
+                        f"el ejercicio '{instance.exercise.name}'."
+                    ),
+                    link_url=link_url,
+                )
 
         if created:
             label = f"nota {instance.score}" if instance.score is not None else "estado registrado"
@@ -133,9 +177,9 @@ def notify_result_updated(sender, instance: StudentExerciseResult, created: bool
             Notification.objects.create(
                 recipient=enrollment.student,
                 type=Notification.Type.GENERAL,  # Fallback
-                title=f"📊 Nuevo resultado en {subject.code}",
+                title=f"📊 Nuevo resultado en {subject_code}",
                 message=f"Ejercicio '{instance.exercise.name}' calificado con {label}.",
-                link_url=f"/subjects/{subject.id}",
+                link_url=link_url,
             )
         else:
             label = (
@@ -147,9 +191,9 @@ def notify_result_updated(sender, instance: StudentExerciseResult, created: bool
             Notification.objects.create(
                 recipient=enrollment.student,
                 type=Notification.Type.RESULTS_UPDATED,
-                title=f"📊 Resultado actualizado en {subject.code}",
+                title=f"📊 Resultado actualizado en {subject_code}",
                 message=f"El ejercicio '{instance.exercise.name}' fue actualizado a {label}.",
-                link_url=f"/subjects/{subject.id}",
+                link_url=link_url,
             )
     except Exception as e:
         logger.error("Error creating result notification: %s", e, exc_info=True)
@@ -158,10 +202,15 @@ def notify_result_updated(sender, instance: StudentExerciseResult, created: bool
 @receiver(post_save, sender=Exercise)
 def notify_exercise_created(sender, instance: Exercise, created: bool, **kwargs):
     """Notify enrolled students when a new exercise is created"""
+    if kwargs.get("raw", False):
+        return
+
     if not created:
         return
     try:
         subject = instance.subject
+        if subject is None:
+            return
         enrollments = subject.enrollments.select_related("student").all()
 
         # Notify all enrolled students
@@ -187,6 +236,9 @@ def notify_exercise_created(sender, instance: Exercise, created: bool, **kwargs)
 @receiver(post_save, sender=Observation)
 def notify_observation_created(sender, instance: Observation, created: bool, **kwargs):
     """Notify student and tutor when a new observation is created"""
+    if kwargs.get("raw", False):
+        return
+
     if not created:
         return
     try:
@@ -223,6 +275,9 @@ def notify_observation_created(sender, instance: Observation, created: bool, **k
 @receiver(post_save, sender=Absence)
 def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
     """Notify student and tutor when an absence is recorded."""
+    if kwargs.get("raw", False):
+        return
+
     if not created:
         return
     try:
@@ -264,6 +319,9 @@ def notify_absence_recorded(sender, instance: Absence, created: bool, **kwargs):
 @receiver(pre_save, sender=Exercise)
 def cleanup_replaced_exercise_attachment(sender, instance: Exercise, **kwargs):
     """Delete previous attachment file when a new one replaces it."""
+    if kwargs.get("raw", False):
+        return
+
     if not instance.pk:
         return
 
@@ -281,6 +339,9 @@ def cleanup_replaced_exercise_attachment(sender, instance: Exercise, **kwargs):
 @receiver(pre_save, sender=StudentExerciseResult)
 def cleanup_replaced_submission_file(sender, instance: StudentExerciseResult, **kwargs):
     """Delete previous submission file when a new one replaces it."""
+    if kwargs.get("raw", False):
+        return
+
     if not instance.pk:
         return
 
@@ -298,6 +359,9 @@ def cleanup_replaced_submission_file(sender, instance: StudentExerciseResult, **
 @receiver(post_delete, sender=Exercise)
 def cleanup_deleted_exercise_attachment(sender, instance: Exercise, **kwargs):
     """Delete attachment file when exercise is deleted."""
+    if kwargs.get("raw", False):
+        return
+
     if instance.attachment:
         instance.attachment.delete(save=False)
 
@@ -305,5 +369,8 @@ def cleanup_deleted_exercise_attachment(sender, instance: Exercise, **kwargs):
 @receiver(post_delete, sender=StudentExerciseResult)
 def cleanup_deleted_submission_file(sender, instance: StudentExerciseResult, **kwargs):
     """Delete submission file when result is deleted."""
+    if kwargs.get("raw", False):
+        return
+
     if instance.submission_file:
         instance.submission_file.delete(save=False)

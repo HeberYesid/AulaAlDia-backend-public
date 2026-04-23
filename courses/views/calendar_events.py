@@ -3,6 +3,7 @@
 from django.db.models import Q
 from rest_framework import viewsets, permissions, decorators
 from rest_framework.response import Response
+from rest_framework.exceptions import PermissionDenied
 
 from accounts.audit import TenantOperationAuditMixin
 
@@ -351,7 +352,7 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             require_active_school_year=True,
         )
         if getattr(self.request.user, "role", None) != "ADMIN":
-            raise permissions.PermissionDenied("Solo los administradores pueden crear anuncios.")
+            raise PermissionDenied("Solo los administradores pueden crear anuncios.")
 
         tenant = _active_tenant_for_request(self.request)
         serializer.save(tenant=tenant, published_by=self.request.user)
@@ -362,7 +363,7 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             require_active_school_year=True,
         )
         if getattr(self.request.user, "role", None) != "ADMIN":
-            raise permissions.PermissionDenied(
+            raise PermissionDenied(
                 "Solo los administradores pueden modificar anuncios."
             )
         serializer.save()
@@ -373,5 +374,5 @@ class AnnouncementViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             require_active_school_year=True,
         )
         if getattr(self.request.user, "role", None) != "ADMIN":
-            raise permissions.PermissionDenied("Solo los administradores pueden eliminar anuncios.")
+            raise PermissionDenied("Solo los administradores pueden eliminar anuncios.")
         instance.delete()

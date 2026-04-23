@@ -289,10 +289,33 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"detail": "Usuario no autenticado."})
 
         user_role = getattr(request.user, "role", None)
-        if user_role != "ADMIN":
+        if user_role == "ADMIN":
+            pass
+        elif user_role == "TEACHER":
+            if subject is not None and getattr(subject, "teacher_id", None) != request.user.id:
+                raise serializers.ValidationError(
+                    {
+                        "detail": (
+                            "Solo el docente dueño de la materia puede inscribir estudiantes."
+                        )
+                    }
+                )
+
+            if (
+                course_subject is not None
+                and getattr(course_subject, "teacher_id", None) != request.user.id
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "detail": (
+                            "Solo el docente dueño de la materia puede inscribir estudiantes."
+                        )
+                    }
+                )
+        else:
             raise serializers.ValidationError(
                 {
-                    "detail": "No tienes permisos para inscribir estudiantes. Solo administradores pueden hacerlo."
+                    "detail": "No tienes permisos para inscribir estudiantes."
                 }
             )
 

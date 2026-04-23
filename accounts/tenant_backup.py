@@ -24,6 +24,15 @@ from courses.models import (
     Observation,
     StudentExerciseResult,
     Subject,
+    SchoolYear,
+)
+from courses.models_curriculum import (
+    Course,
+    CourseSection,
+    CourseSubject,
+    Curriculum,
+    CurriculumSubject,
+    GradeLevel,
 )
 from messaging.models import Conversation, Message
 from notifications.models import Notification
@@ -46,6 +55,9 @@ def _related_user_ids(tenant: Tenant) -> set[int]:
         Subject.objects.filter(tenant=tenant).values_list("teacher_id", flat=True)
     )
     user_ids.update(
+        CourseSubject.objects.filter(tenant=tenant).values_list("teacher_id", flat=True)
+    )
+    user_ids.update(
         Enrollment.objects.filter(tenant=tenant).values_list("student_id", flat=True)
     )
     user_ids.update(
@@ -61,6 +73,9 @@ def _related_user_ids(tenant: Tenant) -> set[int]:
         CourseNotification.objects.filter(tenant=tenant).values_list(
             "user_id", flat=True
         )
+    )
+    user_ids.update(
+        Absence.objects.filter(tenant=tenant).values_list("recorded_by_id", flat=True)
     )
 
     conversation_ids = Conversation.objects.filter(tenant=tenant).values_list(
@@ -85,28 +100,31 @@ def build_tenant_backup_fixture(tenant: Tenant) -> list[dict]:
     user_ids = _related_user_ids(tenant)
 
     subjects_qs = Subject.objects.filter(tenant=tenant)
+    grade_levels_qs = GradeLevel.objects.filter(tenant=tenant)
+    course_sections_qs = CourseSection.objects.filter(tenant=tenant)
+    school_years_qs = SchoolYear.objects.filter(tenant=tenant)
+    courses_qs = Course.objects.filter(tenant=tenant)
+    curriculums_qs = Curriculum.objects.filter(tenant=tenant)
+    curriculum_subjects_qs = CurriculumSubject.objects.filter(tenant=tenant)
+    course_subjects_qs = CourseSubject.objects.filter(tenant=tenant)
     enrollments_qs = Enrollment.objects.filter(tenant=tenant)
     exercises_qs = Exercise.objects.filter(tenant=tenant)
     results_qs = StudentExerciseResult.objects.filter(tenant=tenant)
     bulletins_qs = Bulletin.objects.filter(tenant=tenant)
-
-    period_ids = set(
-        exercises_qs.exclude(academic_period_id=None).values_list(
-            "academic_period_id", flat=True
-        )
-    )
-    period_ids.update(
-        bulletins_qs.exclude(academic_period_id=None).values_list(
-            "academic_period_id", flat=True
-        )
-    )
 
     fixture_entries: list[dict] = []
 
     ordered_querysets: Iterable = [
         User.objects.filter(id__in=user_ids),
         Tenant.objects.filter(id=tenant.id),
-        AcademicPeriod.objects.filter(id__in=period_ids),
+        school_years_qs,
+        AcademicPeriod.objects.filter(tenant=tenant),
+        grade_levels_qs,
+        course_sections_qs,
+        courses_qs,
+        curriculums_qs,
+        curriculum_subjects_qs,
+        course_subjects_qs,
         subjects_qs,
         enrollments_qs,
         exercises_qs,

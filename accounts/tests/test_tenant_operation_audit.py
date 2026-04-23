@@ -3,6 +3,7 @@ from django.urls import reverse
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import Tenant, TenantOperationAudit
+from courses.models_curriculum import GradeLevel, CourseSection, Course
 
 
 @pytest.mark.django_db
@@ -12,12 +13,26 @@ def test_subject_creation_generates_operation_audit(
     tenant = Tenant.objects.create(name="Colegio Auditoria", slug="colegio-auditoria")
     assign_user_to_tenant(admin_user, tenant)
     assign_user_to_tenant(teacher_user, tenant)
+
+    grade_level = GradeLevel.objects.create(tenant=tenant, name="9", order=9)
+    section = CourseSection.objects.create(tenant=tenant, name="A")
+    course = Course.objects.create(
+        tenant=tenant,
+        grade_level=grade_level,
+        section=section,
+        display_name="9A",
+    )
+
     access_token = str(RefreshToken.for_user(admin_user).access_token)
     api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
 
     response = api_client.post(
         reverse("subject-list"),
-        {"name": "Matemáticas", "teacher_id": teacher_user.id},
+        {
+            "name": "Matemáticas",
+            "teacher_id": teacher_user.id,
+            "course_id": course.id,
+        },
         format="json",
         HTTP_X_TENANT_ID=str(tenant.public_id),
     )
