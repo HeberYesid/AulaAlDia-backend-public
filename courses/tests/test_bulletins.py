@@ -315,6 +315,78 @@ class TestAcademicPeriodAPI:
         assert response.status_code == 200
         assert all(not p["is_closed"] for p in response.data)
 
+    def test_reopen_closed_period_as_admin(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        assign_user_to_tenant(admin_user, self.tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+        period = AcademicPeriod.objects.create(
+            tenant=self.tenant,
+            year=2031,
+            period_number=1,
+            is_closed=True,
+            closed_at=timezone.now(),
+            created_by=admin_user,
+        )
+
+        url = reverse("academic-period-reopen", kwargs={"pk": period.pk})
+        response = admin_client.post(url)
+
+        assert response.status_code == 200
+        period.refresh_from_db()
+        assert period.is_closed is False
+        assert period.closed_at is None
+
+    def test_reopen_rejects_when_other_open_period_exists(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        assign_user_to_tenant(admin_user, self.tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+        closed_period = AcademicPeriod.objects.create(
+            tenant=self.tenant,
+            year=2032,
+            period_number=1,
+            is_closed=True,
+            closed_at=timezone.now(),
+            created_by=admin_user,
+        )
+        AcademicPeriod.objects.create(
+            tenant=self.tenant,
+            year=2032,
+            period_number=2,
+            sequence=2,
+            is_closed=False,
+            created_by=admin_user,
+        )
+
+        url = reverse("academic-period-reopen", kwargs={"pk": closed_period.pk})
+        response = admin_client.post(url)
+
+        assert response.status_code == 400
+        assert "Solo puede haber un periodo abierto" in str(response.data.get("detail", ""))
+        closed_period.refresh_from_db()
+        assert closed_period.is_closed is True
+
+    def test_reopen_as_student_forbidden(self, authenticated_client, admin_user):
+        period = AcademicPeriod.objects.create(
+            tenant=self.tenant,
+            year=2033,
+            period_number=1,
+            is_closed=True,
+            closed_at=timezone.now(),
+            created_by=admin_user,
+        )
+
+        url = reverse("academic-period-reopen", kwargs={"pk": period.pk})
+        response = authenticated_client.post(url)
+        assert response.status_code == 403
+
 
 @pytest.mark.django_db
 class TestClosePeriodAPI:

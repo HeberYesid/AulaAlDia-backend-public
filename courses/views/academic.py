@@ -65,7 +65,7 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     queryset = AcademicPeriod.objects.all()
 
     def get_permissions(self):
-        if self.action in ["create", "update", "partial_update", "destroy", "close"]:
+        if self.action in ["create", "update", "partial_update", "destroy", "close", "reopen"]:
             return [permissions.IsAuthenticated(), IsAdmin()]
         return super().get_permissions()
 
@@ -338,6 +338,44 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 "detail": f"Periodo cerrado. Se generaron {bulletins_created} boletines.",
                 "bulletins_created": bulletins_created,
             },
+            status=status.HTTP_200_OK,
+        )
+
+    @decorators.action(detail=True, methods=["post"], url_path="reopen")
+    def reopen(self, request, pk=None):
+        """Reopen a previously closed academic period."""
+        period = self.get_object()
+
+        if not period.is_closed:
+            return Response(
+                {"detail": "Este periodo ya está activo."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        has_other_open_period = (
+            AcademicPeriod.objects.filter(
+                tenant=period.tenant,
+                is_closed=False,
+            )
+            .exclude(pk=period.pk)
+            .exists()
+        )
+        if has_other_open_period:
+            return Response(
+                {
+                    "detail": (
+                        "Solo puede haber un periodo abierto por institución. "
+                        "Cierra el periodo activo antes de reabrir este."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        period.is_closed = False
+        period.closed_at = None
+        period.save(update_fields=["is_closed", "closed_at"])
+        return Response(
+            {"detail": "Periodo activado correctamente."},
             status=status.HTTP_200_OK,
         )
 
