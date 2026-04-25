@@ -352,6 +352,40 @@ class AcademicPeriodViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        active_school_year = (
+            SchoolYear.objects.filter(tenant=period.tenant, is_active=True)
+            .order_by("-start_date")
+            .first()
+        )
+        if active_school_year is None:
+            return Response(
+                {
+                    "detail": (
+                        "Para activar un periodo académico, primero debes activar un año escolar."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        school_year_start = min(
+            active_school_year.start_date.year,
+            active_school_year.end_date.year,
+        )
+        school_year_end = max(
+            active_school_year.start_date.year,
+            active_school_year.end_date.year,
+        )
+        if period.year < school_year_start or period.year > school_year_end:
+            return Response(
+                {
+                    "detail": (
+                        "Solo puedes activar periodos del año escolar activo "
+                        f"({active_school_year.label})."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         has_other_open_period = (
             AcademicPeriod.objects.filter(
                 tenant=period.tenant,
@@ -409,6 +443,22 @@ class SchoolYearViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             pk=school_year.pk
         ).update(is_active=False, updated_at=timezone.now())
 
+    def _close_open_periods_if_no_active_school_year(self, tenant):
+        has_active_school_year = SchoolYear.objects.filter(
+            tenant=tenant,
+            is_active=True,
+        ).exists()
+        if has_active_school_year:
+            return 0
+
+        return AcademicPeriod.objects.filter(
+            tenant=tenant,
+            is_closed=False,
+        ).update(
+            is_closed=True,
+            closed_at=timezone.now(),
+        )
+
     def _build_deactivation_impact(self, school_year):
         year_start = school_year.start_date.year
         year_end = school_year.end_date.year
@@ -451,9 +501,14 @@ class SchoolYearViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                 "Tu institución quedará sin año escolar activo hasta que actives o crees uno nuevo."
             )
         if open_periods_count > 0:
-            warnings.append(
-                "Hay periodos académicos abiertos dentro de este rango de años; seguirán abiertos, pero sin un año escolar activo asociado."
-            )
+            if school_year.is_active and active_after <= 0:
+                warnings.append(
+                    "Los periodos académicos abiertos se cerrarán automáticamente al desactivar este año escolar."
+                )
+            else:
+                warnings.append(
+                    "Hay periodos académicos abiertos dentro de este rango de años."
+                )
         warnings.append(
             "La ventana de matrícula de este año dejará de ser la referencia activa en la configuración académica."
         )
@@ -503,15 +558,22 @@ class SchoolYearViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         serializer.save()
 
     def perform_update(self, serializer):
-        if serializer.validated_data.get("is_active"):
-            SchoolYear.objects.filter(
-                tenant=serializer.instance.tenant,
-                is_active=True,
-            ).exclude(pk=serializer.instance.pk).update(
-                is_active=False,
-                updated_at=timezone.now(),
-            )
-        serializer.save()
+        was_active = serializer.instance.is_active
+
+        with transaction.atomic():
+            if serializer.validated_data.get("is_active"):
+                SchoolYear.objects.filter(
+                    tenant=serializer.instance.tenant,
+                    is_active=True,
+                ).exclude(pk=serializer.instance.pk).update(
+                    is_active=False,
+                    updated_at=timezone.now(),
+                )
+
+            school_year = serializer.save()
+
+            if was_active and not school_year.is_active:
+                self._close_open_periods_if_no_active_school_year(school_year.tenant)
 
     @decorators.action(detail=True, methods=["post"], url_path="activate")
     def activate(self, request, pk=None):
@@ -540,9 +602,13 @@ class SchoolYearViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
     @decorators.action(detail=True, methods=["post"], url_path="deactivate")
     def deactivate(self, request, pk=None):
         school_year = self.get_object()
-        if school_year.is_active:
-            school_year.is_active = False
-            school_year.save(update_fields=["is_active", "updated_at"])
+
+        with transaction.atomic():
+            if school_year.is_active:
+                school_year.is_active = False
+                school_year.save(update_fields=["is_active", "updated_at"])
+
+            self._close_open_periods_if_no_active_school_year(school_year.tenant)
 
         serializer = self.get_serializer(school_year)
         return Response(serializer.data, status=status.HTTP_200_OK)

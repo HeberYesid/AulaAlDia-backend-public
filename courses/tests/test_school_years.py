@@ -3,7 +3,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import Tenant
-from courses.models import SchoolYear
+from courses.models import AcademicPeriod, SchoolYear
 
 
 @pytest.mark.django_db
@@ -168,6 +168,13 @@ class TestSchoolYearAPI:
             is_active=False,
             created_by=admin_user,
         )
+        period = AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=current_year,
+            period_number=1,
+            is_closed=False,
+            created_by=admin_user,
+        )
 
         activate_response = admin_client.post(
             reverse("school-year-activate", kwargs={"pk": current_year_school.pk})
@@ -185,7 +192,48 @@ class TestSchoolYearAPI:
         assert deactivate_response.status_code == 200
 
         current_year_school.refresh_from_db()
+        period.refresh_from_db()
         assert current_year_school.is_active is False
+        assert period.is_closed is True
+        assert period.closed_at is not None
+
+    def test_patch_deactivate_closes_open_periods_when_no_active_year_remains(
+        self, admin_client, admin_user, assign_user_to_tenant
+    ):
+        current_year = timezone.localdate().year
+        tenant = self._assign_admin_to_tenant(
+            admin_client, admin_user, assign_user_to_tenant
+        )
+        school_year = SchoolYear.objects.create(
+            tenant=tenant,
+            start_date=f"{current_year}-01-01",
+            end_date=f"{current_year}-12-31",
+            enrollment_open_date=f"{current_year}-01-10",
+            enrollment_close_date=f"{current_year}-02-10",
+            evaluation_type=SchoolYear.EvaluationType.SEMESTER,
+            is_active=True,
+            created_by=admin_user,
+        )
+        period = AcademicPeriod.objects.create(
+            tenant=tenant,
+            year=current_year,
+            period_number=1,
+            is_closed=False,
+            created_by=admin_user,
+        )
+
+        response = admin_client.patch(
+            reverse("school-year-detail", kwargs={"pk": school_year.pk}),
+            {"is_active": False},
+            format="json",
+        )
+
+        assert response.status_code == 200
+        school_year.refresh_from_db()
+        period.refresh_from_db()
+        assert school_year.is_active is False
+        assert period.is_closed is True
+        assert period.closed_at is not None
 
     def test_rejects_creating_active_school_year_outside_current_year(
         self,

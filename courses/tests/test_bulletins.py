@@ -323,9 +323,10 @@ class TestAcademicPeriodAPI:
     ):
         assign_user_to_tenant(admin_user, self.tenant)
         admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+        _create_active_school_year(self.tenant, admin_user)
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
-            year=2031,
+            year=2026,
             period_number=1,
             is_closed=True,
             closed_at=timezone.now(),
@@ -348,9 +349,10 @@ class TestAcademicPeriodAPI:
     ):
         assign_user_to_tenant(admin_user, self.tenant)
         admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+        _create_active_school_year(self.tenant, admin_user)
         closed_period = AcademicPeriod.objects.create(
             tenant=self.tenant,
-            year=2032,
+            year=2026,
             period_number=1,
             is_closed=True,
             closed_at=timezone.now(),
@@ -358,7 +360,7 @@ class TestAcademicPeriodAPI:
         )
         AcademicPeriod.objects.create(
             tenant=self.tenant,
-            year=2032,
+            year=2026,
             period_number=2,
             sequence=2,
             is_closed=False,
@@ -372,6 +374,31 @@ class TestAcademicPeriodAPI:
         assert "Solo puede haber un periodo abierto" in str(response.data.get("detail", ""))
         closed_period.refresh_from_db()
         assert closed_period.is_closed is True
+
+    def test_reopen_requires_active_school_year(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        assign_user_to_tenant(admin_user, self.tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+        period = AcademicPeriod.objects.create(
+            tenant=self.tenant,
+            year=2026,
+            period_number=1,
+            is_closed=True,
+            closed_at=timezone.now(),
+            created_by=admin_user,
+        )
+
+        url = reverse("academic-period-reopen", kwargs={"pk": period.pk})
+        response = admin_client.post(url)
+
+        assert response.status_code == 400
+        assert "activar un año escolar" in str(response.data.get("detail", "")).lower()
+        period.refresh_from_db()
+        assert period.is_closed is True
 
     def test_reopen_as_student_forbidden(self, authenticated_client, admin_user):
         period = AcademicPeriod.objects.create(
