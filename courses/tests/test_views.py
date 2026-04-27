@@ -3,7 +3,10 @@ import io
 from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from rest_framework.test import APIRequestFactory
 
 from courses.models import (
     Subject,
@@ -22,6 +25,8 @@ from courses.models_curriculum import (
     CourseSubject,
 )
 from accounts.models import Tenant
+from courses.serializers import SubjectSerializer
+from courses.views.subjects import SubjectViewSet
 
 User = get_user_model()
 
@@ -68,6 +73,109 @@ def _create_active_school_year_and_period(tenant, created_by):
 @pytest.mark.django_db
 class TestSubjectViewSetAdvanced:
     """Advanced tests for SubjectViewSet"""
+
+    def test_subject_list_prefetches_course_tree(
+        self,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Views Subject Query", slug="views-subject-query")
+        assign_user_to_tenant(teacher_user, tenant)
+        school_year, _ = _create_active_school_year_and_period(tenant, created_by=teacher_user)
+        course = _create_course(tenant, school_year=school_year)
+
+        Subject.objects.create(
+            tenant=tenant,
+            name="Math 1",
+            code="MATH-1",
+            teacher=teacher_user,
+            course=course,
+        )
+        Subject.objects.create(
+            tenant=tenant,
+            name="Math 2",
+            code="MATH-2",
+            teacher=teacher_user,
+            course=course,
+        )
+
+        request = APIRequestFactory().get(
+            reverse("subject-list"),
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+        request.user = teacher_user
+
+        view = SubjectViewSet()
+        view.request = request
+        view.action = "list"
+
+        queryset = view.get_queryset().order_by("id")[:2]
+
+        with CaptureQueriesContext(connection) as ctx:
+            data = SubjectSerializer(queryset, many=True, context={"request": request}).data
+
+        sql_statements = [query["sql"].lower() for query in ctx.captured_queries]
+        assert len(data) == 2
+        assert not any('from "courses_course"' in sql for sql in sql_statements)
+        assert not any('from "courses_gradelevel"' in sql for sql in sql_statements)
+        assert not any('from "courses_schoolyear"' in sql for sql in sql_statements)
+
+    def test_subject_list_uses_annotated_tutor_enrollment_count(
+        self,
+        teacher_user,
+        tutor_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Views Subject Tutor", slug="views-subject-tutor")
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(tutor_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+        student_user.tutor = tutor_user
+        student_user.save(update_fields=["tutor"])
+
+        school_year, _ = _create_active_school_year_and_period(tenant, created_by=teacher_user)
+        course = _create_course(tenant, school_year=school_year)
+
+        first_subject = Subject.objects.create(
+            tenant=tenant,
+            name="Tutor Algebra",
+            code="TUTOR-ALG-1",
+            teacher=teacher_user,
+            course=course,
+        )
+        second_subject = Subject.objects.create(
+            tenant=tenant,
+            name="Tutor Geography",
+            code="TUTOR-GEO-2",
+            teacher=teacher_user,
+            course=course,
+        )
+
+        Enrollment.objects.create(tenant=tenant, subject=first_subject, student=student_user)
+        Enrollment.objects.create(tenant=tenant, subject=second_subject, student=student_user)
+
+        request = APIRequestFactory().get(
+            reverse("subject-list"),
+            HTTP_X_TENANT_ID=str(tenant.public_id),
+        )
+        request.user = tutor_user
+
+        view = SubjectViewSet()
+        view.request = request
+        view.action = "list"
+
+        queryset = view.get_queryset().order_by("id")[:2]
+
+        with CaptureQueriesContext(connection) as ctx:
+            data = SubjectSerializer(queryset, many=True, context={"request": request}).data
+
+        sql_statements = [query["sql"].lower() for query in ctx.captured_queries]
+        assert [item["enrollments_count"] for item in data] == [1, 1]
+        assert (
+            sum('from "courses_enrollment"' in sql and "count(" in sql for sql in sql_statements)
+            == 0
+        )
 
     def test_teacher_cannot_create_subject(self, teacher_client, teacher_user):
         """Test that teacher cannot create subject"""

@@ -167,8 +167,14 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         user = self.request.user
         role = getattr(user, "role", None)
         require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
-        # Annotate to avoid N+1 queries when getting enrollments_count
-        qs = Subject.objects.select_related("teacher").prefetch_related("enrollments")
+        # Preload the course tree and enrollments used by the list serializer.
+        qs = Subject.objects.select_related(
+            "teacher",
+            "course",
+            "course__grade_level",
+            "course__section",
+            "course__school_year",
+        ).prefetch_related("enrollments")
         qs = _tenant_scope_or_none(
             qs,
             "tenant",
@@ -206,6 +212,13 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         if role == "TEACHER":
             return qs.filter(Q(teacher=user) | Q(enrollments__student=user)).distinct()
         if _is_tutor(user):
+            qs = qs.annotate(
+                enrollments_count=Count(
+                    "enrollments",
+                    filter=Q(enrollments__student__tutor=user),
+                    distinct=True,
+                )
+            )
             return qs.filter(
                 Q(enrollments__student__tutor=user) | Q(enrollments__student=user)
             ).distinct()

@@ -204,6 +204,10 @@ class SubjectSerializer(serializers.ModelSerializer):
 
     def get_enrollments_count(self, obj):
         """Return the number of students enrolled in this subject"""
+        annotated_count = getattr(obj, "enrollments_count", None)
+        if annotated_count is not None:
+            return annotated_count
+
         request = self.context.get("request")
         user = getattr(request, "user", None)
         if user and getattr(user, "role", None) == "TUTOR":
@@ -294,11 +298,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
         elif user_role == "TEACHER":
             if subject is not None and getattr(subject, "teacher_id", None) != request.user.id:
                 raise serializers.ValidationError(
-                    {
-                        "detail": (
-                            "Solo el docente dueño de la materia puede inscribir estudiantes."
-                        )
-                    }
+                    {"detail": ("Solo el docente dueño de la materia puede inscribir estudiantes.")}
                 )
 
             if (
@@ -306,17 +306,11 @@ class EnrollmentSerializer(serializers.ModelSerializer):
                 and getattr(course_subject, "teacher_id", None) != request.user.id
             ):
                 raise serializers.ValidationError(
-                    {
-                        "detail": (
-                            "Solo el docente dueño de la materia puede inscribir estudiantes."
-                        )
-                    }
+                    {"detail": ("Solo el docente dueño de la materia puede inscribir estudiantes.")}
                 )
         else:
             raise serializers.ValidationError(
-                {
-                    "detail": "No tienes permisos para inscribir estudiantes."
-                }
+                {"detail": "No tienes permisos para inscribir estudiantes."}
             )
 
         if course_subject:
