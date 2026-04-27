@@ -6,6 +6,7 @@ from rest_framework import status
 
 from accounts.models import EmailVerificationCode
 from accounts.models import GlobalSupportAccessAudit
+from accounts.models import Tenant
 
 
 @pytest.mark.django_db
@@ -237,25 +238,76 @@ class TestChangePasswordAPI:
 class TestUserExistsAPI:
     """Tests for user exists check endpoint"""
 
-    def test_user_exists(self, authenticated_client, student_user):
+    def test_user_exists(
+        self,
+        api_client,
+        teacher_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
         """Test checking if user exists"""
+        tenant = Tenant.objects.create(
+            name="Colegio Consulta",
+            slug="colegio-consulta",
+            status=Tenant.Status.ACTIVE,
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+        assign_user_to_tenant(student_user, tenant)
+
+        api_client.force_authenticate(user=teacher_user)
         url = reverse("check-user-exists")
-        response = authenticated_client.get(url, {"email": student_user.email})
+        response = api_client.get(url, {"email": student_user.email})
 
         assert response.status_code == 200
         assert response.data["exists"] is True
+        assert response.data["email"] == student_user.email
+        assert response.data["role"] == student_user.role
 
-    def test_user_not_exists(self, authenticated_client):
+    def test_user_not_exists(self, api_client, teacher_user, assign_user_to_tenant):
         """Test checking if non-existent user exists"""
+        tenant = Tenant.objects.create(
+            name="Colegio Consulta Vacío",
+            slug="colegio-consulta-vacio",
+            status=Tenant.Status.ACTIVE,
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+
+        api_client.force_authenticate(user=teacher_user)
         url = reverse("check-user-exists")
-        response = authenticated_client.get(url, {"email": "nonexistent@example.com"})
+        response = api_client.get(url, {"email": "nonexistent@example.com"})
 
         assert response.status_code == 404
         assert response.data["exists"] is False
 
-    def test_user_exists_no_email(self, authenticated_client):
+    def test_user_exists_no_email(self, api_client, teacher_user, assign_user_to_tenant):
         """Test user exists endpoint without email parameter"""
+        tenant = Tenant.objects.create(
+            name="Colegio Consulta Sin Email",
+            slug="colegio-consulta-sin-email",
+            status=Tenant.Status.ACTIVE,
+        )
+        assign_user_to_tenant(teacher_user, tenant)
+
+        api_client.force_authenticate(user=teacher_user)
         url = reverse("check-user-exists")
-        response = authenticated_client.get(url)
+        response = api_client.get(url)
 
         assert response.status_code == 400
+
+    def test_user_exists_forbidden_for_student(
+        self,
+        authenticated_client,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Colegio Consulta Estudiante",
+            slug="colegio-consulta-estudiante",
+            status=Tenant.Status.ACTIVE,
+        )
+        assign_user_to_tenant(student_user, tenant)
+
+        url = reverse("check-user-exists")
+        response = authenticated_client.get(url, {"email": student_user.email})
+
+        assert response.status_code == 403

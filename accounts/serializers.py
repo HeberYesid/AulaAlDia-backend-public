@@ -10,7 +10,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.exceptions import InvalidToken
 
-from .utils import send_verification_code_email, verify_turnstile_token, get_client_ip
+from .utils import get_client_ip, get_remote_addr, send_verification_code_email, verify_turnstile_token
 from .models import (
     ContactMessage,
     SupportTicket,
@@ -333,13 +333,7 @@ class LoginSerializer(serializers.Serializer):
         password = attrs.get("password")
         request = self.context.get("request")
 
-        client_ip = None
-        if request:
-            forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-            if forwarded_for:
-                client_ip = forwarded_for.split(",")[0].strip()
-            else:
-                client_ip = request.META.get("REMOTE_ADDR")
+        client_ip = get_remote_addr(request) if request else None
 
         try:
             user = User.objects.get(email=email)

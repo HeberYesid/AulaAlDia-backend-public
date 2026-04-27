@@ -7,6 +7,7 @@ from pathlib import Path
 import os
 import sys
 from datetime import timedelta
+from django.core.exceptions import ImproperlyConfigured
 from corsheaders.defaults import default_headers
 from dotenv import load_dotenv
 
@@ -23,7 +24,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 # --- Security ---
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "dev-secret-key-change-in-production")
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
 
 # --- Applications ---
@@ -252,6 +253,10 @@ X_FRAME_OPTIONS = "DENY"
 _DEFAULT_SRC = ("'self'",)
 _DJANGO_ENV = os.getenv("DJANGO_ENV", "local").strip().lower()
 _IS_PRODUCTION_ENV = _DJANGO_ENV == "production"
+if _IS_PRODUCTION_ENV and not SECRET_KEY:
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY environment variable is required in production."
+    )
 _ALLOW_UNSAFE_INLINE_SCRIPTS = (
     os.getenv(
         "CSP_ALLOW_UNSAFE_INLINE_SCRIPTS",

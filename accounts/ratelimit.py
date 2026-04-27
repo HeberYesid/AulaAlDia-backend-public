@@ -14,6 +14,8 @@ from django.core.cache import caches
 from django.http import JsonResponse
 from django.utils import timezone
 
+from .utils import get_remote_addr
+
 
 audit_logger = logging.getLogger("aulaaldia.audit")
 FAILED_LOGIN_ATTEMPT_LIMIT = 3
@@ -21,10 +23,7 @@ FAILED_LOGIN_LOCKOUT_SECONDS = 5 * 60
 
 
 def _request_ip(request):
-    forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR")
+    return get_remote_addr(request)
 
 
 def _ratelimit_cache():

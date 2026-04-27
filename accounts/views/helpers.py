@@ -14,7 +14,7 @@ from accounts.models import (
     TeacherInvitationCode,
     TutorInvitationCode,
 )
-from accounts.utils import get_client_ip
+from accounts.utils import get_remote_addr
 from accounts.tenant_context import resolve_invitation_tenant
 from accounts.ratelimit import FAILED_LOGIN_ATTEMPT_LIMIT
 
@@ -22,7 +22,7 @@ User = get_user_model()
 audit_logger = logging.getLogger("aulaaldia.audit")
 
 # Alias for backward compatibility
-_request_ip_address = get_client_ip
+_request_ip_address = get_remote_addr
 
 
 def _auto_revoke_support_access(user, reason, request=None):

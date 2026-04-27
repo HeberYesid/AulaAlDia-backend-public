@@ -132,6 +132,22 @@ class CheckUserExistsView(APIView):
         Verifica si existe un usuario con el email proporcionado.
         Retorna información básica del usuario si existe.
         """
+        if getattr(request.user, "role", None) not in {
+            User.Roles.ADMIN,
+            User.Roles.TEACHER,
+        }:
+            return Response(
+                {"detail": "No tienes permisos para consultar usuarios."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        active_tenant = resolve_active_tenant(request, request.user)
+        if active_tenant is None:
+            return Response(
+                {"detail": "No tienes una institución activa válida."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         email = request.query_params.get("email", "").strip().lower()
 
         if not email:
@@ -140,30 +156,26 @@ class CheckUserExistsView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            user = User.objects.get(email=email)
-
-            # Retornar información básica del usuario
-            return Response(
-                {
-                    "exists": True,
-                    "email": user.email,
-                    "first_name": user.first_name,
-                    "last_name": user.last_name,
-                    "role": getattr(user, "role", "STUDENT"),
-                    "is_active": user.is_active,
-                    "is_verified": user.is_verified
-                    if hasattr(user, "is_verified")
-                    else True,
-                },
-                status=status.HTTP_200_OK,
-            )
-
-        except User.DoesNotExist:
+        user = User.objects.filter(email=email, tenant=active_tenant).first()
+        if user is None:
             return Response(
                 {"exists": False, "detail": "Usuario no encontrado"},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        # Retornar información básica del usuario dentro de la institución activa.
+        return Response(
+            {
+                "exists": True,
+                "email": user.email,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
+                "role": getattr(user, "role", "STUDENT"),
+                "is_active": user.is_active,
+                "is_verified": getattr(user, "is_email_verified", True),
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class ContactMessageView(APIView):

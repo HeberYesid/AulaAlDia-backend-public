@@ -131,6 +131,41 @@ class TestRateLimitLogin:
         retry_response = api_client.post(url, wrong_data, format="json", **request_meta)
         assert retry_response.status_code == status.HTTP_401_UNAUTHORIZED
 
+    def test_login_ignores_spoofed_forwarded_for_header(self, api_client):
+        """Test that the login lockout uses the direct remote address, not spoofed XFF."""
+        User.objects.create_user(
+            username="test@example.com",
+            email="test@example.com",
+            password="correctpass123",
+            is_email_verified=True,
+        )
+
+        url = reverse("login")
+        data = {
+            "email": "test@example.com",
+            "password": "wrongpassword",
+        }
+        remote_addr = "203.0.113.24"
+
+        for spoofed_ip in ("198.51.100.1", "198.51.100.2"):
+            response = api_client.post(
+                url,
+                data,
+                format="json",
+                REMOTE_ADDR=remote_addr,
+                HTTP_X_FORWARDED_FOR=spoofed_ip,
+            )
+            assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+        blocked_response = api_client.post(
+            url,
+            data,
+            format="json",
+            REMOTE_ADDR=remote_addr,
+            HTTP_X_FORWARDED_FOR="198.51.100.3",
+        )
+        assert blocked_response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+
 
 @pytest.mark.django_db
 class TestRateLimitRegister:

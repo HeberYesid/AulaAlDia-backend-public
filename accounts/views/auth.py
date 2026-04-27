@@ -175,9 +175,8 @@ class VerifyCodeView(APIView):
         user.save(update_fields=["is_email_verified"])
 
         logger.info(
-            "Usuario %s verificado exitosamente con código %s",
+            "Usuario %s verificado exitosamente",
             user.email,
-            verification_code.code,
         )
 
         return Response(

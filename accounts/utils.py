@@ -20,6 +20,13 @@ def get_client_ip(request) -> str | None:
     return request.META.get("REMOTE_ADDR")
 
 
+def get_remote_addr(request) -> str | None:
+    """Extract the direct remote address without trusting forwarded headers."""
+    if request is None:
+        return None
+    return request.META.get("REMOTE_ADDR")
+
+
 # Allowed file extensions for student submissions (academic documents, code, etc.)
 ALLOWED_SUBMISSION_FILE_TYPES = [
     "pdf",

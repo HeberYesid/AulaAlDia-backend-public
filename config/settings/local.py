@@ -5,6 +5,8 @@ Active when DJANGO_ENV is unset or set to 'local'.
 
 from .base import *
 
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "dev-secret-key-change-in-production")
+
 # --- Debug ---
 DEBUG = os.getenv("DJANGO_DEBUG", "True") == "True"
 
