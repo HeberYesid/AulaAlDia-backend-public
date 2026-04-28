@@ -889,6 +889,11 @@ class StudentExerciseResult(models.Model):
 
 
 class CalendarEvent(models.Model):
+    class TargetScope(models.TextChoices):
+        ALL = "ALL", "Toda la institución"
+        ROLES = "ROLES", "Por roles"
+        COURSES = "COURSES", "Por cursos"
+
     class EventType(models.TextChoices):
         EXAM = "EXAM", "Examen"
         CLASS = "CLASS", "Clase"
@@ -907,6 +912,17 @@ class CalendarEvent(models.Model):
         on_delete=models.CASCADE,
         related_name="events",
         null=True,
+        blank=True,
+    )
+    target_scope = models.CharField(
+        max_length=20,
+        choices=TargetScope.choices,
+        default=TargetScope.ALL,
+    )
+    target_roles = models.JSONField(default=list, blank=True)
+    target_courses = models.ManyToManyField(
+        Course,
+        related_name="calendar_events",
         blank=True,
     )
     title = models.CharField(max_length=200)

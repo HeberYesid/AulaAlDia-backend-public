@@ -47,8 +47,52 @@ from .validators import (
     normalize_subject_name,
     validate_file_content,
 )
+from .news_utils import normalize_target_roles, validate_target_scope_payload
 
 User = get_user_model()
+
+
+class TargetScopeSerializerMixin:
+    target_roles = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_empty=True,
+    )
+    target_courses = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=Course.objects.all(),
+        required=False,
+    )
+
+    def validate_target_roles(self, value):
+        return normalize_target_roles(value)
+
+    def _apply_target_scope_validation(self, attrs, *, default_scope):
+        request = self.context.get("request")
+        active_tenant = resolve_active_tenant(request, request.user) if request else None
+        scope = attrs.get("target_scope", getattr(self.instance, "target_scope", default_scope))
+        target_roles = attrs.get("target_roles") if "target_roles" in attrs else None
+        target_courses = attrs.get("target_courses") if "target_courses" in attrs else None
+        existing_target_roles = getattr(self.instance, "target_roles", None)
+        existing_target_courses = list(self.instance.target_courses.all()) if self.instance else None
+
+        normalized_scope, normalized_roles, validated_courses = validate_target_scope_payload(
+            scope=scope,
+            target_roles=target_roles,
+            target_courses=target_courses,
+            existing_target_roles=existing_target_roles,
+            existing_target_courses=existing_target_courses,
+            active_tenant=active_tenant,
+        )
+        attrs["target_scope"] = normalized_scope
+        attrs["target_roles"] = normalized_roles
+        attrs["_validated_target_courses"] = validated_courses
+        return attrs
+
+    def _pop_target_courses(self, validated_data):
+        target_courses = validated_data.pop("_validated_target_courses", None)
+        validated_data.pop("target_courses", None)
+        return list(target_courses or [])
 
 
 class SimpleUserSerializer(serializers.ModelSerializer):
@@ -671,7 +715,7 @@ class NotificationSerializer(serializers.ModelSerializer):
         return value
 
 
-class CalendarEventSerializer(serializers.ModelSerializer):
+class CalendarEventSerializer(TargetScopeSerializerMixin, serializers.ModelSerializer):
     subject_name = serializers.CharField(source="subject.name", read_only=True)
     course_subject_name = serializers.CharField(
         source="course_subject.curriculum_subject.name", read_only=True
@@ -696,11 +740,15 @@ class CalendarEventSerializer(serializers.ModelSerializer):
             "start_time",
             "end_time",
             "event_type",
+            "target_scope",
+            "target_roles",
+            "target_courses",
             "created_at",
         ]
         read_only_fields = ["created_at"]
 
     def validate(self, attrs):
+        attrs = super().validate(attrs)
         subject = attrs.get("subject", getattr(self.instance, "subject", None))
         course_subject = attrs.get("course_subject", getattr(self.instance, "course_subject", None))
 
@@ -709,9 +757,28 @@ class CalendarEventSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"detail": "No se puede proporcionar subject y course_subject al mismo tiempo."}
             )
-        return attrs
+        if subject is None and course_subject is None:
+            attrs["event_type"] = CalendarEvent.EventType.OTHER
+
+        initial_data = getattr(self, "initial_data", {}) or {}
+        explicit_scope = "target_scope" in initial_data
+        if self.instance is None and not explicit_scope and (subject is not None or course_subject is not None):
+            attrs["target_scope"] = CalendarEvent.TargetScope.COURSES
+
+        if "target_courses" not in attrs and (
+            attrs.get("target_scope") == CalendarEvent.TargetScope.COURSES
+            or (self.instance is None and not explicit_scope and (subject is not None or course_subject is not None))
+        ):
+            related_course = getattr(subject, "course", None) if subject is not None else None
+            if related_course is None and course_subject is not None:
+                related_course = getattr(course_subject, "course", None)
+            if related_course is not None:
+                attrs["target_courses"] = [related_course]
+
+        return self._apply_target_scope_validation(attrs, default_scope=CalendarEvent.TargetScope.ALL)
 
     def create(self, validated_data):
+        target_courses = self._pop_target_courses(validated_data)
         subject = validated_data.get("subject")
         course_subject = validated_data.get("course_subject")
 
@@ -720,15 +787,27 @@ class CalendarEventSerializer(serializers.ModelSerializer):
         elif subject is not None:
             validated_data.setdefault("tenant", subject.tenant)
 
-        return super().create(validated_data)
+        event = super().create(validated_data)
+        event.target_courses.set(target_courses)
+        return event
+
+    def update(self, instance, validated_data):
+        target_courses = self._pop_target_courses(validated_data)
+        subject = validated_data.get("subject", instance.subject)
+        course_subject = validated_data.get("course_subject", instance.course_subject)
+
+        if instance.tenant_id is None:
+            if course_subject is not None:
+                validated_data.setdefault("tenant", course_subject.tenant)
+            elif subject is not None:
+                validated_data.setdefault("tenant", subject.tenant)
+
+        event = super().update(instance, validated_data)
+        event.target_courses.set(target_courses)
+        return event
 
 
-class AnnouncementSerializer(serializers.ModelSerializer):
-    target_courses = serializers.PrimaryKeyRelatedField(
-        many=True,
-        queryset=Course.objects.all(),
-        required=False,
-    )
+class AnnouncementSerializer(TargetScopeSerializerMixin, serializers.ModelSerializer):
     published_by = SimpleUserSerializer(read_only=True)
 
     class Meta:
@@ -747,108 +826,20 @@ class AnnouncementSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["created_at", "updated_at", "published_by"]
 
-    def validate_target_roles(self, value):
-        if value is None:
-            return []
-        if not isinstance(value, list):
-            raise serializers.ValidationError("Debe ser una lista de roles.")
-
-        allowed_roles = {
-            User.Roles.ADMIN,
-            User.Roles.TEACHER,
-            User.Roles.TUTOR,
-            User.Roles.STUDENT,
-        }
-        normalized = []
-        for role in value:
-            role_value = str(role).upper().strip()
-            if role_value not in allowed_roles:
-                raise serializers.ValidationError(f"Rol no soportado: {role}")
-            if role_value not in normalized:
-                normalized.append(role_value)
-        return normalized
-
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        request = self.context.get("request")
-        active_tenant = resolve_active_tenant(request, request.user) if request else None
-
-        scope = attrs.get(
-            "target_scope", getattr(self.instance, "target_scope", Announcement.TargetScope.ALL)
-        )
-        target_roles = attrs.get(
-            "target_roles",
-            getattr(self.instance, "target_roles", []),
-        )
-        target_courses = attrs.get("target_courses")
-
-        if target_courses is None and self.instance is not None:
-            target_courses = list(self.instance.target_courses.all())
-
-        target_courses = target_courses or []
-
-        if active_tenant:
-            invalid_course = next(
-                (
-                    course
-                    for course in target_courses
-                    if getattr(course, "tenant_id", None) != active_tenant.id
-                ),
-                None,
-            )
-            if invalid_course is not None:
-                raise serializers.ValidationError(
-                    {
-                        "target_courses": (
-                            "Todos los cursos seleccionados deben pertenecer a la institución activa."
-                        )
-                    }
-                )
-
-        if scope == Announcement.TargetScope.ALL:
-            attrs["target_roles"] = []
-        elif scope == Announcement.TargetScope.ROLES:
-            if not target_roles:
-                raise serializers.ValidationError(
-                    {"target_roles": "Debes seleccionar al menos un rol destinatario."}
-                )
-            if target_courses:
-                raise serializers.ValidationError(
-                    {
-                        "target_courses": (
-                            "No puedes seleccionar cursos cuando el alcance es por roles."
-                        )
-                    }
-                )
-        elif scope == Announcement.TargetScope.COURSES:
-            if not target_courses:
-                raise serializers.ValidationError(
-                    {"target_courses": "Debes seleccionar al menos un curso destinatario."}
-                )
-            if target_roles:
-                raise serializers.ValidationError(
-                    {
-                        "target_roles": (
-                            "No puedes seleccionar roles cuando el alcance es por cursos."
-                        )
-                    }
-                )
-
-        attrs["_validated_target_courses"] = target_courses
-        return attrs
+        return self._apply_target_scope_validation(attrs, default_scope=Announcement.TargetScope.ALL)
 
     def create(self, validated_data):
-        target_courses = validated_data.pop("_validated_target_courses", [])
+        target_courses = self._pop_target_courses(validated_data)
         announcement = super().create(validated_data)
-        if target_courses is not None:
-            announcement.target_courses.set(target_courses)
+        announcement.target_courses.set(target_courses)
         return announcement
 
     def update(self, instance, validated_data):
-        target_courses = validated_data.pop("_validated_target_courses", None)
+        target_courses = self._pop_target_courses(validated_data)
         announcement = super().update(instance, validated_data)
-        if target_courses is not None:
-            announcement.target_courses.set(target_courses)
+        announcement.target_courses.set(target_courses)
         return announcement
 
 

@@ -356,6 +356,9 @@ class TestTenantPropagationModels:
         )
 
         assert event.tenant_id == tenant.id
+        assert event.target_scope == CalendarEvent.TargetScope.ALL
+        assert event.target_roles == []
+        assert event.target_courses.count() == 0
 
     def test_observation_and_absence_copy_tenant(self, teacher_user, student_user):
         tenant = Tenant.objects.create(name="Tenant E", slug="tenant-e")

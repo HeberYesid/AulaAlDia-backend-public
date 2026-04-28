@@ -10,6 +10,7 @@ from courses.models import (
     Enrollment,
     Exercise,
     CalendarEvent,
+    Announcement,
     Absence,
     AcademicPeriod,
     StudentExerciseResult,
@@ -272,6 +273,110 @@ class TestCalendarTenantIsolationAPI:
         titles = {item["title"] for item in response.data}
         assert "Evento propio" in titles
         assert "Evento ajeno" not in titles
+
+    def test_calendar_list_filters_targeted_events_for_student(
+        self,
+        authenticated_client,
+        student_user,
+        teacher_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio Targeted Calendar", slug="colegio-targeted-calendar")
+        assign_user_to_tenant(student_user, tenant)
+        assign_user_to_tenant(teacher_user, tenant)
+        school_year = _create_active_school_year(tenant, teacher_user)
+        authenticated_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        course_a = _create_course_for_tenant(tenant, school_year=school_year)
+        course_b = _create_course_for_tenant(tenant, school_year=school_year)
+
+        subject = Subject.objects.create(
+            tenant=tenant,
+            name="Matemáticas",
+            code="MATH-TARGET",
+            teacher=teacher_user,
+            course=course_a,
+        )
+        Enrollment.objects.create(tenant=tenant, subject=subject, student=student_user)
+
+        visible_all = CalendarEvent.objects.create(
+            tenant=tenant,
+            title="Evento institucional",
+            start_time="2026-04-10T10:00:00Z",
+            end_time="2026-04-10T11:00:00Z",
+            target_scope=CalendarEvent.TargetScope.ALL,
+        )
+        visible_all.target_courses.set([])
+
+        visible_course = CalendarEvent.objects.create(
+            tenant=tenant,
+            title="Evento curso A",
+            start_time="2026-04-11T10:00:00Z",
+            end_time="2026-04-11T11:00:00Z",
+            target_scope=CalendarEvent.TargetScope.COURSES,
+        )
+        visible_course.target_courses.set([course_a])
+
+        hidden_course = CalendarEvent.objects.create(
+            tenant=tenant,
+            title="Evento curso B",
+            start_time="2026-04-12T10:00:00Z",
+            end_time="2026-04-12T11:00:00Z",
+            target_scope=CalendarEvent.TargetScope.COURSES,
+        )
+        hidden_course.target_courses.set([course_b])
+
+        teacher_only = CalendarEvent.objects.create(
+            tenant=tenant,
+            title="Solo docentes",
+            start_time="2026-04-13T10:00:00Z",
+            end_time="2026-04-13T11:00:00Z",
+            target_scope=CalendarEvent.TargetScope.ROLES,
+            target_roles=["TEACHER"],
+        )
+        teacher_only.target_courses.set([])
+
+        response = authenticated_client.get(reverse("calendar-list"))
+
+        assert response.status_code == 200
+        titles = {item["title"] for item in response.data}
+        assert "Evento institucional" in titles
+        assert "Evento curso A" in titles
+        assert "Evento curso B" not in titles
+        assert "Solo docentes" not in titles
+
+    def test_news_feed_orders_items_by_relevant_date(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(name="Colegio News Feed", slug="colegio-news-feed")
+        assign_user_to_tenant(admin_user, tenant)
+        _create_active_school_year(tenant, admin_user)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
+
+        Announcement.objects.create(
+            tenant=tenant,
+            title="Anuncio base",
+            content="Contenido",
+            target_scope=Announcement.TargetScope.ALL,
+            is_active=True,
+        )
+        event = CalendarEvent.objects.create(
+            tenant=tenant,
+            title="Evento futuro",
+            start_time="2026-05-10T10:00:00Z",
+            end_time="2026-05-10T11:00:00Z",
+            target_scope=CalendarEvent.TargetScope.ALL,
+        )
+        event.target_courses.set([])
+
+        response = admin_client.get(reverse("calendar-news-feed"))
+
+        assert response.status_code == 200
+        assert response.data[0]["item_type"] == "EVENT"
+        assert response.data[1]["item_type"] == "ANNOUNCEMENT"
 
     def test_calendar_event_is_deleted_when_tenant_is_deleted(
         self,

@@ -15,12 +15,14 @@ from courses.serializers import (
     StudentExerciseResultSerializer,
     CSVUploadSerializer,
     NotificationSerializer,
+    CalendarEventSerializer,
 )
 from courses.models import (
     Subject,
     Enrollment,
     Exercise,
     StudentExerciseResult,
+    CalendarEvent,
 )
 from courses.models_curriculum import GradeLevel, CourseSection, Course
 from accounts.models import Tenant
@@ -734,3 +736,105 @@ class TestNotificationSerializer:
         serializer = NotificationSerializer(notification)
         # Should show date format
         assert "/" in serializer.data["time_ago"]
+
+
+@pytest.mark.django_db
+class TestCalendarEventSerializer:
+    def test_create_institutional_calendar_event_defaults_to_other(self, admin_user, assign_user_to_tenant):
+        tenant = Tenant.objects.create(
+            name="Tenant Calendar Institutional",
+            slug="tenant-calendar-institutional",
+        )
+        assign_user_to_tenant(admin_user, tenant)
+
+        request = MagicMock()
+        request.user = admin_user
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
+
+        serializer = CalendarEventSerializer(
+            data={
+                "title": "Reunión institucional",
+                "description": "Agenda",
+                "start_time": "2026-06-10T10:00:00Z",
+                "end_time": "2026-06-10T11:00:00Z",
+                "target_scope": "ALL",
+                "target_roles": [],
+                "target_courses": [],
+            },
+            context={"request": request},
+        )
+
+        assert serializer.is_valid(), serializer.errors
+
+        event = serializer.save(tenant=tenant)
+
+        assert event.event_type == CalendarEvent.EventType.OTHER
+        assert event.target_scope == CalendarEvent.TargetScope.ALL
+        assert event.target_roles == []
+        assert event.target_courses.count() == 0
+
+    def test_create_calendar_event_with_course_scope(self, admin_user, assign_user_to_tenant):
+        tenant = Tenant.objects.create(
+            name="Tenant Calendar Serializer",
+            slug="tenant-calendar-serializer",
+        )
+        assign_user_to_tenant(admin_user, tenant)
+        course = _create_course_for_tenant(tenant, suffix="calendar")
+
+        request = MagicMock()
+        request.user = admin_user
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
+
+        serializer = CalendarEventSerializer(
+            data={
+                "title": "Reunión de curso",
+                "description": "Agenda",
+                "start_time": "2026-06-10T10:00:00Z",
+                "end_time": "2026-06-10T11:00:00Z",
+                "target_scope": "COURSES",
+                "target_roles": [],
+                "target_courses": [course.id],
+            },
+            context={"request": request},
+        )
+
+        assert serializer.is_valid(), serializer.errors
+
+        event = serializer.save(tenant=tenant)
+
+        assert event.target_scope == CalendarEvent.TargetScope.COURSES
+        assert list(event.target_courses.values_list("id", flat=True)) == [course.id]
+
+    def test_create_calendar_event_rejects_course_scope_without_courses(
+        self,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = Tenant.objects.create(
+            name="Tenant Calendar Serializer Fail",
+            slug="tenant-calendar-serializer-fail",
+        )
+        assign_user_to_tenant(admin_user, tenant)
+
+        request = MagicMock()
+        request.user = admin_user
+        request.headers = {"X-Tenant-ID": str(tenant.public_id)}
+        request.query_params = {}
+
+        serializer = CalendarEventSerializer(
+            data={
+                "title": "Reunión",
+                "description": "Agenda",
+                "start_time": "2026-06-10T10:00:00Z",
+                "end_time": "2026-06-10T11:00:00Z",
+                "target_scope": "COURSES",
+                "target_roles": [],
+                "target_courses": [],
+            },
+            context={"request": request},
+        )
+
+        assert not serializer.is_valid()
+        assert "target_courses" in serializer.errors
