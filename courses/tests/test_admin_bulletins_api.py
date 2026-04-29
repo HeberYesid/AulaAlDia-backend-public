@@ -56,7 +56,7 @@ class TestAdminBulletinsAPI:
         student_user,
         *,
         year,
-        period_number,
+        sequence,
         score,
         grade,
         code,
@@ -64,8 +64,7 @@ class TestAdminBulletinsAPI:
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=year,
-            period_number=period_number,
-            sequence=period_number,
+            sequence=sequence,
             is_closed=True,
             closed_at=timezone.now(),
             created_by=admin_user,
@@ -107,7 +106,6 @@ class TestAdminBulletinsAPI:
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=1,
             sequence=1,
             created_by=admin_user,
         )
@@ -194,7 +192,7 @@ class TestAdminBulletinsAPI:
             teacher_user,
             student_user,
             year=2026,
-            period_number=1,
+            sequence=1,
             score=4.2,
             grade=4.4,
             code="ADM-2026",
@@ -204,7 +202,7 @@ class TestAdminBulletinsAPI:
             teacher_user,
             student_user,
             year=2025,
-            period_number=2,
+            sequence=2,
             score=3.0,
             grade=3.2,
             code="HIS-ALFA",
@@ -234,7 +232,7 @@ class TestAdminBulletinsAPI:
             teacher_user,
             student_user,
             year=2026,
-            period_number=1,
+            sequence=1,
             score=4.2,
             grade=4.4,
             code="ADM-STU",
@@ -251,7 +249,7 @@ class TestAdminBulletinsAPI:
             teacher_user,
             other_student,
             year=2026,
-            period_number=2,
+            sequence=2,
             score=3.1,
             grade=3.3,
             code="ADM-OTH",
@@ -262,14 +260,14 @@ class TestAdminBulletinsAPI:
             list_url,
             {
                 "search": "otro.boletin",
-                "period_number": 2,
+                "sequence": 2,
                 "year": 2026,
             },
         )
 
         assert response.status_code == 200
         assert len(response.data["bulletins"]) == 1
-        assert response.data["bulletins"][0]["period_number"] == 2
+        assert response.data["bulletins"][0]["sequence"] == 2
         assert response.data["bulletins"][0]["student_email"] == "otro.boletin@example.com"
 
     def test_admin_can_view_detail(self, admin_client, admin_user, teacher_user, student_user):
@@ -281,7 +279,7 @@ class TestAdminBulletinsAPI:
             teacher_user,
             student_user,
             year=2026,
-            period_number=1,
+            sequence=1,
             score=4.2,
             grade=4.4,
             code="ADM-DET",
@@ -312,7 +310,7 @@ class TestAdminBulletinsAPI:
             teacher_user,
             student_user,
             year=2026,
-            period_number=1,
+            sequence=1,
             score=4.2,
             grade=4.4,
             code="ADM-TENANT-A",
@@ -345,7 +343,6 @@ class TestAdminBulletinsAPI:
         other_period = AcademicPeriod.objects.create(
             tenant=other_tenant,
             year=2026,
-            period_number=1,
             sequence=1,
             is_closed=True,
             closed_at=timezone.now(),
@@ -400,7 +397,7 @@ class TestAdminBulletinsAPI:
             teacher_user,
             student_user,
             year=2026,
-            period_number=1,
+            sequence=1,
             score=4.2,
             grade=4.4,
             code="ADM-DET-403",
@@ -429,7 +426,7 @@ class TestAdminBulletinsAPI:
             teacher_user,
             student_user,
             year=2026,
-            period_number=1,
+            sequence=1,
             score=4.2,
             grade=4.4,
             code="ADM-APP-ISS",
@@ -468,7 +465,7 @@ class TestAdminBulletinsAPI:
             teacher_user,
             student_user,
             year=2026,
-            period_number=1,
+            sequence=1,
             score=4.2,
             grade=4.4,
             code="ADM-PDF-01",
@@ -512,7 +509,7 @@ class TestAdminBulletinsAPI:
             teacher_user,
             student_user,
             year=2026,
-            period_number=1,
+            sequence=1,
             score=4.2,
             grade=4.4,
             code="ADM-403-01",
@@ -561,7 +558,6 @@ class TestAdminBulletinsAPI:
         other_period = AcademicPeriod.objects.create(
             tenant=other_tenant,
             year=2026,
-            period_number=1,
             sequence=1,
             is_closed=True,
             closed_at=timezone.now(),
@@ -636,7 +632,6 @@ class TestAdminBulletinsAPI:
         other_period = AcademicPeriod.objects.create(
             tenant=other_tenant,
             year=2026,
-            period_number=2,
             sequence=2,
             is_closed=True,
             closed_at=timezone.now(),

@@ -46,11 +46,11 @@ class TestAcademicPeriodModel:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             created_by=admin_user,
         )
         assert period.year == 2026
-        assert period.period_number == 1
+        assert period.sequence == 1
         assert period.is_closed is False
         assert period.closed_at is None
         assert str(period) == "2026 - Periodo 1"
@@ -60,14 +60,14 @@ class TestAcademicPeriodModel:
         AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             created_by=admin_user,
         )
         with pytest.raises(Exception):
             AcademicPeriod.objects.create(
                 tenant=tenant,
                 year=2026,
-                period_number=1,
+                sequence=1,
                 created_by=admin_user,
             )
 
@@ -76,7 +76,7 @@ class TestAcademicPeriodModel:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=2,
+            sequence=2,
             is_closed=True,
             closed_at=timezone.now(),
             created_by=admin_user,
@@ -110,7 +110,7 @@ class TestEnrollmentStatsWithPeriod:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             created_by=admin_user,
         )
         subject = Subject.objects.create(name="Physics", code="PHY-TEST", teacher=teacher_user)
@@ -165,7 +165,7 @@ class TestAcademicPeriodAPI:
         AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             created_by=admin_user,
         )
         url = reverse("academic-period-list")
@@ -177,7 +177,6 @@ class TestAcademicPeriodAPI:
         AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=1,
             sequence=1,
             created_by=admin_user,
         )
@@ -200,13 +199,13 @@ class TestAcademicPeriodAPI:
         _create_active_school_year(self.tenant, admin_user)
 
         url = reverse("academic-period-list")
-        data = {"year": 2026, "period_number": 3}
+        data = {"year": 2026, "sequence": 3}
         response = admin_client.post(url, data, format="json")
         assert response.status_code == 201
         assert AcademicPeriod.objects.filter(
             tenant=self.tenant,
             year=2026,
-            period_number=3,
+            sequence=3,
         ).exists()
 
     def test_create_closed_period_as_admin(
@@ -220,14 +219,14 @@ class TestAcademicPeriodAPI:
         _create_active_school_year(self.tenant, admin_user)
 
         url = reverse("academic-period-list")
-        data = {"year": 2026, "period_number": 4, "is_closed": True}
+        data = {"year": 2026, "sequence": 4, "is_closed": True}
         response = admin_client.post(url, data, format="json")
 
         assert response.status_code == 201
         period = AcademicPeriod.objects.get(
             tenant=self.tenant,
             year=2026,
-            period_number=4,
+            sequence=4,
         )
         assert period.is_closed is True
         assert period.closed_at is not None
@@ -242,7 +241,7 @@ class TestAcademicPeriodAPI:
         admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
 
         url = reverse("academic-period-list")
-        data = {"year": 2026, "period_number": 1}
+        data = {"year": 2026, "sequence": 1}
         response = admin_client.post(url, data, format="json")
 
         assert response.status_code == 400
@@ -259,7 +258,7 @@ class TestAcademicPeriodAPI:
         _create_active_school_year(self.tenant, admin_user)
 
         url = reverse("academic-period-list")
-        data = {"year": 2028, "period_number": 2}
+        data = {"year": 2028, "sequence": 2}
         response = admin_client.post(url, data, format="json")
 
         assert response.status_code == 400
@@ -280,7 +279,7 @@ class TestAcademicPeriodAPI:
             url,
             {
                 "year": 2026,
-                "period_number": 1,
+                "sequence": 1,
                 "start_date": "2026-01-01",
                 "end_date": "2026-03-31",
             },
@@ -293,7 +292,6 @@ class TestAcademicPeriodAPI:
             url,
             {
                 "year": 2026,
-                "period_number": 2,
                 "sequence": 2,
                 "start_date": "2026-03-15",
                 "end_date": "2026-05-15",
@@ -306,13 +304,13 @@ class TestAcademicPeriodAPI:
 
     def test_create_period_as_student_forbidden(self, authenticated_client):
         url = reverse("academic-period-list")
-        data = {"year": 2026, "period_number": 1}
+        data = {"year": 2026, "sequence": 1}
         response = authenticated_client.post(url, data, format="json")
         assert response.status_code == 403
 
     def test_create_period_as_teacher_forbidden(self, teacher_client):
         url = reverse("academic-period-list")
-        data = {"year": 2026, "period_number": 1}
+        data = {"year": 2026, "sequence": 1}
         response = teacher_client.post(url, data, format="json")
         assert response.status_code == 403
 
@@ -320,14 +318,13 @@ class TestAcademicPeriodAPI:
         AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2030,
-            period_number=1,
+            sequence=1,
             is_closed=False,
             created_by=admin_user,
         )
         AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2030,
-            period_number=2,
             sequence=2,
             is_closed=True,
             closed_at=timezone.now(),
@@ -350,7 +347,7 @@ class TestAcademicPeriodAPI:
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             is_closed=True,
             closed_at=timezone.now(),
             created_by=admin_user,
@@ -376,7 +373,7 @@ class TestAcademicPeriodAPI:
         closed_period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             is_closed=True,
             closed_at=timezone.now(),
             created_by=admin_user,
@@ -384,7 +381,6 @@ class TestAcademicPeriodAPI:
         AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=2,
             sequence=2,
             is_closed=False,
             created_by=admin_user,
@@ -409,7 +405,7 @@ class TestAcademicPeriodAPI:
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             is_closed=True,
             closed_at=timezone.now(),
             created_by=admin_user,
@@ -427,7 +423,7 @@ class TestAcademicPeriodAPI:
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2033,
-            period_number=1,
+            sequence=1,
             is_closed=True,
             closed_at=timezone.now(),
             created_by=admin_user,
@@ -461,7 +457,7 @@ class TestClosePeriodAPI:
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             created_by=admin_user,
         )
         subject = Subject.objects.create(
@@ -675,7 +671,7 @@ class TestMyBulletinsAPI:
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             created_by=admin_user,
         )
         subject = Subject.objects.create(
@@ -780,7 +776,7 @@ class TestBulletinDetailAPI:
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             created_by=admin_user,
         )
         subject = Subject.objects.create(
@@ -839,7 +835,7 @@ class TestBulletinDetailAPI:
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=2,
+            sequence=2,
             created_by=admin_user,
         )
         subject = Subject.objects.create(
@@ -881,7 +877,7 @@ class TestBulletinDetailAPI:
         period = AcademicPeriod.objects.create(
             tenant=self.tenant,
             year=2026,
-            period_number=3,
+            sequence=3,
             created_by=admin_user,
         )
         subject = Subject.objects.create(
@@ -935,7 +931,6 @@ class TestMyBulletinOfficialPdfAPI:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
             sequence=1,
             created_by=admin_user,
             is_closed=True,
@@ -1062,7 +1057,7 @@ class TestBulletinModel:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             created_by=admin_user,
         )
         s1 = Subject.objects.create(tenant=tenant, name="S1", code="S1-T", teacher=teacher_user)
@@ -1106,7 +1101,7 @@ class TestBulletinModel:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             created_by=admin_user,
         )
         Bulletin.objects.create(tenant=tenant, student=student_user, academic_period=period)
@@ -1118,7 +1113,7 @@ class TestBulletinModel:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
             created_by=admin_user,
         )
         bulletin = Bulletin.objects.create(

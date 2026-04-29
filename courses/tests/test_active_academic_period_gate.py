@@ -42,7 +42,6 @@ def _create_period(
     return AcademicPeriod.objects.create(
         tenant=tenant,
         year=year,
-        period_number=sequence,
         sequence=sequence,
         start_date=start_date,
         end_date=end_date,

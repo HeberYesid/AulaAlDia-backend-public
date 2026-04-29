@@ -724,9 +724,9 @@ class AdminBulletinsView(views.APIView):
         if year:
             bulletin_qs = bulletin_qs.filter(academic_period__year=year)
 
-        period_number = request.query_params.get("period_number")
-        if period_number:
-            bulletin_qs = bulletin_qs.filter(academic_period__period_number=period_number)
+        sequence = request.query_params.get("sequence")
+        if sequence:
+            bulletin_qs = bulletin_qs.filter(academic_period__sequence=sequence)
 
         search = (request.query_params.get("search") or "").strip()
         if search:
@@ -739,7 +739,7 @@ class AdminBulletinsView(views.APIView):
 
         bulletin_qs = bulletin_qs.order_by(
             "-academic_period__year",
-            "-academic_period__period_number",
+            "-academic_period__sequence",
             "student__first_name",
             "student__last_name",
             "student__email",

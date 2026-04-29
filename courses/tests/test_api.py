@@ -625,7 +625,6 @@ class TestStudentDashboardAPI:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
             sequence=1,
             name="Periodo 1",
             start_date="2026-01-15",

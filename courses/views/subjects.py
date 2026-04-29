@@ -758,9 +758,7 @@ class MyEnrollmentsView(views.APIView):
                 if student_id is None:
                     continue
                 previous = bulletin_by_student.get(student_id)
-                if previous is None or row.get("period_number", 0) > previous.get(
-                    "period_number", 0
-                ):
+                if previous is None or row.get("sequence", 0) > previous.get("sequence", 0):
                     bulletin_by_student[student_id] = row
 
         for e in enrollments:

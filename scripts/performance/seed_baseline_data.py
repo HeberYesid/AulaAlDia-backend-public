@@ -118,7 +118,6 @@ def ensure_open_academic_period(*, tenant: Tenant, created_by):
         year=today.year,
         sequence=1,
         defaults={
-            "period_number": 1,
             "name": "Periodo Baseline",
             "start_date": date(today.year, 1, 1),
             "end_date": date(today.year, 6, 30),

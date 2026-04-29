@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.db.models import Max
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import serializers
@@ -1784,6 +1785,7 @@ class SchoolYearSerializer(serializers.ModelSerializer):
 
 
 class AcademicPeriodSerializer(serializers.ModelSerializer):
+    sequence = serializers.IntegerField(required=False, min_value=1)
     label = serializers.SerializerMethodField()
     is_grade_locked = serializers.SerializerMethodField()
 
@@ -1793,7 +1795,6 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
             "id",
             "tenant",
             "year",
-            "period_number",
             "sequence",
             "name",
             "start_date",
@@ -1822,9 +1823,17 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
     def get_is_grade_locked(self, obj):
         return obj.is_grade_locked()
 
+    def _resolve_next_sequence(self, tenant, year):
+        max_sequence = (
+            AcademicPeriod.objects.filter(tenant=tenant, year=year)
+            .aggregate(max_sequence=Max("sequence"))
+            .get("max_sequence")
+        )
+        return int(max_sequence or 0) + 1
+
     def validate(self, attrs):
         year = attrs.get("year", getattr(self.instance, "year", None))
-        sequence = attrs.get("sequence", attrs.get("period_number"))
+        sequence = attrs.get("sequence", getattr(self.instance, "sequence", None))
         if sequence is None:
             sequence = getattr(self.instance, "sequence", None)
 
@@ -1877,6 +1886,9 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
                         }
                     )
 
+        if self.instance is None and sequence is None and tenant is not None and year is not None:
+            sequence = attrs["sequence"] = self._resolve_next_sequence(tenant, year)
+
         if year is None or sequence is None:
             return attrs
 
@@ -1916,11 +1928,15 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
         if request and request.user:
             validated_data["created_by"] = request.user
             validated_data["tenant"] = resolve_active_tenant(request, request.user)
+        if validated_data.get("sequence") is None:
+            validated_data["sequence"] = self._resolve_next_sequence(
+                validated_data["tenant"],
+                validated_data["year"],
+            )
         is_closed = _coerce_boolean_value(self.initial_data.get("is_closed"), False)
         validated_data["is_closed"] = is_closed
         if is_closed:
             validated_data["closed_at"] = timezone.now()
-        validated_data.setdefault("sequence", validated_data.get("period_number", 1))
         return super().create(validated_data)
 
 
@@ -1997,7 +2013,7 @@ class BulletinSerializer(_BulletinHoldContextMixin, serializers.ModelSerializer)
     entries = BulletinEntrySerializer(many=True, read_only=True)
     period_label = serializers.SerializerMethodField()
     year = serializers.IntegerField(source="academic_period.year", read_only=True)
-    period_number = serializers.IntegerField(source="academic_period.period_number", read_only=True)
+    sequence = serializers.IntegerField(source="academic_period.sequence", read_only=True)
     average_grade = serializers.SerializerMethodField()
     student_email = serializers.EmailField(source="student.email", read_only=True)
     student_name = serializers.SerializerMethodField()
@@ -2022,7 +2038,7 @@ class BulletinSerializer(_BulletinHoldContextMixin, serializers.ModelSerializer)
             "academic_period",
             "period_label",
             "year",
-            "period_number",
+            "sequence",
             "average_grade",
             "created_at",
             "official_status",
@@ -2077,7 +2093,7 @@ class BulletinListSerializer(_BulletinHoldContextMixin, serializers.ModelSeriali
 
     period_label = serializers.SerializerMethodField()
     year = serializers.IntegerField(source="academic_period.year", read_only=True)
-    period_number = serializers.IntegerField(source="academic_period.period_number", read_only=True)
+    sequence = serializers.IntegerField(source="academic_period.sequence", read_only=True)
     average_grade = serializers.SerializerMethodField()
     total_subjects = serializers.SerializerMethodField()
     official_status = serializers.CharField(read_only=True)
@@ -2092,7 +2108,7 @@ class BulletinListSerializer(_BulletinHoldContextMixin, serializers.ModelSeriali
             "academic_period",
             "period_label",
             "year",
-            "period_number",
+            "sequence",
             "average_grade",
             "total_subjects",
             "official_status",
@@ -2141,7 +2157,7 @@ class AdminBulletinListSerializer(_BulletinHoldContextMixin, serializers.ModelSe
 
     period_label = serializers.SerializerMethodField()
     year = serializers.IntegerField(source="academic_period.year", read_only=True)
-    period_number = serializers.IntegerField(source="academic_period.period_number", read_only=True)
+    sequence = serializers.IntegerField(source="academic_period.sequence", read_only=True)
     average_grade = serializers.SerializerMethodField()
     total_subjects = serializers.SerializerMethodField()
     student_email = serializers.EmailField(source="student.email", read_only=True)
@@ -2161,7 +2177,7 @@ class AdminBulletinListSerializer(_BulletinHoldContextMixin, serializers.ModelSe
             "academic_period",
             "period_label",
             "year",
-            "period_number",
+            "sequence",
             "average_grade",
             "total_subjects",
             "official_status",

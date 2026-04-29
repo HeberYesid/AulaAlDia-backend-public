@@ -154,7 +154,7 @@ def _active_academic_period_for_request(
             (Q(start_date__isnull=True) | Q(start_date__lte=today))
             & (Q(end_date__isnull=True) | Q(end_date__gte=today))
         )
-        .order_by("year", "sequence", "period_number")
+        .order_by("year", "sequence")
         .first()
     )
 

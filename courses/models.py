@@ -214,9 +214,6 @@ class AcademicPeriod(models.Model):
     )
 
     year = models.PositiveIntegerField(help_text="Año académico")
-    period_number = models.PositiveSmallIntegerField(
-        help_text="Número de periodo legado o secuencia visible del periodo"
-    )
     sequence = models.PositiveSmallIntegerField(
         default=1,
         help_text="Orden secuencial dentro del año académico",
@@ -263,7 +260,7 @@ class AcademicPeriod(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ["-year", "sequence", "period_number"]
+        ordering = ["-year", "sequence"]
         verbose_name = "Período Académico"
         verbose_name_plural = "Períodos Académicos"
         constraints = [
@@ -312,13 +309,9 @@ class AcademicPeriod(models.Model):
         value = (self.name or "").strip()
         if value:
             return value
-        return f"Periodo {self.sequence or self.period_number}"
+        return f"Periodo {self.sequence}"
 
     def save(self, *args, **kwargs):
-        if not self.sequence and self.period_number:
-            self.sequence = self.period_number
-        if not self.period_number and self.sequence:
-            self.period_number = self.sequence
         self.full_clean()
         super().save(*args, **kwargs)
 
@@ -1590,7 +1583,7 @@ class Bulletin(models.Model):
                 name="courses_bulletin_unique_tenant_student_period",
             ),
         ]
-        ordering = ["-academic_period__year", "-academic_period__period_number"]
+        ordering = ["-academic_period__year", "-academic_period__sequence"]
         indexes = [
             models.Index(fields=["tenant", "student", "-created_at"]),
             models.Index(fields=["student", "-created_at"]),
