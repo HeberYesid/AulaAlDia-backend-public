@@ -116,7 +116,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="scheduleslot",
             constraint=models.CheckConstraint(
-                check=models.Q(("start_time__lt", models.F("end_time"))),
+                condition=models.Q(("start_time__lt", models.F("end_time"))),
                 name="courses_schedule_slot_valid_time_range",
             ),
         ),

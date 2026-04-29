@@ -65,7 +65,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="teacherattendanceshift",
             constraint=models.CheckConstraint(
-                check=models.Q(
+                condition=models.Q(
                     ("check_out_at__isnull", True),
                     ("check_out_at__gte", models.F("check_in_at")),
                     _connector="OR",

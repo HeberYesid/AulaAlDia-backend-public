@@ -44,6 +44,7 @@ from .views_curriculum import (
 )
 
 router = DefaultRouter()
+router.include_format_suffixes = False
 router.register(r"subjects", SubjectViewSet, basename="subject")
 router.register(r"exercises", ExerciseViewSet, basename="exercise")
 router.register(r"results", StudentExerciseResultViewSet, basename="result")

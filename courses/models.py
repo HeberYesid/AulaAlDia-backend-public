@@ -706,7 +706,7 @@ class ScheduleSlot(models.Model):
         ordering = ["day_of_week", "start_time", "id"]
         constraints = [
             models.CheckConstraint(
-                check=models.Q(start_time__lt=models.F("end_time")),
+                condition=models.Q(start_time__lt=models.F("end_time")),
                 name="courses_schedule_slot_valid_time_range",
             ),
         ]
@@ -1190,7 +1190,7 @@ class TeacherAttendanceShift(models.Model):
                 name="courses_teacher_attendance_unique_daily_shift",
             ),
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(check_out_at__isnull=True)
                     | models.Q(check_out_at__gte=models.F("check_in_at"))
                 ),
