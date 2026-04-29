@@ -52,6 +52,16 @@ from .news_utils import normalize_target_roles, validate_target_scope_payload
 User = get_user_model()
 
 
+def _coerce_boolean_value(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1", "yes", "on"}
+    return bool(value)
+
+
 class TargetScopeSerializerMixin:
     target_roles = serializers.ListField(
         child=serializers.CharField(),
@@ -74,7 +84,9 @@ class TargetScopeSerializerMixin:
         target_roles = attrs.get("target_roles") if "target_roles" in attrs else None
         target_courses = attrs.get("target_courses") if "target_courses" in attrs else None
         existing_target_roles = getattr(self.instance, "target_roles", None)
-        existing_target_courses = list(self.instance.target_courses.all()) if self.instance else None
+        existing_target_courses = (
+            list(self.instance.target_courses.all()) if self.instance else None
+        )
 
         normalized_scope, normalized_roles, validated_courses = validate_target_scope_payload(
             scope=scope,
@@ -762,12 +774,20 @@ class CalendarEventSerializer(TargetScopeSerializerMixin, serializers.ModelSeria
 
         initial_data = getattr(self, "initial_data", {}) or {}
         explicit_scope = "target_scope" in initial_data
-        if self.instance is None and not explicit_scope and (subject is not None or course_subject is not None):
+        if (
+            self.instance is None
+            and not explicit_scope
+            and (subject is not None or course_subject is not None)
+        ):
             attrs["target_scope"] = CalendarEvent.TargetScope.COURSES
 
         if "target_courses" not in attrs and (
             attrs.get("target_scope") == CalendarEvent.TargetScope.COURSES
-            or (self.instance is None and not explicit_scope and (subject is not None or course_subject is not None))
+            or (
+                self.instance is None
+                and not explicit_scope
+                and (subject is not None or course_subject is not None)
+            )
         ):
             related_course = getattr(subject, "course", None) if subject is not None else None
             if related_course is None and course_subject is not None:
@@ -775,7 +795,9 @@ class CalendarEventSerializer(TargetScopeSerializerMixin, serializers.ModelSeria
             if related_course is not None:
                 attrs["target_courses"] = [related_course]
 
-        return self._apply_target_scope_validation(attrs, default_scope=CalendarEvent.TargetScope.ALL)
+        return self._apply_target_scope_validation(
+            attrs, default_scope=CalendarEvent.TargetScope.ALL
+        )
 
     def create(self, validated_data):
         target_courses = self._pop_target_courses(validated_data)
@@ -828,7 +850,9 @@ class AnnouncementSerializer(TargetScopeSerializerMixin, serializers.ModelSerial
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        return self._apply_target_scope_validation(attrs, default_scope=Announcement.TargetScope.ALL)
+        return self._apply_target_scope_validation(
+            attrs, default_scope=Announcement.TargetScope.ALL
+        )
 
     def create(self, validated_data):
         target_courses = self._pop_target_courses(validated_data)
@@ -1803,7 +1827,11 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
         sequence = attrs.get("sequence", attrs.get("period_number"))
         if sequence is None:
             sequence = getattr(self.instance, "sequence", None)
-        is_closed = attrs.get("is_closed", getattr(self.instance, "is_closed", False))
+
+        if self.instance is None:
+            is_closed = _coerce_boolean_value(self.initial_data.get("is_closed"), False)
+        else:
+            is_closed = getattr(self.instance, "is_closed", False)
 
         request = self.context.get("request")
         tenant = None
@@ -1888,6 +1916,10 @@ class AcademicPeriodSerializer(serializers.ModelSerializer):
         if request and request.user:
             validated_data["created_by"] = request.user
             validated_data["tenant"] = resolve_active_tenant(request, request.user)
+        is_closed = _coerce_boolean_value(self.initial_data.get("is_closed"), False)
+        validated_data["is_closed"] = is_closed
+        if is_closed:
+            validated_data["closed_at"] = timezone.now()
         validated_data.setdefault("sequence", validated_data.get("period_number", 1))
         return super().create(validated_data)
 

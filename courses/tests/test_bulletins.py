@@ -209,6 +209,29 @@ class TestAcademicPeriodAPI:
             period_number=3,
         ).exists()
 
+    def test_create_closed_period_as_admin(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        assign_user_to_tenant(admin_user, self.tenant)
+        admin_client.credentials(HTTP_X_TENANT_ID=str(self.tenant.public_id))
+        _create_active_school_year(self.tenant, admin_user)
+
+        url = reverse("academic-period-list")
+        data = {"year": 2026, "period_number": 4, "is_closed": True}
+        response = admin_client.post(url, data, format="json")
+
+        assert response.status_code == 201
+        period = AcademicPeriod.objects.get(
+            tenant=self.tenant,
+            year=2026,
+            period_number=4,
+        )
+        assert period.is_closed is True
+        assert period.closed_at is not None
+
     def test_create_period_requires_active_school_year(
         self,
         admin_client,
