@@ -21,6 +21,12 @@ uv run python manage.py check
 uv run pytest
 ```
 
+Cuando necesites cobertura, ejecuta:
+
+```powershell
+uv run pytest --cov=. --cov-report=html --cov-report=term-missing --cov-fail-under=75
+```
+
 ## Contribucion y GitHub Flow
 
 Este repositorio usa GitHub Flow adaptado con rama base `main`.
