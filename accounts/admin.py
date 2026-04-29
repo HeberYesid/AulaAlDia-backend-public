@@ -656,7 +656,7 @@ class TenantCommercialAuditAdmin(admin.ModelAdmin):
         "action",
         "get_actor_email",
     )
-    list_filter = ("action", "created_at")
+    list_filter = ("tenant", "action", "created_at")
     search_fields = ("tenant__name", "tenant__slug", "actor__email", "reason")
     readonly_fields = (
         "id",

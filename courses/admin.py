@@ -21,29 +21,33 @@ from .models import (
 
 @admin.register(Subject)
 class SubjectAdmin(admin.ModelAdmin):
-    list_display = ("id", "code", "name", "teacher", "created_at")
+    list_display = ("id", "tenant", "code", "name", "teacher", "created_at")
     search_fields = ("code", "name", "teacher__email")
-    list_filter = ("teacher",)
+    list_filter = (
+        "tenant",
+        "teacher",
+    )
 
 
 @admin.register(Enrollment)
 class EnrollmentAdmin(admin.ModelAdmin):
-    list_display = ("id", "subject", "student", "created_at")
+    list_display = ("id", "tenant", "subject", "student", "created_at")
     search_fields = ("subject__code", "student__email")
-    list_filter = ("subject",)
+    list_filter = ("tenant", "subject")
 
 
 @admin.register(Exercise)
 class ExerciseAdmin(admin.ModelAdmin):
-    list_display = ("id", "subject", "name", "order")
+    list_display = ("id", "tenant", "subject", "name", "order")
     search_fields = ("subject__code", "name")
-    list_filter = ("subject",)
+    list_filter = ("tenant", "subject")
 
 
 @admin.register(StudentExerciseResult)
 class StudentExerciseResultAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "tenant",
         "enrollment",
         "exercise",
         "status",
@@ -52,14 +56,22 @@ class StudentExerciseResultAdmin(admin.ModelAdmin):
         "updated_at",
     )
     search_fields = ("enrollment__student__email", "exercise__name")
-    list_filter = ("status", "exercise__subject")
+    list_filter = ("tenant", "status", "exercise__subject")
 
 
 @admin.register(Notification)
 class NotificationAdmin(admin.ModelAdmin):
-    list_display = ("id", "user", "notification_type", "title", "is_read", "created_at")
+    list_display = (
+        "id",
+        "tenant",
+        "user",
+        "notification_type",
+        "title",
+        "is_read",
+        "created_at",
+    )
     search_fields = ("user__email", "title", "message")
-    list_filter = ("notification_type", "is_read", "created_at")
+    list_filter = ("tenant", "notification_type", "is_read", "created_at")
     readonly_fields = ("created_at",)
     list_per_page = 50
 
@@ -68,6 +80,7 @@ class NotificationAdmin(admin.ModelAdmin):
 class ObservationAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "tenant",
         "student",
         "teacher",
         "category",
@@ -76,7 +89,7 @@ class ObservationAdmin(admin.ModelAdmin):
         "created_at",
     )
     search_fields = ("student__email", "teacher__email", "title", "description")
-    list_filter = ("category", "created_at", "subject")
+    list_filter = ("tenant", "category", "created_at", "subject")
     readonly_fields = ("created_at",)
     list_per_page = 50
 
@@ -85,6 +98,7 @@ class ObservationAdmin(admin.ModelAdmin):
 class AbsenceAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "tenant",
         "enrollment",
         "date",
         "justified",
@@ -96,7 +110,7 @@ class AbsenceAdmin(admin.ModelAdmin):
         "enrollment__subject__code",
         "reason",
     )
-    list_filter = ("justified", "date", "enrollment__subject")
+    list_filter = ("tenant", "justified", "date", "enrollment__subject")
     readonly_fields = ("created_at",)
     list_per_page = 50
 
@@ -105,6 +119,7 @@ class AbsenceAdmin(admin.ModelAdmin):
 class TeacherEvaluationAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "tenant",
         "teacher",
         "enrollment",
         "academic_period",
@@ -171,15 +186,16 @@ class TeacherEvaluationExtraResponseAdmin(admin.ModelAdmin):
 class AcademicPeriodAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "tenant",
         "year",
-        "period_number",
+        "sequence",
         "is_closed",
         "closed_at",
         "created_by",
         "created_at",
     )
     search_fields = ("year",)
-    list_filter = ("year", "is_closed")
+    list_filter = ("tenant", "year", "is_closed")
     readonly_fields = ("created_at",)
     list_per_page = 50
 
@@ -206,9 +222,13 @@ class SchoolYearAdmin(admin.ModelAdmin):
 
 @admin.register(Bulletin)
 class BulletinAdmin(admin.ModelAdmin):
-    list_display = ("id", "student", "academic_period", "created_at")
+    list_display = ("id", "tenant", "student", "academic_period", "created_at")
     search_fields = ("student__email",)
-    list_filter = ("academic_period__year", "academic_period__period_number")
+    list_filter = (
+        "tenant",
+        "academic_period__year",
+        "academic_period__sequence",
+    )
     readonly_fields = ("created_at",)
     list_per_page = 50
 
@@ -217,6 +237,7 @@ class BulletinAdmin(admin.ModelAdmin):
 class BulletinEntryAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "tenant",
         "bulletin",
         "enrollment",
         "grade",
@@ -225,7 +246,7 @@ class BulletinEntryAdmin(admin.ModelAdmin):
         "total_exercises",
     )
     search_fields = ("bulletin__student__email", "enrollment__subject__code")
-    list_filter = ("bulletin__academic_period__year",)
+    list_filter = ("tenant", "bulletin__academic_period__year")
     list_per_page = 50
 
 
@@ -233,6 +254,7 @@ class BulletinEntryAdmin(admin.ModelAdmin):
 class CalendarEventAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "tenant",
         "subject",
         "title",
         "event_type",
@@ -241,7 +263,7 @@ class CalendarEventAdmin(admin.ModelAdmin):
         "created_at",
     )
     search_fields = ("subject__code", "title")
-    list_filter = ("event_type", "start_time", "subject")
+    list_filter = ("tenant", "event_type", "start_time", "subject")
     readonly_fields = ("created_at",)
     list_per_page = 50
 
