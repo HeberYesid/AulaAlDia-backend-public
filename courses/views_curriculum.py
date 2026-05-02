@@ -4,8 +4,8 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from django.http import Http404
-from django.db.models import ProtectedError
 from django.db.models import Q
+from django.db.models.deletion import ProtectedError
 from accounts.tenant_context import resolve_active_tenant
 from .models_curriculum import (
     GradeLevel,
@@ -103,19 +103,24 @@ class CourseViewSet(CurriculumBaseViewSet):
         serializer.save()
 
     def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
         try:
-            return super().destroy(request, *args, **kwargs)
+            self.perform_destroy(instance)
         except ProtectedError:
+            detail = (
+                "No se puede eliminar el curso porque tiene materias asociadas. "
+                "Elimina o reasigna primero esos registros."
+            )
             return Response(
                 {
-                    "detail": (
-                        "No se pudo eliminar el curso porque tiene materias asociadas. "
-                        "Elimina o reasigna esas materias antes de continuar."
-                    ),
+                    "detail": detail,
+                    "message": detail,
                     "error_code": "COURSE_HAS_DEPENDENT_RECORDS",
                 },
                 status=status.HTTP_409_CONFLICT,
             )
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class CurriculumViewSet(CurriculumBaseViewSet):
