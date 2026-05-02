@@ -141,49 +141,99 @@ class CourseSerializer(serializers.ModelSerializer):
             course = super().create(validated_data)
 
             if selected_curriculum is not None:
-                course_curriculum = Curriculum.objects.create(
+                self._clone_curriculum_to_course(
                     tenant=tenant,
-                    name=f"{selected_curriculum.name} - {course.display_name}",
-                    scope_type=Curriculum.ScopeType.COURSE,
                     course=course,
-                    is_default=False,
-                    is_active=True,
+                    source_curriculum=selected_curriculum,
                 )
-
-                source_subjects = selected_curriculum.subjects.order_by("order", "id")
-                course_subjects_to_create = []
-
-                for source_subject in source_subjects:
-                    cloned_subject = CurriculumSubject.objects.create(
-                        tenant=tenant,
-                        curriculum=course_curriculum,
-                        name=source_subject.name,
-                        code=source_subject.code,
-                        order=source_subject.order,
-                        is_active=source_subject.is_active,
-                    )
-
-                    course_subjects_to_create.append(
-                        CourseSubject(
-                            tenant=tenant,
-                            course=course,
-                            curriculum_subject=cloned_subject,
-                            code=(source_subject.code or source_subject.name)[:50],
-                            is_active=source_subject.is_active,
-                        )
-                    )
-
-                if course_subjects_to_create:
-                    CourseSubject.objects.bulk_create(course_subjects_to_create)
 
         return course
 
     def update(self, instance, validated_data):
-        if "curriculum_id" in validated_data or "_resolved_curriculum" in validated_data:
-            raise serializers.ValidationError(
-                {"curriculum_id": "Solo puedes enlazar una malla al crear el curso."}
+        request = self.context.get("request")
+        tenant = _resolve_tenant_or_raise(request)
+        selected_curriculum = validated_data.pop("_resolved_curriculum", None)
+        validated_data.pop("curriculum_id", None)
+
+        with transaction.atomic():
+            course = super().update(instance, validated_data)
+            if selected_curriculum is not None:
+                self._replace_course_curriculum(
+                    tenant=tenant,
+                    course=course,
+                    source_curriculum=selected_curriculum,
+                )
+        return course
+
+    def _clone_curriculum_to_course(self, *, tenant, course, source_curriculum):
+        course_curriculum = Curriculum.objects.create(
+            tenant=tenant,
+            name=f"{source_curriculum.name} - {course.display_name}",
+            scope_type=Curriculum.ScopeType.COURSE,
+            course=course,
+            is_default=False,
+            is_active=True,
+        )
+
+        source_subjects = source_curriculum.subjects.order_by("order", "id")
+        course_subjects_to_create = []
+
+        for source_subject in source_subjects:
+            cloned_subject = CurriculumSubject.objects.create(
+                tenant=tenant,
+                curriculum=course_curriculum,
+                name=source_subject.name,
+                code=source_subject.code,
+                order=source_subject.order,
+                is_active=source_subject.is_active,
             )
-        return super().update(instance, validated_data)
+
+            course_subjects_to_create.append(
+                CourseSubject(
+                    tenant=tenant,
+                    course=course,
+                    curriculum_subject=cloned_subject,
+                    code=(source_subject.code or source_subject.name)[:50],
+                    is_active=source_subject.is_active,
+                )
+            )
+
+        if course_subjects_to_create:
+            CourseSubject.objects.bulk_create(course_subjects_to_create)
+
+    def _replace_course_curriculum(self, *, tenant, course, source_curriculum):
+        course_subject_ids = list(course.course_subjects.values_list("id", flat=True))
+        if course_subject_ids:
+            has_dependencies = (
+                course.course_subjects.filter(enrollments__isnull=False).exists()
+                or course.course_subjects.filter(exercises__isnull=False).exists()
+            )
+            if has_dependencies:
+                raise serializers.ValidationError(
+                    {
+                        "curriculum_id": (
+                            "No puedes cambiar la malla de un curso que ya tiene matrículas o evaluaciones asociadas."
+                        )
+                    }
+                )
+
+        CourseSubject.objects.filter(id__in=course_subject_ids).delete()
+        CurriculumSubject.objects.filter(
+            tenant=tenant,
+            curriculum__course=course,
+            curriculum__scope_type=Curriculum.ScopeType.COURSE,
+        ).delete()
+        Curriculum.objects.filter(
+            tenant=tenant,
+            course=course,
+            scope_type=Curriculum.ScopeType.COURSE,
+        ).delete()
+
+        self._clone_curriculum_to_course(
+            tenant=tenant,
+            course=course,
+            source_curriculum=source_curriculum,
+        )
 
 
 class CurriculumSubjectPayloadSerializer(serializers.Serializer):

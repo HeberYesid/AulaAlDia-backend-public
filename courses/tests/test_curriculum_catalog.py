@@ -215,6 +215,164 @@ class TestCurriculumCatalogAPI:
         assert "materias asociadas" in response.data["detail"]
         assert Course.objects.filter(pk=course.pk).exists()
 
+    def test_patch_course_allows_changing_curriculum_when_no_dependencies(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = self._assign_admin_to_tenant(
+            admin_client,
+            admin_user,
+            assign_user_to_tenant,
+        )
+        school_year = _create_active_school_year(tenant, admin_user)
+        grade_level = GradeLevel.objects.create(tenant=tenant, name="10", order=10)
+        section = CourseSection.objects.create(tenant=tenant, name="A")
+        course = Course.objects.create(
+            tenant=tenant,
+            grade_level=grade_level,
+            section=section,
+            display_name="10A",
+            school_year=school_year,
+        )
+
+        current_curriculum = Curriculum.objects.create(
+            tenant=tenant,
+            name="Malla actual",
+            scope_type=Curriculum.ScopeType.COURSE,
+            course=course,
+        )
+        current_subject = CurriculumSubject.objects.create(
+            tenant=tenant,
+            curriculum=current_curriculum,
+            name="Materia actual",
+            code="ACT-1",
+            order=1,
+        )
+        CourseSubject.objects.create(
+            tenant=tenant,
+            course=course,
+            curriculum_subject=current_subject,
+            code="ACT-1",
+        )
+
+        replacement_curriculum = Curriculum.objects.create(
+            tenant=tenant,
+            name="Malla nueva",
+            scope_type=Curriculum.ScopeType.GRADE,
+            grade_level=grade_level,
+        )
+        CurriculumSubject.objects.create(
+            tenant=tenant,
+            curriculum=replacement_curriculum,
+            name="Álgebra",
+            code="ALG-10",
+            order=1,
+        )
+        CurriculumSubject.objects.create(
+            tenant=tenant,
+            curriculum=replacement_curriculum,
+            name="Geometría",
+            code="GEO-10",
+            order=2,
+        )
+
+        response = admin_client.patch(
+            reverse("course-detail", kwargs={"pk": course.pk}),
+            {"curriculum_id": replacement_curriculum.id},
+            format="json",
+        )
+
+        assert response.status_code == 200
+        assert Curriculum.objects.filter(
+            tenant=tenant,
+            course=course,
+            scope_type=Curriculum.ScopeType.COURSE,
+            name__startswith="Malla nueva",
+        ).exists()
+
+        course_subject_names = list(
+            CourseSubject.objects.filter(course=course)
+            .order_by("curriculum_subject__order")
+            .values_list("curriculum_subject__name", flat=True)
+        )
+        assert course_subject_names == ["Álgebra", "Geometría"]
+
+    def test_patch_course_rejects_curriculum_change_with_existing_enrollments(
+        self,
+        admin_client,
+        admin_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = self._assign_admin_to_tenant(
+            admin_client,
+            admin_user,
+            assign_user_to_tenant,
+        )
+        assign_user_to_tenant(student_user, tenant)
+        school_year = _create_active_school_year(tenant, admin_user)
+        grade_level = GradeLevel.objects.create(tenant=tenant, name="11", order=11)
+        section = CourseSection.objects.create(tenant=tenant, name="A")
+        course = Course.objects.create(
+            tenant=tenant,
+            grade_level=grade_level,
+            section=section,
+            display_name="11A",
+            school_year=school_year,
+        )
+
+        current_curriculum = Curriculum.objects.create(
+            tenant=tenant,
+            name="Malla 11 actual",
+            scope_type=Curriculum.ScopeType.COURSE,
+            course=course,
+        )
+        current_subject = CurriculumSubject.objects.create(
+            tenant=tenant,
+            curriculum=current_curriculum,
+            name="Química",
+            code="QUI-11",
+            order=1,
+        )
+        course_subject = CourseSubject.objects.create(
+            tenant=tenant,
+            course=course,
+            curriculum_subject=current_subject,
+            teacher=admin_user,
+            code="QUI-11",
+        )
+        Enrollment.objects.create(
+            tenant=tenant,
+            course_subject=course_subject,
+            student=student_user,
+        )
+
+        replacement_curriculum = Curriculum.objects.create(
+            tenant=tenant,
+            name="Malla 11 nueva",
+            scope_type=Curriculum.ScopeType.GRADE,
+            grade_level=grade_level,
+        )
+        CurriculumSubject.objects.create(
+            tenant=tenant,
+            curriculum=replacement_curriculum,
+            name="Física",
+            code="FIS-11",
+            order=1,
+        )
+
+        response = admin_client.patch(
+            reverse("course-detail", kwargs={"pk": course.pk}),
+            {"curriculum_id": replacement_curriculum.id},
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert "curriculum_id" in response.data
+        assert "matrículas o evaluaciones" in str(response.data["curriculum_id"])
+
 
 @pytest.mark.django_db
 class TestCurriculumCatalogPermissions:
