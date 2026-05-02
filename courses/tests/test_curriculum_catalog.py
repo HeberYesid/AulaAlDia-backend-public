@@ -12,6 +12,7 @@ from courses.models_curriculum import (
     CurriculumSubject,
     CourseSubject,
 )
+from courses.models import Subject
 
 User = get_user_model()
 
@@ -175,6 +176,44 @@ class TestCurriculumCatalogAPI:
         assert response.status_code == 200
         section.refresh_from_db()
         assert section.is_active is False
+
+    def test_delete_course_with_associated_subjects_returns_conflict(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = self._assign_admin_to_tenant(
+            admin_client,
+            admin_user,
+            assign_user_to_tenant,
+        )
+        school_year = _create_active_school_year(tenant, admin_user)
+        grade_level = GradeLevel.objects.create(tenant=tenant, name="9", order=9)
+        section = CourseSection.objects.create(tenant=tenant, name="A")
+        course = Course.objects.create(
+            tenant=tenant,
+            grade_level=grade_level,
+            section=section,
+            display_name="9A",
+            school_year=school_year,
+        )
+        Subject.objects.create(
+            tenant=tenant,
+            name="Matemáticas",
+            code="MAT-9A",
+            course=course,
+            teacher=admin_user,
+        )
+
+        response = admin_client.delete(
+            reverse("course-detail", kwargs={"pk": course.pk}),
+        )
+
+        assert response.status_code == 409
+        assert response.data["error_code"] == "COURSE_HAS_DEPENDENT_RECORDS"
+        assert "materias asociadas" in response.data["detail"]
+        assert Course.objects.filter(pk=course.pk).exists()
 
 
 @pytest.mark.django_db

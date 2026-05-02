@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from django.http import Http404
+from django.db.models import ProtectedError
 from django.db.models import Q
 from accounts.tenant_context import resolve_active_tenant
 from .models_curriculum import (
@@ -100,6 +101,21 @@ class CourseViewSet(CurriculumBaseViewSet):
         )
         self._validate_active_school_year(school_year)
         serializer.save()
+
+    def destroy(self, request, *args, **kwargs):
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            return Response(
+                {
+                    "detail": (
+                        "No se pudo eliminar el curso porque tiene materias asociadas. "
+                        "Elimina o reasigna esas materias antes de continuar."
+                    ),
+                    "error_code": "COURSE_HAS_DEPENDENT_RECORDS",
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
 
 class CurriculumViewSet(CurriculumBaseViewSet):
