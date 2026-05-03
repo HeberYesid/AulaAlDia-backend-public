@@ -27,18 +27,21 @@ from courses.models import (
     get_academic_settings_for_tenant,
     validate_grade_value_for_tenant,
 )
+from courses.models_curriculum import CourseSubject
 from courses.serializers import (
     BulletinListSerializer,
     SubjectSerializer,
     EnrollmentSerializer,
     CSVUploadSerializer,
 )
+from courses.serializers_curriculum import CourseSubjectSerializer
 from courses.permissions import (
     IsAdmin,
     IsOwnerTeacherOrAdmin,
     IsTeacherOrAdmin,
 )
 from courses.services import process_enrollments_csv, process_results_csv
+from courses.subject_identity import decode_subject_api_id
 from courses.services_bulletins_official import build_financial_hold_lookup
 
 from .helpers import (
@@ -156,12 +159,98 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         stats["unjustified_absences"] = total_absences - justified_absences
         return stats
 
+    @staticmethod
+    def _is_course_subject_identifier(raw_pk):
+        try:
+            subject_type, _ = decode_subject_api_id(raw_pk)
+        except ValueError:
+            return False
+        return subject_type == "course_subject"
+
+    def _build_course_subject_queryset(self):
+        user = self.request.user
+        role = getattr(user, "role", None)
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
+        qs = CourseSubject.objects.select_related(
+            "teacher",
+            "course",
+            "course__grade_level",
+            "course__section",
+            "course__school_year",
+            "curriculum_subject",
+            "curriculum_subject__curriculum",
+        ).prefetch_related("enrollments")
+        qs = _tenant_scope_or_none(
+            qs,
+            "tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+            require_active_school_year=True,
+        )
+        active_school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+
+        if active_school_year is not None and not _is_global_support_user(user):
+            qs = qs.filter(
+                Q(course__school_year=active_school_year)
+                | Q(
+                    course__school_year__isnull=True,
+                    course__academic_period__year__gte=active_school_year.start_date.year,
+                    course__academic_period__year__lte=active_school_year.end_date.year,
+                )
+                | Q(
+                    exercises__academic_period__year__gte=active_school_year.start_date.year,
+                    exercises__academic_period__year__lte=active_school_year.end_date.year,
+                )
+                | Q(
+                    enrollments__created_at__date__gte=active_school_year.start_date,
+                    enrollments__created_at__date__lte=active_school_year.end_date,
+                )
+            ).distinct()
+
+        if role == "ADMIN" or _is_global_support_user(user):
+            return qs
+        if role == "TEACHER":
+            return qs.filter(Q(teacher=user) | Q(enrollments__student=user)).distinct()
+        if _is_tutor(user):
+            return qs.filter(
+                Q(enrollments__student__tutor=user) | Q(enrollments__student=user)
+            ).distinct()
+        return qs.filter(enrollments__student=user).distinct()
+
+    def _get_target_subject(self, raw_pk=None):
+        raw_value = raw_pk if raw_pk is not None else self.kwargs.get(self.lookup_field or "pk")
+        subject_type, object_pk = decode_subject_api_id(raw_value)
+        if subject_type == "course_subject":
+            return get_object_or_404(self._build_course_subject_queryset(), pk=object_pk)
+        return super().get_object()
+
+    def _subject_identity_payload(self, subject):
+        if isinstance(subject, CourseSubject):
+            return {
+                "subject_id": -subject.id,
+                "subject_code": subject.code,
+                "subject_name": subject.curriculum_subject.name,
+                "tenant": subject.tenant,
+            }
+        return {
+            "subject_id": subject.id,
+            "subject_code": subject.code,
+            "subject_name": subject.name,
+            "tenant": subject.tenant,
+        }
+
     def perform_create(self, serializer):
         _active_school_year_for_request(
             self.request,
             require_active_school_year=True,
         )
         serializer.save()
+
+    def get_object(self):
+        return self._get_target_subject()
 
     def get_queryset(self):
         user = self.request.user
@@ -242,6 +331,31 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             ]
         return super().get_permissions()
 
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if isinstance(instance, CourseSubject):
+            serializer = CourseSubjectSerializer(instance, context={"request": request})
+            return Response(serializer.data)
+        serializer = self.get_serializer(instance)
+        return Response(serializer.data)
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if isinstance(instance, CourseSubject):
+            detail = (
+                "Las materias generadas desde la malla del curso no se eliminan desde este módulo. "
+                "Debes actualizar la malla o el curso asociado."
+            )
+            return Response(
+                {
+                    "detail": detail,
+                    "message": detail,
+                    "error_code": "COURSE_SUBJECT_DELETE_UNSUPPORTED",
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        return super().destroy(request, *args, **kwargs)
+
     @extend_schema(
         methods=["GET"],
         summary="List enrollments for a subject",
@@ -262,6 +376,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             request,
             require_active_school_year=True,
         )
+        is_course_subject = isinstance(subject, CourseSubject)
         if request.method == "GET":
             user_role = getattr(request.user, "role", None)
             enrollments = self._active_year_enrollment_queryset(
@@ -290,6 +405,7 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
                     "manual_final_grade": e.manual_final_grade,
                     "created_at": e.created_at,
                     "course_subject_id": e.course_subject_id,
+                    "subject_id": e.subject_id,
                 }
                 for e in enrollments
             ]
@@ -298,7 +414,11 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             if getattr(request.user, "role", None) != "ADMIN":
                 return Response({"detail": "No autorizado."}, status=status.HTTP_403_FORBIDDEN)
             serializer = EnrollmentSerializer(
-                data=request.data, context={"request": request, "subject": subject}
+                data=request.data,
+                context={
+                    "request": request,
+                    **({"course_subject": subject} if is_course_subject else {"subject": subject}),
+                },
             )
             serializer.is_valid(raise_exception=True)
             enrollment = serializer.save()
@@ -429,7 +549,8 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             active_school_year,
             period_year_lookup="academic_period__year",
         ).count()
-        settings = get_academic_settings_for_tenant(subject.tenant)
+        identity = self._subject_identity_payload(subject)
+        settings = get_academic_settings_for_tenant(identity["tenant"])
         enrollments_qs = self._active_year_enrollment_queryset(
             subject.enrollments.select_related("student").all(),
             active_school_year,
@@ -474,9 +595,9 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         }
         return Response(
             {
-                "subject_id": subject.id,
-                "subject_code": subject.code,
-                "subject_name": subject.name,
+                "subject_id": identity["subject_id"],
+                "subject_code": identity["subject_code"],
+                "subject_name": identity["subject_name"],
                 "total_exercises": exercises_count,
                 "academic_settings": (
                     {
@@ -612,9 +733,12 @@ class SubjectViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             request,
             require_active_school_year=True,
         )
+        identity = self._subject_identity_payload(subject)
         # Prepare CSV with score-based columns
         response = HttpResponse(content_type="text/csv")
-        response["Content-Disposition"] = f'attachment; filename="{subject.code}_consolidado.csv"'
+        response["Content-Disposition"] = (
+            f'attachment; filename="{identity["subject_code"]}_consolidado.csv"'
+        )
 
         writer = csv.writer(response)
         writer.writerow(

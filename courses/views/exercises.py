@@ -36,6 +36,7 @@ from courses.validators import validate_file_content
 from accounts.tenant_context import resolve_active_tenant
 
 from courses.ai_service import generate_grading_feedback
+from courses.subject_identity import decode_subject_api_id
 
 from .helpers import (
     _is_tutor,
@@ -54,6 +55,16 @@ from .helpers import (
 )
 
 User = get_user_model()
+
+
+def _split_subject_filter(raw_subject_id):
+    if not raw_subject_id:
+        return None, None
+    try:
+        subject_type, object_pk = decode_subject_api_id(raw_subject_id)
+    except ValueError:
+        return "invalid", None
+    return subject_type, object_pk
 
 
 class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
@@ -116,7 +127,13 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
         user = self.request.user
         role = getattr(user, "role", None)
         require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
-        qs = Exercise.objects.select_related("subject", "subject__teacher")
+        qs = Exercise.objects.select_related(
+            "subject",
+            "subject__teacher",
+            "course_subject",
+            "course_subject__teacher",
+            "course_subject__curriculum_subject",
+        )
         qs = _tenant_scope_or_none(
             qs,
             "tenant",
@@ -140,18 +157,37 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
             filtered_qs = qs
         elif role == "TEACHER":
             filtered_qs = qs.filter(
-                Q(subject__teacher=user) | Q(subject__enrollments__student=user)
+                Q(subject__teacher=user)
+                | Q(course_subject__teacher=user)
+                | Q(subject__enrollments__student=user)
+                | Q(course_subject__enrollments__student=user)
             ).distinct()
         elif _is_tutor(user):
             filtered_qs = qs.filter(
-                Q(subject__enrollments__student__tutor=user) | Q(subject__enrollments__student=user)
+                Q(subject__enrollments__student__tutor=user)
+                | Q(course_subject__enrollments__student__tutor=user)
+                | Q(subject__enrollments__student=user)
+                | Q(course_subject__enrollments__student=user)
             ).distinct()
         else:
-            filtered_qs = qs.filter(subject__enrollments__student=user).distinct()
+            filtered_qs = qs.filter(
+                Q(subject__enrollments__student=user)
+                | Q(course_subject__enrollments__student=user)
+            ).distinct()
 
         subject_id = self.request.query_params.get("subject")
         if subject_id:
-            filtered_qs = filtered_qs.filter(subject_id=subject_id)
+            subject_type, object_pk = _split_subject_filter(subject_id)
+            if subject_type == "course_subject":
+                filtered_qs = filtered_qs.filter(course_subject_id=object_pk)
+            elif subject_type == "subject":
+                filtered_qs = filtered_qs.filter(subject_id=object_pk)
+            else:
+                filtered_qs = filtered_qs.none()
+
+        course_subject_id = self.request.query_params.get("course_subject")
+        if course_subject_id:
+            filtered_qs = filtered_qs.filter(course_subject_id=course_subject_id)
 
         return filtered_qs
 
@@ -205,7 +241,12 @@ class ExerciseViewSet(TenantOperationAuditMixin, viewsets.ModelViewSet):
 
         # Verify user is a student enrolled in the subject
         try:
-            enrollment = Enrollment.objects.get(subject=exercise.subject, student=user)
+            enrollment_filters = {"student": user}
+            if exercise.course_subject_id:
+                enrollment_filters["course_subject"] = exercise.course_subject
+            else:
+                enrollment_filters["subject"] = exercise.subject
+            enrollment = Enrollment.objects.get(**enrollment_filters)
         except Enrollment.DoesNotExist:
             return Response(
                 {"detail": "No estás inscrito en esta materia."},
@@ -442,6 +483,8 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             "enrollment__student",
             "enrollment__subject",
             "enrollment__subject__teacher",
+            "enrollment__course_subject",
+            "enrollment__course_subject__teacher",
             "exercise",
         )
         qs = _tenant_scope_or_none(
@@ -466,7 +509,17 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         # Filter by subject if provided
         subject_id = self.request.query_params.get("subject")
         if subject_id:
-            qs = qs.filter(enrollment__subject_id=subject_id)
+            subject_type, object_pk = _split_subject_filter(subject_id)
+            if subject_type == "course_subject":
+                qs = qs.filter(enrollment__course_subject_id=object_pk)
+            elif subject_type == "subject":
+                qs = qs.filter(enrollment__subject_id=object_pk)
+            else:
+                qs = qs.none()
+
+        course_subject_id = self.request.query_params.get("course_subject")
+        if course_subject_id:
+            qs = qs.filter(enrollment__course_subject_id=course_subject_id)
 
         # Filter by exercise if provided
         exercise_id = self.request.query_params.get("exercise")
@@ -477,7 +530,11 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
         if role == "ADMIN" or _is_global_support_user(user):
             return qs
         if role == "TEACHER":
-            return qs.filter(Q(enrollment__subject__teacher=user) | Q(enrollment__student=user))
+            return qs.filter(
+                Q(enrollment__subject__teacher=user)
+                | Q(enrollment__course_subject__teacher=user)
+                | Q(enrollment__student=user)
+            )
         if _is_tutor(user):
             return qs.filter(Q(enrollment__student__tutor=user) | Q(enrollment__student=user))
         # Students can only see their own results
@@ -535,7 +592,7 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             )
 
         try:
-            enrollment_qs = Enrollment.objects.select_related("subject")
+            enrollment_qs = Enrollment.objects.select_related("subject", "course_subject")
             enrollment_qs = _tenant_scope_or_none(
                 enrollment_qs,
                 "tenant",
@@ -577,7 +634,10 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
             )
 
         # Verify the exercise belongs to the same subject as enrollment
-        if exercise.subject_id != enrollment.subject_id:
+        if (
+            exercise.subject_id != enrollment.subject_id
+            or exercise.course_subject_id != enrollment.course_subject_id
+        ):
             return Response(
                 {"detail": "El ejercicio no pertenece a la materia del estudiante."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -593,7 +653,12 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
 
         # Teachers can only create results for their own subjects
         if user_role == "TEACHER":
-            if enrollment.subject.teacher_id != user.id:
+            teacher_id = (
+                enrollment.course_subject.teacher_id
+                if enrollment.course_subject_id and enrollment.course_subject
+                else enrollment.subject.teacher_id
+            )
+            if teacher_id != user.id:
                 return Response(
                     {"detail": "No tienes permiso para crear resultados en esta materia."},
                     status=status.HTTP_403_FORBIDDEN,
@@ -648,7 +713,12 @@ class StudentExerciseResultViewSet(TenantOperationAuditMixin, viewsets.ModelView
 
         # Teachers can only edit results from their own subjects
         if user_role == "TEACHER":
-            if instance.enrollment.subject.teacher_id != user.id:
+            teacher_id = (
+                instance.enrollment.course_subject.teacher_id
+                if instance.enrollment.course_subject_id and instance.enrollment.course_subject
+                else instance.enrollment.subject.teacher_id
+            )
+            if teacher_id != user.id:
                 return Response(
                     {"detail": "No tienes permiso para modificar resultados de esta materia."},
                     status=status.HTTP_403_FORBIDDEN,

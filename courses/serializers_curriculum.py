@@ -354,25 +354,99 @@ class CurriculumSubjectSerializer(serializers.ModelSerializer):
 
 
 class CourseSubjectSerializer(serializers.ModelSerializer):
+    name = serializers.CharField(source="curriculum_subject.name", read_only=True)
     course_name = serializers.CharField(source="course.display_name", read_only=True)
     curriculum_subject_name = serializers.CharField(
         source="curriculum_subject.name", read_only=True
     )
+    teacher = serializers.SerializerMethodField()
+    course = serializers.SerializerMethodField()
+    enrollments_count = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    course_context = serializers.SerializerMethodField()
 
     class Meta:
         model = CourseSubject
         fields = [
             "id",
+            "name",
             "course",
             "course_name",
             "curriculum_subject",
             "curriculum_subject_name",
             "teacher",
             "code",
+            "enrollments_count",
+            "can_delete",
+            "course_context",
             "is_active",
             "created_at",
             "updated_at",
         ]
+
+    def get_teacher(self, obj):
+        teacher = getattr(obj, "teacher", None)
+        if teacher is None:
+            return None
+        return {
+            "id": teacher.id,
+            "email": teacher.email,
+            "first_name": teacher.first_name,
+            "last_name": teacher.last_name,
+            "role": teacher.role,
+            "full_name": f"{teacher.first_name} {teacher.last_name}".strip() or teacher.email,
+        }
+
+    def get_course(self, obj):
+        course = getattr(obj, "course", None)
+        if course is None:
+            return None
+
+        grade_level = getattr(course, "grade_level", None)
+        section = getattr(course, "section", None)
+        school_year = getattr(course, "school_year", None)
+        return {
+            "id": course.id,
+            "display_name": course.display_name,
+            "grade_level_id": grade_level.id if grade_level else None,
+            "grade_level": grade_level.name if grade_level else None,
+            "section_id": section.id if section else None,
+            "section": section.name if section else None,
+            "school_year_id": school_year.id if school_year else None,
+            "school_year_label": school_year.label if school_year else None,
+        }
+
+    def get_enrollments_count(self, obj):
+        annotated_count = getattr(obj, "enrollments_count", None)
+        if annotated_count is not None:
+            return annotated_count
+
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        enrollments = obj.enrollments.all()
+        if user and getattr(user, "role", None) == "TUTOR":
+            enrollments = enrollments.filter(student__tutor=user)
+        return enrollments.count()
+
+    def get_can_delete(self, obj):
+        return False
+
+    def get_course_context(self, obj):
+        course = getattr(obj, "course", None)
+        curriculum_subject = getattr(obj, "curriculum_subject", None)
+        return {
+            "course_id": course.id if course else None,
+            "course_name": course.display_name if course else None,
+            "grade_level": course.grade_level.name if course and course.grade_level else None,
+            "section": course.section.name if course and course.section else None,
+            "curriculum_subject_id": curriculum_subject.id if curriculum_subject else None,
+            "curriculum_id": curriculum_subject.curriculum_id if curriculum_subject else None,
+            "curriculum_name": (
+                curriculum_subject.curriculum.name
+                if curriculum_subject and curriculum_subject.curriculum
+                else None
+            ),
+        }
 
     def create(self, validated_data):
         request = self.context.get("request")

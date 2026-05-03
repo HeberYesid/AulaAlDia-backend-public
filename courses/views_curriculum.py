@@ -25,7 +25,12 @@ from .serializers_curriculum import (
 )
 from .serializers import EnrollmentSerializer
 from .models import Enrollment, AcademicPeriod, validate_grade_value_for_tenant
-from .views.helpers import _is_tutor, _active_school_year_for_request, _tenant_scope_or_none
+from .views.helpers import (
+    _is_tutor,
+    _is_global_support_user,
+    _active_school_year_for_request,
+    _tenant_scope_or_none,
+)
 from .permissions import IsAdmin
 
 
@@ -175,9 +180,49 @@ class CourseSubjectViewSet(CurriculumBaseViewSet):
     serializer_class = CourseSubjectSerializer
 
     def get_permissions(self):
-        if self.action == "enrollments":
+        if self.action in {"list", "retrieve", "enrollments"}:
             return [permissions.IsAuthenticated()]
         return super().get_permissions()
+
+    def get_queryset(self):
+        user = self.request.user
+        role = getattr(user, "role", None)
+        if self.action not in {"list", "retrieve", "enrollments"}:
+            return super().get_queryset()
+
+        require_active_tenant = role in {"TEACHER", "ADMIN", "TUTOR"} and self.action == "list"
+        school_year = _active_school_year_for_request(
+            self.request,
+            require_active_school_year=True,
+        )
+        qs = self.queryset.select_related(
+            "teacher",
+            "course",
+            "course__grade_level",
+            "course__section",
+            "course__school_year",
+            "curriculum_subject",
+            "curriculum_subject__curriculum",
+        ).prefetch_related("enrollments")
+        qs = _tenant_scope_or_none(
+            qs,
+            "tenant",
+            self.request,
+            require_active_tenant=require_active_tenant,
+            require_active_school_year=True,
+        )
+        if school_year is not None:
+            qs = self._apply_active_school_year_scope(qs, school_year)
+
+        if role == "ADMIN" or _is_global_support_user(user):
+            return qs
+        if role == "TEACHER":
+            return qs.filter(Q(teacher=user) | Q(enrollments__student=user)).distinct()
+        if _is_tutor(user):
+            return qs.filter(
+                Q(enrollments__student__tutor=user) | Q(enrollments__student=user)
+            ).distinct()
+        return qs.filter(enrollments__student=user).distinct()
 
     def _apply_active_school_year_scope(self, queryset, school_year):
         return queryset.filter(

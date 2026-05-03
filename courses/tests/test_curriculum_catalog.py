@@ -3,7 +3,13 @@ from django.urls import reverse
 from django.contrib.auth import get_user_model
 
 from accounts.models import Tenant
-from courses.models import SchoolYear, AcademicPeriod, Enrollment, Exercise
+from courses.models import (
+    SchoolYear,
+    AcademicPeriod,
+    Enrollment,
+    Exercise,
+    StudentExerciseResult,
+)
 from courses.models_curriculum import (
     CourseSection,
     GradeLevel,
@@ -372,6 +378,131 @@ class TestCurriculumCatalogAPI:
         assert response.status_code == 400
         assert "curriculum_id" in response.data
         assert "matrículas o evaluaciones" in str(response.data["curriculum_id"])
+
+    def test_subject_detail_supports_negative_course_subject_identifier(
+        self,
+        admin_client,
+        admin_user,
+        assign_user_to_tenant,
+    ):
+        tenant = self._assign_admin_to_tenant(
+            admin_client,
+            admin_user,
+            assign_user_to_tenant,
+        )
+        school_year = _create_active_school_year(tenant, admin_user)
+        grade_level = GradeLevel.objects.create(tenant=tenant, name="6", order=6)
+        section = CourseSection.objects.create(tenant=tenant, name="A")
+        course = Course.objects.create(
+            tenant=tenant,
+            grade_level=grade_level,
+            section=section,
+            display_name="6A",
+            school_year=school_year,
+        )
+        curriculum = Curriculum.objects.create(
+            tenant=tenant,
+            name="Malla Sexto",
+            scope_type=Curriculum.ScopeType.COURSE,
+            course=course,
+        )
+        curriculum_subject = CurriculumSubject.objects.create(
+            tenant=tenant,
+            curriculum=curriculum,
+            name="Inglés",
+            code="ING-6",
+            order=1,
+        )
+        course_subject = CourseSubject.objects.create(
+            tenant=tenant,
+            course=course,
+            curriculum_subject=curriculum_subject,
+            teacher=admin_user,
+            code="ING-6A",
+        )
+
+        response = admin_client.get(
+            reverse("subject-detail", kwargs={"pk": -course_subject.pk}),
+        )
+
+        assert response.status_code == 200
+        assert response.data["id"] == course_subject.id
+        assert response.data["name"] == "Inglés"
+        assert response.data["course"]["display_name"] == "6A"
+        assert response.data["teacher"]["email"] == admin_user.email
+
+    def test_results_list_accepts_negative_subject_filter_for_course_subject(
+        self,
+        admin_client,
+        admin_user,
+        student_user,
+        assign_user_to_tenant,
+    ):
+        tenant = self._assign_admin_to_tenant(
+            admin_client,
+            admin_user,
+            assign_user_to_tenant,
+        )
+        assign_user_to_tenant(student_user, tenant)
+        school_year = _create_active_school_year(tenant, admin_user)
+        period = _create_open_academic_period(tenant, admin_user)
+        grade_level = GradeLevel.objects.create(tenant=tenant, name="7", order=7)
+        section = CourseSection.objects.create(tenant=tenant, name="A")
+        course = Course.objects.create(
+            tenant=tenant,
+            grade_level=grade_level,
+            section=section,
+            display_name="7A",
+            school_year=school_year,
+            academic_period=period,
+        )
+        curriculum = Curriculum.objects.create(
+            tenant=tenant,
+            name="Malla Séptimo",
+            scope_type=Curriculum.ScopeType.COURSE,
+            course=course,
+        )
+        curriculum_subject = CurriculumSubject.objects.create(
+            tenant=tenant,
+            curriculum=curriculum,
+            name="Matemáticas",
+            code="MAT-7",
+            order=1,
+        )
+        course_subject = CourseSubject.objects.create(
+            tenant=tenant,
+            course=course,
+            curriculum_subject=curriculum_subject,
+            teacher=admin_user,
+            code="MAT-7A",
+        )
+        enrollment = Enrollment.objects.create(
+            tenant=tenant,
+            course_subject=course_subject,
+            student=student_user,
+        )
+        exercise = Exercise.objects.create(
+            tenant=tenant,
+            course_subject=course_subject,
+            academic_period=period,
+            name="Quiz 1",
+            order=1,
+        )
+        StudentExerciseResult.objects.create(
+            tenant=tenant,
+            enrollment=enrollment,
+            exercise=exercise,
+            score="4.50",
+        )
+
+        response = admin_client.get(
+            f"{reverse('result-list')}?subject=-{course_subject.pk}"
+        )
+
+        assert response.status_code == 200
+        assert len(response.data) == 1
+        assert response.data[0]["exercise_name"] == "Quiz 1"
+        assert response.data[0]["course_subject_id"] == course_subject.id
 
 
 @pytest.mark.django_db
