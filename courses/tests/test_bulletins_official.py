@@ -69,7 +69,6 @@ class TestOfficialBulletinService:
         self.period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
             sequence=1,
             is_closed=True,
             created_by=admin_user,

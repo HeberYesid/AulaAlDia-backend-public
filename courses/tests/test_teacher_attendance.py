@@ -10,6 +10,10 @@ from accounts.models import Tenant, TenantOperationAudit
 from courses.models import TeacherAttendanceShift
 
 
+def _set_attendance_service_now(monkeypatch, when):
+    monkeypatch.setattr("courses.services_attendance.timezone.now", lambda: when)
+
+
 @pytest.mark.django_db
 class TestTeacherAttendanceModel:
     def test_prevents_second_open_shift_for_same_teacher_and_tenant(
@@ -86,7 +90,12 @@ class TestTeacherAttendanceApi:
         api_client,
         teacher_user,
         assign_user_to_tenant,
+        monkeypatch,
     ):
+        _set_attendance_service_now(
+            monkeypatch,
+            datetime(2026, 4, 6, 14, 0, tzinfo=dt_timezone.utc),
+        )
         tenant = Tenant.objects.create(name="Colegio API In", slug="colegio-api-in")
         assign_user_to_tenant(teacher_user, tenant)
         api_client.force_authenticate(user=teacher_user)
@@ -108,7 +117,12 @@ class TestTeacherAttendanceApi:
         api_client,
         teacher_user,
         assign_user_to_tenant,
+        monkeypatch,
     ):
+        _set_attendance_service_now(
+            monkeypatch,
+            datetime(2026, 4, 6, 14, 0, tzinfo=dt_timezone.utc),
+        )
         tenant = Tenant.objects.create(name="Colegio API Retry", slug="colegio-api-retry")
         assign_user_to_tenant(teacher_user, tenant)
         api_client.force_authenticate(user=teacher_user)
@@ -135,7 +149,12 @@ class TestTeacherAttendanceApi:
         api_client,
         teacher_user,
         assign_user_to_tenant,
+        monkeypatch,
     ):
+        _set_attendance_service_now(
+            monkeypatch,
+            datetime(2026, 4, 6, 14, 0, tzinfo=dt_timezone.utc),
+        )
         tenant = Tenant.objects.create(name="Colegio API Out", slug="colegio-api-out")
         assign_user_to_tenant(teacher_user, tenant)
         api_client.force_authenticate(user=teacher_user)
@@ -374,7 +393,12 @@ class TestTeacherAttendanceApi:
         api_client,
         teacher_user,
         assign_user_to_tenant,
+        monkeypatch,
     ):
+        _set_attendance_service_now(
+            monkeypatch,
+            datetime(2026, 4, 6, 14, 0, tzinfo=dt_timezone.utc),
+        )
         tenant = Tenant.objects.create(name="Colegio API Audit", slug="colegio-api-audit")
         assign_user_to_tenant(teacher_user, tenant)
         api_client.force_authenticate(user=teacher_user)

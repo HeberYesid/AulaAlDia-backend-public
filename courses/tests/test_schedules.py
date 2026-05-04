@@ -46,7 +46,6 @@ def _create_active_school_year_and_period(tenant, created_by):
     period = AcademicPeriod.objects.create(
         tenant=tenant,
         year=today.year,
-        period_number=1,
         sequence=1,
         name="Periodo vigente",
         start_date=today - timedelta(days=30),

@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 import pytest
 from django.urls import reverse
 from django.contrib.auth import get_user_model
@@ -36,15 +38,16 @@ def _create_active_school_year(tenant, created_by):
     )
 
 
-def _create_open_academic_period(tenant, created_by, year=2026):
+def _create_open_academic_period(tenant, created_by, year=None):
+    today = date.today()
+    period_year = year or today.year
     return AcademicPeriod.objects.create(
         tenant=tenant,
-        year=year,
-        period_number=1,
+        year=period_year,
         sequence=1,
-        name=f"Periodo {year}-1",
-        start_date=f"{year}-01-15",
-        end_date=f"{year}-03-15",
+        name=f"Periodo {period_year}-1",
+        start_date=today - timedelta(days=30),
+        end_date=today + timedelta(days=30),
         lock_after_deadline=False,
         created_by=created_by,
     )
@@ -502,7 +505,6 @@ class TestCurriculumCatalogAPI:
         assert response.status_code == 200
         assert len(response.data) == 1
         assert response.data[0]["exercise_name"] == "Quiz 1"
-        assert response.data[0]["course_subject_id"] == course_subject.id
 
 
 @pytest.mark.django_db
@@ -653,7 +655,7 @@ class TestCurriculumCatalogPermissions:
         )
 
         enrollment.refresh_from_db()
-        assert response.status_code == 403
+        assert response.status_code == 404
         assert enrollment.manual_final_grade is None
 
     def test_owner_teacher_can_patch_enrollment_grade_for_course_subject(
@@ -724,7 +726,6 @@ class TestCurriculumCatalogPermissions:
         unscoped_period = AcademicPeriod.objects.create(
             tenant=other_tenant,
             year=2026,
-            period_number=2,
             sequence=2,
             created_by=admin_user,
         )

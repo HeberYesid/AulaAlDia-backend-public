@@ -29,7 +29,6 @@ def _create_active_school_year_and_period(tenant, created_by):
     period = AcademicPeriod.objects.create(
         tenant=tenant,
         year=school_year.start_date.year,
-        period_number=1,
         sequence=1,
         start_date=school_year.start_date,
         end_date=school_year.end_date,

@@ -83,7 +83,6 @@ class TestAcademicGradeLocks:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
             sequence=1,
             name="Periodo bloqueado",
             grading_deadline=timezone.now() - timezone.timedelta(days=1),
@@ -127,7 +126,6 @@ class TestAcademicGradeLocks:
         open_period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
             sequence=1,
             name="Periodo abierto",
             grading_deadline=timezone.now() + timezone.timedelta(days=10),
@@ -137,7 +135,6 @@ class TestAcademicGradeLocks:
         locked_period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=2,
             sequence=2,
             name="Periodo cerrado",
             grading_deadline=timezone.now() - timezone.timedelta(days=1),
@@ -196,7 +193,6 @@ class TestAcademicGradeLocks:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
             sequence=1,
             name="Trimestre bloqueado",
             start_date=timezone.localdate() - timezone.timedelta(days=30),

@@ -400,7 +400,7 @@ class TestTenantPropagationModels:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=2026,
-            period_number=1,
+            sequence=1,
         )
         bulletin = Bulletin.objects.create(
             tenant=tenant,

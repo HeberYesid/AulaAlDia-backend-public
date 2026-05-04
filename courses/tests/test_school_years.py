@@ -171,7 +171,7 @@ class TestSchoolYearAPI:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=current_year,
-            period_number=1,
+            sequence=1,
             is_closed=False,
             created_by=admin_user,
         )
@@ -217,7 +217,7 @@ class TestSchoolYearAPI:
         period = AcademicPeriod.objects.create(
             tenant=tenant,
             year=current_year,
-            period_number=1,
+            sequence=1,
             is_closed=False,
             created_by=admin_user,
         )
