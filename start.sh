@@ -3,9 +3,6 @@
 
 set -o errexit
 
-echo "Checking for pending migrations..."
-uv run python manage.py check_pending_migrations --warn-only
-
 echo "Running database migrations..."
 uv run python manage.py migrate --noinput
 
@@ -39,6 +36,9 @@ if not User.objects.filter(email=email).exists():
 else:
     print(f'✅ Superuser already exists: {email}')
 " || echo "⚠️ Superuser creation skipped"
+
+echo "Seeding demo data..."
+uv run python manage.py seed_demo || echo "⚠️ Demo seed skipped"
 
 echo "Starting Gunicorn server..."
 exec uv run gunicorn config.wsgi:application --bind 0.0.0.0:$PORT

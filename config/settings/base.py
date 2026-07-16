@@ -254,9 +254,7 @@ _DEFAULT_SRC = ("'self'",)
 _DJANGO_ENV = os.getenv("DJANGO_ENV", "local").strip().lower()
 _IS_PRODUCTION_ENV = _DJANGO_ENV == "production"
 if _IS_PRODUCTION_ENV and not SECRET_KEY:
-    raise ImproperlyConfigured(
-        "DJANGO_SECRET_KEY environment variable is required in production."
-    )
+    raise ImproperlyConfigured("DJANGO_SECRET_KEY environment variable is required in production.")
 _ALLOW_UNSAFE_INLINE_SCRIPTS = (
     os.getenv(
         "CSP_ALLOW_UNSAFE_INLINE_SCRIPTS",
@@ -270,7 +268,6 @@ _SCRIPT_SRC = (
     "'self'",
     "https://accounts.google.com",
     "https://cdn.jsdelivr.net",
-    "https://aulaaldia-production-2b1d.up.railway.app",
 )
 if _ALLOW_UNSAFE_INLINE_SCRIPTS:
     _SCRIPT_SRC = ("'unsafe-inline'", *_SCRIPT_SRC)
@@ -286,8 +283,9 @@ _FONT_SRC = ("'self'", "https://fonts.gstatic.com", "data:")
 _CONNECT_SRC = (
     "'self'",
     "https://accounts.google.com",
-    "https://aulaaldia-production-2b1d.up.railway.app",
 )
+if API_BASE_URL.startswith("https://"):
+    _CONNECT_SRC = (*_CONNECT_SRC, API_BASE_URL)
 _FRAME_SRC = ("'self'", "https://accounts.google.com")
 _WORKER_SRC = ("'self'", "blob:")
 

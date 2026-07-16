@@ -14,25 +14,14 @@ DEBUG = False
 # --- Hosts ---
 _allowed_hosts_env = os.getenv("DJANGO_ALLOWED_HOSTS", "").strip()
 if not _allowed_hosts_env:
-    raise RuntimeError(
-        "DJANGO_ALLOWED_HOSTS environment variable is required in production."
-    )
+    raise RuntimeError("DJANGO_ALLOWED_HOSTS environment variable is required in production.")
 
 ALLOWED_HOSTS = [h.strip() for h in _allowed_hosts_env.split(",") if h.strip()]
 if not ALLOWED_HOSTS:
-    raise RuntimeError(
-        "DJANGO_ALLOWED_HOSTS must include at least one valid host in production."
-    )
+    raise RuntimeError("DJANGO_ALLOWED_HOSTS must include at least one valid host in production.")
 
 if "*" in ALLOWED_HOSTS:
-    raise RuntimeError(
-        "DJANGO_ALLOWED_HOSTS cannot include wildcard '*' in production."
-    )
-
-# Add Railway dynamic domain if present
-_railway_domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
-if _railway_domain and _railway_domain not in ALLOWED_HOSTS:
-    ALLOWED_HOSTS.append(_railway_domain)
+    raise RuntimeError("DJANGO_ALLOWED_HOSTS cannot include wildcard '*' in production.")
 
 # --- Database: PostgreSQL or MySQL via DATABASE_URL ---
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -93,11 +82,6 @@ if _csrf_env:
     CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf_env.split(",") if o.strip()]
 elif ALLOWED_HOSTS:
     CSRF_TRUSTED_ORIGINS = [f"https://{h}" for h in ALLOWED_HOSTS if h != "*"]
-
-if _railway_domain:
-    _railway_csrf = f"https://{_railway_domain}"
-    if _railway_csrf not in CSRF_TRUSTED_ORIGINS:
-        CSRF_TRUSTED_ORIGINS.append(_railway_csrf)
 
 # --- Cookie Security (HTTPS) ---
 SESSION_COOKIE_SECURE = True
