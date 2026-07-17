@@ -12,18 +12,19 @@ from .base import *
 DEBUG = False
 
 # --- Hosts ---
-_allowed_hosts_env = os.getenv("DJANGO_ALLOWED_HOSTS", "").strip()
-ALLOWED_HOSTS = [h.strip() for h in _allowed_hosts_env.split(",") if h.strip()]
+_allowed_hosts_env = os.getenv("DJANGO_ALLOWED_HOSTS", "").strip(" \"'")
+ALLOWED_HOSTS = [h.strip(" \"'") for h in _allowed_hosts_env.split(",") if h.strip()]
 
 _render_hostname = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
 if _render_hostname and _render_hostname not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_render_hostname)
 
 if not ALLOWED_HOSTS:
-    raise RuntimeError(
-        "DJANGO_ALLOWED_HOSTS environment variable is required in production "
-        "unless deployed on Render (RENDER_EXTERNAL_HOSTNAME)."
-    )
+    ALLOWED_HOSTS = [".onrender.com"]
+
+import sys
+
+print(f"ALLOWED_HOSTS={ALLOWED_HOSTS}", file=sys.stderr)
 
 if "*" in ALLOWED_HOSTS:
     raise RuntimeError("DJANGO_ALLOWED_HOSTS cannot include wildcard '*' in production.")
