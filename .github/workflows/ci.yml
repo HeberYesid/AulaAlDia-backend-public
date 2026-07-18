@@ -1,4 +1,4 @@
-﻿name: Backend CI
+name: Backend CI
 
 on:
   push:
@@ -7,8 +7,8 @@ on:
     branches: ["main", "develop"]
 
 jobs:
-  lint:
-    name: Lint + Django check
+  quality:
+    name: Quality and security
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -28,16 +28,23 @@ jobs:
       - name: Run Ruff
         run: uv run ruff check .
 
-      - name: Run Django checks
+      - name: Audit dependencies
+        run: uv run pip-audit
+
+      - name: Verify production configuration
         env:
-          DJANGO_SECRET_KEY: django-insecure-test-key-for-ci-pipeline
-          DEBUG: "True"
-        run: uv run python manage.py check
+          DJANGO_ENV: production
+          DJANGO_SECRET_KEY: django-ci-production-check-key-with-at-least-thirty-two-characters
+          DJANGO_ALLOWED_HOSTS: ci.example.test
+          DATABASE_URL: sqlite:///:memory:
+          CORS_ALLOWED_ORIGINS: https://ci.example.test
+          CSRF_TRUSTED_ORIGINS: https://ci.example.test
+        run: uv run python manage.py check --deploy
 
   test:
-    name: Pytest
+    name: Migrations and tests
     runs-on: ubuntu-latest
-    needs: [lint]
+    needs: [quality]
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -58,8 +65,19 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Run tests
+      - name: Validate migration plan
         env:
-          DJANGO_SECRET_KEY: django-insecure-test-key-for-ci-pipeline
-          DEBUG: "True"
-        run: uv run pytest
+          DJANGO_SECRET_KEY: django-ci-test-key-with-at-least-thirty-two-characters
+        run: uv run python manage.py migrate --plan
+
+      - name: Apply and verify migrations
+        env:
+          DJANGO_SECRET_KEY: django-ci-test-key-with-at-least-thirty-two-characters
+        run: |
+          uv run python manage.py migrate --noinput
+          uv run python manage.py migrate --check
+
+      - name: Run tests with minimum coverage
+        env:
+          DJANGO_SECRET_KEY: django-ci-test-key-with-at-least-thirty-two-characters
+        run: uv run pytest --cov=. --cov-report=term-missing --cov-fail-under=75
