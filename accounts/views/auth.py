@@ -87,6 +87,7 @@ class RegisterView(APIView):
         )
 
 
+@method_decorator(ratelimit_auth, name="post")
 class LoginView(APIView):
     permission_classes = [permissions.AllowAny]
 
@@ -445,6 +446,7 @@ class ResetPasswordView(APIView):
         )
 
 
+@method_decorator(ratelimit_auth, name="post")
 class GoogleLoginView(APIView):
     permission_classes = [permissions.AllowAny]
 
@@ -568,6 +570,7 @@ class GoogleLoginView(APIView):
             )
 
 
+@method_decorator(ratelimit_auth, name="post")
 class TenantTokenRefreshView(TokenRefreshView):
     serializer_class = TenantTokenRefreshSerializer
 

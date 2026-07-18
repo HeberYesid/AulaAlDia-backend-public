@@ -152,6 +152,9 @@ def apply_ratelimit(key="ip", rate="5/m", method="POST", block=True):
     def decorator(view_func):
         @wraps(view_func)
         def wrapped_view(*args, **kwargs):
+            if not getattr(settings, "RATELIMIT_ENABLE", True):
+                return view_func(*args, **kwargs)
+
             # Find request object in args
             request = None
             for arg in args:

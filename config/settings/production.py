@@ -20,11 +20,7 @@ if _render_hostname and _render_hostname not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_render_hostname)
 
 if not ALLOWED_HOSTS:
-    ALLOWED_HOSTS = [".onrender.com"]
-
-import sys
-
-print(f"ALLOWED_HOSTS={ALLOWED_HOSTS}", file=sys.stderr)
+    raise RuntimeError("DJANGO_ALLOWED_HOSTS is required in production.")
 
 if "*" in ALLOWED_HOSTS:
     raise RuntimeError("DJANGO_ALLOWED_HOSTS cannot include wildcard '*' in production.")
@@ -93,6 +89,7 @@ elif ALLOWED_HOSTS:
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "True").strip().lower() == "true"
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_HSTS_SECONDS = 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True

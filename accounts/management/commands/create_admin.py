@@ -1,4 +1,6 @@
-from django.core.management.base import BaseCommand
+import os
+
+from django.core.management.base import BaseCommand, CommandError
 from accounts.models import User
 
 
@@ -6,15 +8,19 @@ class Command(BaseCommand):
     help = 'Creates or updates a superuser'
 
     def add_arguments(self, parser):
-        parser.add_argument('--email', type=str, required=True, help='Email for the superuser')
-        parser.add_argument('--password', type=str, required=True, help='Password for the superuser')
+        parser.add_argument('--email', type=str, help='Email for the superuser')
+        parser.add_argument('--password', type=str, help='Password for the superuser')
         parser.add_argument('--first-name', type=str, default='Admin', help='First name')
         parser.add_argument('--last-name', type=str, default='User', help='Last name')
         parser.add_argument('--update', action='store_true', help='Update password if user exists')
 
     def handle(self, *args, **options):
-        email = options['email']
-        password = options['password']
+        email = options['email'] or os.getenv("DJANGO_SUPERUSER_EMAIL")
+        password = options['password'] or os.getenv("DJANGO_SUPERUSER_PASSWORD")
+        if not email:
+            raise CommandError("DJANGO_SUPERUSER_EMAIL is required.")
+        if not password:
+            raise CommandError("DJANGO_SUPERUSER_PASSWORD is required.")
         first_name = options['first_name']
         last_name = options['last_name']
         update = options.get('update', False)

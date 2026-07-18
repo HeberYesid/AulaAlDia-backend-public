@@ -423,11 +423,9 @@ class LoginSerializer(serializers.Serializer):
 
 class TenantTokenRefreshSerializer(TokenRefreshSerializer):
     def validate(self, attrs):
-        data = super().validate(attrs)
-
         raw_refresh = attrs.get("refresh")
         if not raw_refresh:
-            return data
+            return super().validate(attrs)
 
         refresh = RefreshToken(raw_refresh)
         user_id = refresh.get("user_id")
@@ -457,6 +455,7 @@ class TenantTokenRefreshSerializer(TokenRefreshSerializer):
 
         effective_claim = token_claim if token_claim is not None else current_claim
 
+        data = super().validate(attrs)
         access_token = refresh.access_token
         access_token["tenant_id"] = effective_claim
         data["access"] = str(access_token)
