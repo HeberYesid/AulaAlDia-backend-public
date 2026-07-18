@@ -158,7 +158,7 @@ class Command(BaseCommand):
             defaults={
                 "name": "Periodo 1",
                 "start_date": date(today.year, 1, 1),
-                "end_date": date(today.year, 6, 30),
+                "end_date": date(today.year, 12, 31),
                 "is_closed": False,
                 "created_by": created_by,
             },
