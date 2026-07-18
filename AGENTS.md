@@ -43,16 +43,6 @@
 - Name tests with a `test_*.py` pattern and prefer descriptive behavior-based test names.
 - Keep view, serializer, and model names aligned with the domain they represent.
 
-## Useful Skills
-
-| Skill | Use when |
-| --- | --- |
-| `django-expert` | Models, views, serializers, APIs, auth, ORM, migrations |
-| `django-patterns` | DRF architecture, caching, middleware, production patterns |
-| `django-tdd` | Tests, fixtures, factories, API coverage |
-| `django-verification` | Linting, checks, test and release validation |
-| `django-security` | Auth, permissions, CSRF, injection, secure defaults |
-
 ## Build, lint, and test commands
 
 ```powershell
@@ -95,13 +85,3 @@ uv run pytest accounts/tests/test_api.py::TestLogin::test_login_success
 - Prefer focused edits that stay inside the owning Django app or shared helper.
 - Do not introduce a new dependency unless the existing stack cannot solve the problem.
 - Keep commands, tests, and examples aligned with `uv run` and the current project layout.
-
-## Auto-invoke Skills
-
-| Action | Skill |
-| --- | --- |
-| Creating or modifying models, views, serializers, or APIs | `django-expert` |
-| Implementing DRF patterns, filters, permissions, or architecture changes | `django-patterns` |
-| Writing or updating backend tests | `django-tdd` |
-| Running verification before merge | `django-verification` |
-| Working on auth, permissions, or security-sensitive logic | `django-security` |
