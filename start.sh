@@ -6,7 +6,7 @@ set -o errexit
 echo "Running database migrations..."
 uv run python manage.py migrate --noinput
 
-if [[ -n "${DJANGO_SUPERUSER_EMAIL:-}" || -n "${DJANGO_SUPERUSER_PASSWORD:-}" ]]; then
+if [[ -n "${DJANGO_SUPERUSER_EMAIL:-}" && -n "${DJANGO_SUPERUSER_PASSWORD:-}" ]]; then
   if [[ -z "${DJANGO_SUPERUSER_EMAIL:-}" || -z "${DJANGO_SUPERUSER_PASSWORD:-}" ]]; then
     echo "Both DJANGO_SUPERUSER_EMAIL and DJANGO_SUPERUSER_PASSWORD are required."
     exit 1
