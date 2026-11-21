@@ -1,0 +1,101 @@
+name: AulaAlDía E2E
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: Browser against Django and PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Revisar el contenido de cada nuevo SHA antes de cambiar este pin.
+      FRONTEND_SHA: d1cd30ee31c3ab57e39155ca1db246a7a02fd9a5
+      DJANGO_SETTINGS_MODULE: config.settings.ci
+      CI_POSTGRES_DB: aula_ci_e2e_actions
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_DB: aula_ci_e2e_actions
+          POSTGRES_USER: aula_ci
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U aula_ci -d aula_ci_e2e_actions"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: backend
+      - name: Fetch the reviewed public frontend revision without credentials
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          git init frontend
+          git -C frontend fetch --no-tags --depth=1 https://github.com/HeberYesid/AulaAlDia-frontend.git "$FRONTEND_SHA"
+          git -C frontend checkout --detach FETCH_HEAD
+          test "$(git -C frontend rev-parse HEAD)" = "$FRONTEND_SHA"
+          echo "Backend: $(git -C backend rev-parse HEAD)"
+          echo "Frontend: $FRONTEND_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.9.26
+          uv sync --locked
+      - name: Install frontend dependencies and Chromium
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - name: Run the production build against the disposable backend
+        env:
+          CI_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          CI_POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          VITE_GOOGLE_CLIENT_ID: ''
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          server_pid=''
+          cleanup() {
+            if [[ -n "$server_pid" ]]; then
+              kill "$server_pid" 2>/dev/null || true
+              wait "$server_pid" 2>/dev/null || true
+            fi
+            rm -f "$work/manifest.json" "$work/django.log"
+            rmdir "$work"
+          }
+          trap cleanup EXIT
+          export CI_DJANGO_SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')
+          echo "::add-mask::$CI_DJANGO_SECRET_KEY"
+          export AULA_E2E_PASSWORD=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+          echo "::add-mask::$AULA_E2E_PASSWORD"
+          export AULA_E2E_MANIFEST="$work/manifest.json"
+          export VITE_API_BASE_URL=http://127.0.0.1:8010
+          cd backend
+          uv run python manage.py migrate --noinput
+          uv run python manage.py migrate --check
+          uv run python manage.py shell -c "exec(open('scripts/seed_ci_e2e.py', encoding='utf-8').read())"
+          .venv/bin/python manage.py runserver 127.0.0.1:8010 --noreload > "$work/django.log" 2>&1 &
+          server_pid=$!
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 --max-time 2 "$VITE_API_BASE_URL/health/" >/dev/null
+          unset CI_DJANGO_SECRET_KEY CI_POSTGRES_PASSWORD
+          cd ../frontend
+          pnpm build
+          pnpm exec playwright test e2e/01_home.spec.js
