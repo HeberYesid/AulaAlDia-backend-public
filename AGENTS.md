@@ -8,7 +8,7 @@
 ## Tech Stack
 
 - Python 3.13.
-- Django 5.2.16 and Django REST Framework.
+- Django 5.2 LTS and Django REST Framework. Exact versions are pinned in `pyproject.toml`.
 - `uv` for dependency management and command execution.
 - `pytest` for automated testing.
 - `ruff` for linting and fast code checks.

@@ -1,6 +1,6 @@
 ﻿# AulaAlDia Backend
 
-Repositorio backend (Django 5.2.16 + DRF) extraído desde el monorepo principal. El código operativo de backend vive aquí; el directorio `AulaAlDia/` conserva documentación y referencias históricas.
+Repositorio backend (Django 5.2 LTS + DRF) extraído desde el monorepo principal. El código operativo de backend vive aquí; el directorio `AulaAlDia/` conserva documentación y referencias históricas.
 
 ## Inicio rápido
 
