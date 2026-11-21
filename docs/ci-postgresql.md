@@ -15,3 +15,7 @@ uv run python manage.py runserver 127.0.0.1:8010 --noreload
 ```
 
 El manifiesto contiene únicamente los IDs, nombres y correos sintéticos; la contraseña no se escribe allí. No reutilizar servidores o bases ajenas. Al finalizar, detener el backend y eliminar únicamente la base y el manifiesto de esa ejecución.
+
+## Ejecutar P2b en GitHub
+
+El workflow manual `AulaAlDía E2E` se ejecuta en este repositorio privado, una vez que el archivo esté en la rama por defecto. Descarga de forma anónima el frontend público al SHA revisado en `FRONTEND_SHA`; para actualizarlo, revisar primero la revisión nueva. No enviar tokens ni código del backend al repositorio público. El workflow registra ambos SHA, crea datos sintéticos y no publica artefactos. No se dispara desde PRs, no despliega y no es un check obligatorio del frontend.
