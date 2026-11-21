@@ -8,7 +8,7 @@
 ## Tech Stack
 
 - Python 3.13.
-- Django 5.1 and Django REST Framework.
+- Django 5.2.16 and Django REST Framework.
 - `uv` for dependency management and command execution.
 - `pytest` for automated testing.
 - `ruff` for linting and fast code checks.
@@ -58,7 +58,7 @@ uv run pytest
 ```powershell
 cd AulaAlDia-Backend
 uv run pytest accounts/tests/test_api.py
-uv run pytest accounts/tests/test_api.py::TestLogin::test_login_success
+uv run pytest accounts/tests/test_api.py::TestLoginAPI::test_login_success
 ```
 
 ## High-Level Architecture

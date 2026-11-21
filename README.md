@@ -1,12 +1,15 @@
 ﻿# AulaAlDia Backend
 
-Repositorio backend (Django + DRF) extraido desde el monorepo principal.
+Repositorio backend (Django 5.2.16 + DRF) extraído desde el monorepo principal. El código operativo de backend vive aquí; el directorio `AulaAlDia/` conserva documentación y referencias históricas.
 
-## Setup rapido
+## Inicio rápido
+
+Requisitos: Python 3.13 o superior y `uv`. Ejecuta los comandos desde la raíz de este componente. La configuración local usa SQLite por defecto; no necesitas un servidor MySQL para esta ruta.
 
 ```powershell
 uv sync
-copy .env.example .env
+# Solo si todavía no existe .env:
+Copy-Item .env.example .env
 uv run python manage.py migrate
 uv run python manage.py runserver
 ```
