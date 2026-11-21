@@ -12,19 +12,19 @@ dependencies = [
     "attrs==25.3.0",
     "boto3==1.41.5",
     "botocore==1.41.5",
-    "certifi==2025.8.3",
+    "certifi==2026.10.18",
     "cffi==2.0.0",
     "charset-normalizer==3.4.3",
-    "cryptography==48.0.1",
+    "cryptography==50.0.0",
     "defusedxml==0.7.1",
     "dj-database-url==3.0.1",
-    "django==5.2.16",
+    "django==5.2.17",
     "django-cors-headers==4.3.1",
     "django-csp==3.8",
     "django-redis==5.4.0",
     "django-ratelimit==4.1.0",
     "django-storages==1.14.6",
-    "djangorestframework==3.15.2",
+    "djangorestframework==3.18.2",
     "djangorestframework-simplejwt==5.5.1",
     "drf-spectacular==0.27.2",
     "filetype==1.2.0",
@@ -40,8 +40,8 @@ dependencies = [
     "packaging==25.0",
     "psycopg[binary]==3.2.3",
     "pycparser==2.23",
-    "pyjwt==2.13.0",
-    "pypdf==6.13.3",
+    "pyjwt==2.15.0",
+    "pypdf==6.21.4",
     "pysocks==1.7.1",
     "python-dateutil==2.9.0.post0",
     "python-docx>=1.2.0",
@@ -55,14 +55,14 @@ dependencies = [
     "s3transfer==0.15.0",
     "sendgrid==6.11.0",
     "six==1.17.0",
-    "sqlparse==0.5.5",
+    "sqlparse==0.6.0",
     "starkbank-ecdsa==2.2.0",
     "tzdata==2025.2",
     "uritemplate==4.2.0",
-    "urllib3==2.7.0",
+    "urllib3==2.8.0",
     "whitenoise==6.6.0",
     "lxml==6.1.0",
-    "pyasn1==0.6.3",
+    "pyasn1==0.6.5",
 ]
 
 [project.optional-dependencies]
@@ -97,4 +97,3 @@ exclude = [
 
 [tool.ruff.lint]
 select = ["E9", "F63", "F7", "F82"]
-
