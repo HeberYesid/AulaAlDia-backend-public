@@ -9,7 +9,8 @@ permissions:
 jobs:
   browser:
     name: Browser against Django and PostgreSQL
-    runs-on: ubuntu-latest
+    # Playwright de la revisión fijada no admite Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       # Revisar el contenido de cada nuevo SHA antes de cambiar este pin.
