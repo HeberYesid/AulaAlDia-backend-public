@@ -80,3 +80,56 @@ jobs:
         env:
           DJANGO_SECRET_KEY: django-ci-test-key-with-at-least-thirty-two-characters
         run: uv run pytest --cov=. --cov-report=term-missing --cov-fail-under=75
+
+  postgres-contract:
+    name: PostgreSQL migrations and institution isolation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_DB: aula_ci_clean
+          POSTGRES_USER: aula_ci
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U aula_ci -d aula_ci_clean"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.ci
+      CI_POSTGRES_DB: aula_ci_clean
+      CI_POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install uv==0.9.26
+      - run: uv sync --locked
+      - name: Set the isolated PostgreSQL port and generate a signing key
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          echo "CI_POSTGRES_PORT=$POSTGRES_PORT" >> "$GITHUB_ENV"
+          key=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')
+          echo "::add-mask::$key"
+          echo "CI_DJANGO_SECRET_KEY=$key" >> "$GITHUB_ENV"
+      - name: Verify PostgreSQL target and migrate from empty database
+        run: |
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); db = connection.connection.info.dbname; assert connection.vendor == "postgresql" and db == "aula_ci_clean"; print(f"Motor={connection.vendor}; base={db}; versión={connection.pg_version}")'
+          uv run python manage.py migrate --noinput
+          uv run python manage.py migrate --check
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Verify real authentication and institution isolation
+        run: uv run pytest accounts/tests/test_api.py courses/tests/test_ci_tenant_contract.py --create-db -q
+      - name: Verify upgrade from the published rehearsal baseline
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          CI_POSTGRES_DB: aula_ci_upgrade
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U aula_ci "$CI_POSTGRES_DB"
+          uv run python manage.py shell -c "exec(open('scripts/check_ci_postgres_upgrade.py', encoding='utf-8').read())"
