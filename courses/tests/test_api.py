@@ -1,6 +1,6 @@
 import pytest
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -356,7 +356,7 @@ class TestCalendarTenantIsolationAPI:
         _create_active_school_year(tenant, admin_user)
         admin_client.credentials(HTTP_X_TENANT_ID=str(tenant.public_id))
 
-        Announcement.objects.create(
+        announcement = Announcement.objects.create(
             tenant=tenant,
             title="Anuncio base",
             content="Contenido",
@@ -366,8 +366,8 @@ class TestCalendarTenantIsolationAPI:
         event = CalendarEvent.objects.create(
             tenant=tenant,
             title="Evento futuro",
-            start_time="2026-05-10T10:00:00Z",
-            end_time="2026-05-10T11:00:00Z",
+            start_time=announcement.created_at + timedelta(days=1),
+            end_time=announcement.created_at + timedelta(days=1, hours=1),
             target_scope=CalendarEvent.TargetScope.ALL,
         )
         event.target_courses.set([])

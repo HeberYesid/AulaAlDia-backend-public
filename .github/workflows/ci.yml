@@ -44,7 +44,6 @@ jobs:
   test:
     name: Migrations and tests
     runs-on: ubuntu-latest
-    needs: [quality]
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
