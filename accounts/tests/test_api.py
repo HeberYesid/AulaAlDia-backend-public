@@ -585,6 +585,40 @@ class TestTenantJwtPolicyAPI:
         refresh = RefreshToken(response.data["refresh"])
         assert refresh["tenant_id"] == str(tenant.public_id)
 
+    @pytest.mark.integration
+    def test_two_consecutive_refreshes_keep_the_session_in_its_institution(
+        self, api_client, student_user, assign_user_to_tenant
+    ):
+        tenant = Tenant.objects.create(name="Colegio Renovación", slug="colegio-renovacion")
+        assign_user_to_tenant(student_user, tenant)
+        tenant_id = str(tenant.public_id)
+        login = api_client.post(
+            reverse("login"),
+            {"email": student_user.email, "password": "testpass123"},
+            format="json",
+        )
+        assert login.status_code == 200
+        assert login.data["active_tenant_id"] == tenant_id
+        refresh_token = login.data["refresh"]
+
+        for _ in range(2):
+            renewed = api_client.post(
+                reverse("token_refresh"), {"refresh": refresh_token}, format="json"
+            )
+            assert renewed.status_code == 200
+            assert renewed.data["active_tenant_id"] == tenant_id
+            assert renewed.data["refresh"] != refresh_token
+
+            profile = api_client.get(
+                reverse("me"),
+                HTTP_AUTHORIZATION=f"Bearer {renewed.data['access']}",
+                HTTP_X_TENANT_ID=tenant_id,
+            )
+            assert profile.status_code == 200
+            assert profile.data["email"] == student_user.email
+            assert profile.data["active_tenant_id"] == tenant_id
+            refresh_token = renewed.data["refresh"]
+
     def test_refresh_rejects_tenant_mismatch(self, api_client, student_user):
         tenant_a = Tenant.objects.create(name="Tenant RA", slug="tenant-ra")
         tenant_b = Tenant.objects.create(name="Tenant RB", slug="tenant-rb")

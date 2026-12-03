@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     env:
       # Revisar el contenido de cada nuevo SHA antes de cambiar este pin.
-      FRONTEND_SHA: d1cd30ee31c3ab57e39155ca1db246a7a02fd9a5
+      FRONTEND_SHA: 050766ef95d901444c6e30b1a94f1444d26c4bd6
       DJANGO_SETTINGS_MODULE: config.settings.ci
       CI_POSTGRES_DB: aula_ci_e2e_actions
     services:
@@ -99,4 +99,4 @@ jobs:
           unset CI_DJANGO_SECRET_KEY CI_POSTGRES_PASSWORD
           cd ../frontend
           pnpm build
-          pnpm exec playwright test e2e/01_home.spec.js
+          pnpm test:e2e
