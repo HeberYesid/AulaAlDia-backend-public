@@ -711,6 +711,7 @@ class TestMyBulletinsAPI:
         assert response.status_code == 200
         assert len(response.data["bulletins"]) == 1
         assert response.data["bulletins"][0]["year"] == 2026
+        assert "student_name" not in response.data["bulletins"][0]
 
     def test_student_cannot_see_other_bulletins(
         self,
@@ -732,6 +733,71 @@ class TestMyBulletinsAPI:
 
         assert response.status_code == 200
         assert len(response.data["bulletins"]) == 0
+
+    def test_tutor_list_identifies_each_linked_student_for_the_same_period(
+        self,
+        authenticated_client,
+        admin_user,
+        teacher_user,
+        tutor_user,
+        create_user,
+        assign_user_to_tenant,
+    ):
+        assign_user_to_tenant(tutor_user, self.tenant)
+        authenticated_client.force_authenticate(user=tutor_user)
+        sofia = create_user(
+            email="sofia@example.test",
+            username="sofia",
+            first_name="Sofía",
+            last_name="Martínez",
+            role="STUDENT",
+            tutor=tutor_user,
+        )
+        mateo = create_user(
+            email="mateo@example.test",
+            username="mateo",
+            first_name="Mateo",
+            last_name="Martínez",
+            role="STUDENT",
+            tutor=tutor_user,
+        )
+        unnamed = create_user(
+            email="sin-nombre@example.test",
+            username="sin-nombre",
+            first_name="",
+            last_name="",
+            role="STUDENT",
+            tutor=tutor_user,
+        )
+        unlinked = create_user(email="unlinked@example.test", username="unlinked", role="STUDENT")
+        for student in (sofia, mateo, unnamed, unlinked):
+            assign_user_to_tenant(student, self.tenant)
+
+        sofia_bulletin = self._create_bulletin(admin_user, teacher_user, sofia)
+        mateo_bulletin = Bulletin.objects.create(
+            tenant=self.tenant,
+            student=mateo,
+            academic_period=sofia_bulletin.academic_period,
+        )
+        unnamed_bulletin = Bulletin.objects.create(
+            tenant=self.tenant,
+            student=unnamed,
+            academic_period=sofia_bulletin.academic_period,
+        )
+        Bulletin.objects.create(
+            tenant=self.tenant,
+            student=unlinked,
+            academic_period=sofia_bulletin.academic_period,
+        )
+
+        response = authenticated_client.get(reverse("my-bulletins"))
+
+        assert response.status_code == 200
+        assert {item["id"]: item["student_name"] for item in response.data["bulletins"]} == {
+            sofia_bulletin.id: "Sofía Martínez",
+            mateo_bulletin.id: "Mateo Martínez",
+            unnamed_bulletin.id: "sin-nombre@example.test",
+        }
 
     def test_year_filter(self, authenticated_client, admin_user, teacher_user, student_user):
         self._create_bulletin(admin_user, teacher_user, student_user)

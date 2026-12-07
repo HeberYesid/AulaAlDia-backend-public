@@ -34,6 +34,7 @@ from courses.serializers import (
     BulletinListSerializer,
     BulletinSerializer,
     AdminBulletinListSerializer,
+    TutorBulletinListSerializer,
 )
 from courses.permissions import IsAdmin
 from courses.services_bulletins_official import (
@@ -962,7 +963,10 @@ class MyBulletinsView(views.APIView):
             qs = qs.filter(academic_period__year=year)
 
         financial_hold_pairs = build_financial_hold_lookup(bulletins=qs)
-        serializer = BulletinListSerializer(
+        serializer_class = (
+            TutorBulletinListSerializer if role == "TUTOR" else BulletinListSerializer
+        )
+        serializer = serializer_class(
             qs,
             many=True,
             context={

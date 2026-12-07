@@ -2152,6 +2152,17 @@ class BulletinListSerializer(_BulletinHoldContextMixin, serializers.ModelSeriali
         return self._has_active_hold(obj)
 
 
+class TutorBulletinListSerializer(BulletinListSerializer):
+    student_name = serializers.SerializerMethodField()
+
+    class Meta(BulletinListSerializer.Meta):
+        fields = [*BulletinListSerializer.Meta.fields, "student_name"]
+        read_only_fields = fields
+
+    def get_student_name(self, obj) -> str:
+        return obj.student.get_full_name() or obj.student.email
+
+
 class AdminBulletinListSerializer(_BulletinHoldContextMixin, serializers.ModelSerializer):
     """Bulletin list serializer for institutional admin view."""
 
