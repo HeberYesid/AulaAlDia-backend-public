@@ -1,6 +1,10 @@
-from django.core.management.base import BaseCommand
-from django.utils import timezone
+import os
 from datetime import date
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+from django.utils import timezone
 
 from accounts.models import Tenant, User
 from courses.models import (
@@ -15,7 +19,6 @@ from notifications.models import Notification
 
 
 DEMO_TENANT_SLUG = "demo"
-DEMO_PASSWORD = "[REMOVED-DEMO-PASSWORD]"
 
 SUBJECTS = [
     {"name": "Matematicas", "code": "MAT-001"},
@@ -38,6 +41,16 @@ class Command(BaseCommand):
     help = "Seed demo data for the AulaAlDia platform."
 
     def handle(self, *args, **options):
+        if not (
+            settings.DEBUG
+            and os.getenv("DJANGO_ENV") == "local"
+            and settings.DATABASES["default"]["ENGINE"] == "django.db.backends.sqlite3"
+        ):
+            raise CommandError("Demo seeding requires DJANGO_ENV=local, DEBUG and local SQLite.")
+        self._seed()
+
+    @transaction.atomic
+    def _seed(self):
         tenant = self._ensure_tenant()
         users = self._ensure_users(tenant)
         admin, teacher, student, tutor = (
@@ -55,11 +68,7 @@ class Command(BaseCommand):
         self._ensure_notifications(student, teacher, admin)
         self._ensure_conversation(tenant, student, teacher)
 
-        self.stdout.write(self.style.SUCCESS("Demo seed completed."))
-        self.stdout.write(f"  Admin:    admin@demo.com / {DEMO_PASSWORD}")
-        self.stdout.write(f"  Profesor: profesor@demo.com / {DEMO_PASSWORD}")
-        self.stdout.write(f"  Estudiante: estudiante@demo.com / {DEMO_PASSWORD}")
-        self.stdout.write(f"  Tutor:    tutor@demo.com / {DEMO_PASSWORD}")
+        self.stdout.write("Demo passwords disabled. Use manage.py changepassword for local login.")
 
     def _ensure_tenant(self):
         tenant, created = Tenant.objects.get_or_create(
@@ -97,22 +106,16 @@ class Command(BaseCommand):
                     "is_active": True,
                 },
             )
-            if created:
-                user.set_password(DEMO_PASSWORD)
-                user.save(update_fields=["password"])
-                self.stdout.write(f"Created user: {email}")
-            else:
-                if user.tenant_id != tenant.id:
-                    user.tenant = tenant
-                if user.active_tenant_id != tenant.id:
-                    user.active_tenant = tenant
-                if not user.is_email_verified:
-                    user.is_email_verified = True
-                if not user.is_active:
-                    user.is_active = True
-                user.set_password(DEMO_PASSWORD)
-                user.save()
-                self.stdout.write(f"Updated user: {email}")
+            if not created and (
+                user.tenant_id != tenant.pk
+                or user.active_tenant_id != tenant.pk
+                or user.role != user_data["role"]
+                or user.is_staff
+                or user.is_superuser
+            ):
+                raise CommandError("Existing account conflicts with the demo data.")
+            user.set_unusable_password()
+            user.save(update_fields=["password"])
             users[email] = user
         return users
 

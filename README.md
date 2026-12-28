@@ -16,6 +16,17 @@ uv run python manage.py runserver
 
 API local: http://127.0.0.1:8000
 
+## Datos de demostración
+
+Usa una base SQLite local y desechable con `DJANGO_ENV=local` y depuración activa.
+Ejecuta `uv run python manage.py seed_demo`. Cada ejecución deshabilita las
+contraseñas de las cuentas de demostración. Para iniciar sesión, asigna una
+contraseña única con `uv run python manage.py changepassword <usuario>`.
+El comando cancela todos los cambios si una cuenta pertenece a otra institución.
+
+Si usaste una versión anterior en un entorno compartido, revisa esas cuentas,
+desactívalas y revoca sus sesiones. Actualizar el código no modifica cuentas existentes.
+
 ## Quality gate
 
 ```powershell
