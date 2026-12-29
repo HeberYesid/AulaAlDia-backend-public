@@ -1,6 +1,12 @@
 ﻿# AulaAlDia Backend
 
-Repositorio backend (Django 5.2 LTS + DRF) extraído desde el monorepo principal. El código operativo de backend vive aquí; el directorio `AulaAlDia/` conserva documentación y referencias históricas.
+Backend de AulaAlDia con Django 5.2 LTS y Django REST Framework.
+
+Esta copia conserva el historial del backend con datos privados retirados.
+Los identificadores de los commits cambiaron y las firmas originales no se conservan.
+Usa la versión actual para las pruebas locales.
+
+**Todos los derechos reservados.** Consulta el [aviso de derechos](LICENSE).
 
 ## Inicio rápido
 
