@@ -7,6 +7,7 @@ Los identificadores de los commits cambiaron y las firmas originales no se conse
 Usa la versión actual para las pruebas locales.
 
 **Todos los derechos reservados.** Consulta el [aviso de derechos](LICENSE).
+El historial incluye `wait-for-it.sh`, distribuido bajo su [licencia MIT](LICENSE-wait-for-it).
 
 ## Inicio rápido
 
