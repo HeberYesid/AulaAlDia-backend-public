@@ -1,57 +1,58 @@
-﻿# AulaAlDia Backend
+# AulaAlDia · Backend
 
-Backend de AulaAlDia con Django 5.2 LTS y Django REST Framework.
+API de gestión académica para instituciones educativas. Cada institución administra sus cursos, matrículas, horarios y calificaciones. Docentes, estudiantes, tutores y administradores acceden a funciones distintas según su rol.
 
-Esta copia conserva el historial del backend con datos privados retirados.
-Los identificadores de los commits cambiaron y las firmas originales no se conservan.
-Usa la versión actual para las pruebas locales.
+**Stack:** Python 3.13 · Django 5.2 LTS · Django REST Framework · PostgreSQL · pytest
 
-**Todos los derechos reservados.** Consulta el [aviso de derechos](LICENSE).
-El historial incluye `wait-for-it.sh`, distribuido bajo su [licencia MIT](LICENSE-wait-for-it).
+[Caso de estudio](https://github.com/HeberYesid/HeberYesid/blob/main/casos/aula-al-dia.md) · [Frontend en React](https://github.com/HeberYesid/AulaAlDia-frontend) · [Documentación técnica](docs/README.md)
 
-## Inicio rápido
+## Qué mirar en el código
 
-Requisitos: Python 3.13 o superior y `uv`. Ejecuta los comandos desde la raíz de este componente. La configuración local usa SQLite por defecto; no necesitas un servidor MySQL para esta ruta.
+| Decisión | Dónde verla |
+| --- | --- |
+| **Separar los datos por institución.** La API resuelve la institución activa y filtra las consultas del dominio académico antes de devolver datos. | [Contexto de institución](accounts/tenant_context.py) · [Pruebas de aislamiento](courses/tests/test_tenant_isolation.py) |
+| **Aplicar permisos por rol.** En el registro de jornada docente, el docente consulta su propio historial y administración puede revisar el de su institución. Repetir el registro de entrada conserva la jornada abierta. | [Vista de jornadas](courses/views/teacher_attendance.py) · [Pruebas de la API](courses/tests/test_teacher_attendance.py) |
+| **Dejar rastro de las operaciones.** La auditoría guarda el actor, la institución y el tipo de operación, con los campos sensibles redactados. | [Diseño de auditoría](docs/08-auditing.md) · [Pruebas de auditoría](accounts/tests/test_tenant_operation_audit.py) |
 
-```powershell
-uv sync
-# Solo si todavía no existe .env:
-Copy-Item .env.example .env
+Consulta las [decisiones de arquitectura](docs/adr/README.md) para ver cómo se eligieron estos enfoques.
+
+## Ejecutar en local
+
+Instala Python 3.13 y `uv`. La configuración local usa SQLite por defecto.
+
+```text
+git clone https://github.com/HeberYesid/AulaAlDia-backend-public.git
+cd AulaAlDia-backend-public
+uv sync --locked
 uv run python manage.py migrate
 uv run python manage.py runserver
 ```
 
-API local: http://127.0.0.1:8000
+Abre [Swagger UI](http://127.0.0.1:8000/api/docs/) para explorar la API o [el endpoint de salud](http://127.0.0.1:8000/health/) para comprobar que responde.
 
-## Datos de demostración
+### Probar con datos de demostración
 
-Usa una base SQLite local y desechable con `DJANGO_ENV=local` y depuración activa.
-Ejecuta `uv run python manage.py seed_demo`. Cada ejecución deshabilita las
-contraseñas de las cuentas de demostración. Para iniciar sesión, asigna una
-contraseña única con `uv run python manage.py changepassword <usuario>`.
-El comando cancela todos los cambios si una cuenta pertenece a otra institución.
+Usa una base SQLite local y desechable con la depuración activa. Define `DJANGO_ENV=local` en la terminal. En PowerShell usa `$env:DJANGO_ENV = "local"`. En Bash o Zsh usa `export DJANGO_ENV=local`.
 
-Si usaste una versión anterior en un entorno compartido, revisa esas cuentas,
-desactívalas y revoca sus sesiones. Actualizar el código no modifica cuentas existentes.
+```text
+uv run python manage.py seed_demo
+uv run python manage.py changepassword profesor@demo.com
+```
 
-## Quality gate
+El comando crea una institución con usuarios, materias y matrículas ficticias. Define una contraseña única cuando se te pida. Cada ejecución de `seed_demo` vuelve a deshabilitar las contraseñas de demostración. En Swagger, inicia sesión con `POST /api/v1/auth/login/` y usa el token `access` en **Authorize** para probar las rutas protegidas.
 
-```powershell
+## Verificar el proyecto
+
+```text
 uv run ruff check .
 uv run python manage.py check
 uv run pytest
 ```
 
-Cuando necesites cobertura, ejecuta:
+Consulta la [guía de pruebas](docs/09-testing.md) para ejecutar grupos específicos y generar cobertura. El [flujo de contribución](CONTRIBUTING.md) documenta las convenciones del repositorio.
 
-```powershell
-uv run pytest --cov=. --cov-report=html --cov-report=term-missing --cov-fail-under=75
-```
+## Licencia y seguridad
 
-## Contribucion y GitHub Flow
+Esta copia pública para portafolio tiene un historial reescrito para retirar datos privados. La reescritura cambió los identificadores de los commits y retiró las firmas originales de la copia. Usa la versión actual para las pruebas locales.
 
-Este repositorio usa GitHub Flow adaptado con rama base `main`.
-
-- Flujo, convenciones y checklist: `CONTRIBUTING.md`
-- Plantilla de PR: `.github/PULL_REQUEST_TEMPLATE.md`
-- Plantillas de issues: `.github/ISSUE_TEMPLATE/`
+Todos los derechos reservados. Consulta el [aviso de derechos](LICENSE). El historial incluye `wait-for-it.sh`, distribuido bajo su [licencia MIT](LICENSE-wait-for-it). Usa el [formulario privado de GitHub](https://github.com/HeberYesid/AulaAlDia-backend-public/security/advisories/new) para reportar vulnerabilidades.
