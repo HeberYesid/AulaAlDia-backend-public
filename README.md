@@ -1,10 +1,26 @@
 # AulaAlDia · Backend
 
+[English](README.en.md)
+
 API de gestión académica para instituciones educativas. Cada institución administra sus cursos, matrículas, horarios y calificaciones. Docentes, estudiantes, tutores y administradores acceden a funciones distintas según su rol.
 
 **Stack:** Python 3.13 · Django 5.2 LTS · Django REST Framework · PostgreSQL · pytest
 
 [Caso de estudio](https://github.com/HeberYesid/HeberYesid/blob/main/casos/aula-al-dia.md) · [Frontend en React](https://github.com/HeberYesid/AulaAlDia-frontend) · [Documentación técnica](docs/README.md)
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    UI["Frontend React / Cliente API"] --> API["Django REST Framework"]
+    API --> Scope["Autenticación, permisos y contexto de institución"]
+    Scope --> Domain["Cursos, matrículas, horarios y calificaciones"]
+    Domain --> DB["ORM de Django → SQLite local o PostgreSQL"]
+    API --> Audit["Middleware de auditoría"]
+    Audit --> DB
+```
+
+La base compartida simplifica las migraciones. El aislamiento depende de resolver la institución activa y filtrar las consultas en el servidor. El [ADR de aislamiento](docs/adr/0001-multi-tenancy-por-fk.md) explica el costo de esta decisión.
 
 ## Qué mirar en el código
 
@@ -48,6 +64,8 @@ uv run ruff check .
 uv run python manage.py check
 uv run pytest
 ```
+
+[Backend CI](https://github.com/HeberYesid/AulaAlDia-backend-public/actions/workflows/ci.yml) define lint, auditoría de dependencias, verificación de ajustes de producción, migraciones y una cobertura mínima del 75 %. También comprueba migraciones y aislamiento de instituciones en PostgreSQL. El [workflow manual de navegador](https://github.com/HeberYesid/AulaAlDia-backend-public/actions/workflows/aula-e2e.yml) combina una revisión fija del frontend con Django y PostgreSQL desechables.
 
 Consulta la [guía de pruebas](docs/09-testing.md) para ejecutar grupos específicos y generar cobertura. El [flujo de contribución](CONTRIBUTING.md) documenta las convenciones del repositorio.
 
