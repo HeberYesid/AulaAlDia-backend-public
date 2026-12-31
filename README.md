@@ -8,6 +8,14 @@ API de gestión académica para instituciones educativas. Cada institución admi
 
 [Caso de estudio](https://github.com/HeberYesid/HeberYesid/blob/main/casos/aula-al-dia.md) · [Frontend en React](https://github.com/HeberYesid/AulaAlDia-frontend) · [Documentación técnica](docs/README.md)
 
+## Demo y estado del despliegue
+
+Recorrido de React y Django con datos ficticios en SQLite local. Muestra el panel docente, las materias y los mensajes. Para la grabación, las materias ficticias también se asignaron al curso 10-A en la malla curricular.
+
+[Ver video (WebM)](https://github.com/HeberYesid/AulaAlDia-frontend/blob/main/docs/demo/walkthrough.webm) · [Ver capturas](https://github.com/HeberYesid/AulaAlDia-frontend#demo-local-grabada) · [Ejecutar la demo](#probar-con-datos-de-demostración)
+
+El 31 de diciembre de 2026, la URL de Render que usa Vercel devolvió HTTP 503 en /health/ y /api/docs/ con la pantalla de arranque de Render. El panel de Render requiere iniciar sesión para revisar el servicio y sus registros. El [Blueprint del repositorio](render.yaml) apunta a un subdirectorio de la estructura anterior y declara el origen antiguo de Vercel. La demo local sirve para probar la aplicación mientras se revisa el despliegue.
+
 ## Arquitectura
 
 ```mermaid

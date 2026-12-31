@@ -4,6 +4,14 @@ Django REST API for a school portal. Teachers, students, guardians and administr
 
 [Español and architecture diagram](README.md#arquitectura) · [React frontend](https://github.com/HeberYesid/AulaAlDia-frontend) · [Technical docs (Spanish)](docs/README.md)
 
+## Demo and deployment status
+
+This React and Django walkthrough uses synthetic data in local SQLite. It shows the teacher dashboard, subjects and messages. For the recording, the sample subjects were also assigned to class 10-A in the curriculum.
+
+[Watch the video (WebM)](https://github.com/HeberYesid/AulaAlDia-frontend/blob/main/docs/demo/walkthrough.webm) · [View screenshots](https://github.com/HeberYesid/AulaAlDia-frontend/blob/main/README.en.md#recorded-local-demo) · [Run the demo](#run-a-local-demo)
+
+On December 31, 2026, the Render URL used by Vercel returned HTTP 503 on /health/ and /api/docs/ with Render's startup screen. Reviewing the service and its logs requires a Render login. The [repository Blueprint](render.yaml) points to a subdirectory from an earlier repository layout and lists the old Vercel origin. Use the local demo to try the app while the hosted deployment is being investigated.
+
 ## What to review
 
 | Design decision | Code and evidence |
