@@ -65,7 +65,7 @@ uv run python manage.py check
 uv run pytest
 ```
 
-[Backend CI](https://github.com/HeberYesid/AulaAlDia-backend-public/actions/workflows/ci.yml) define lint, auditoría de dependencias, verificación de ajustes de producción, migraciones y una cobertura mínima del 75 %. También comprueba migraciones y aislamiento de instituciones en PostgreSQL. El [workflow manual de navegador](https://github.com/HeberYesid/AulaAlDia-backend-public/actions/workflows/aula-e2e.yml) combina una revisión fija del frontend con Django y PostgreSQL desechables.
+[Backend CI](https://github.com/HeberYesid/AulaAlDia-backend-public/actions/workflows/ci.yml) define lint, auditoría de dependencias, verificación de ajustes de producción, migraciones y una cobertura mínima del 75 %. También comprueba migraciones y aislamiento de instituciones en PostgreSQL. El [workflow manual de navegador](https://github.com/HeberYesid/AulaAlDia-backend-public/actions/workflows/aula-e2e.yml) combina una revisión fija del frontend con Django y PostgreSQL desechables. GitHub Actions está desactivado en la copia pública del backend. Para reproducir las pruebas, sigue la guía local.
 
 Consulta la [guía de pruebas](docs/09-testing.md) para ejecutar grupos específicos y generar cobertura. El [flujo de contribución](CONTRIBUTING.md) documenta las convenciones del repositorio.
 

@@ -39,7 +39,7 @@ uv run python manage.py check
 uv run pytest
 ```
 
-[Backend CI](https://github.com/HeberYesid/AulaAlDia-backend-public/actions/workflows/ci.yml) defines lint, dependency audit, production settings checks, migrations, pytest with a 75% coverage floor, and PostgreSQL migration and isolation checks. The [manual browser workflow](https://github.com/HeberYesid/AulaAlDia-backend-public/actions/workflows/aula-e2e.yml) pairs a pinned frontend revision with a disposable Django and PostgreSQL setup. See the [testing guide](docs/09-testing.md) for targeted commands.
+[Backend CI](https://github.com/HeberYesid/AulaAlDia-backend-public/actions/workflows/ci.yml) defines lint, dependency audit, production settings checks, migrations, pytest with a 75% coverage floor, and PostgreSQL migration and isolation checks. The [manual browser workflow](https://github.com/HeberYesid/AulaAlDia-backend-public/actions/workflows/aula-e2e.yml) pairs a pinned frontend revision with a disposable Django and PostgreSQL setup. GitHub Actions is disabled in the public backend repository. Use the local guide to reproduce the tests. See the [testing guide](docs/09-testing.md) for targeted commands.
 
 ## Scope
 
